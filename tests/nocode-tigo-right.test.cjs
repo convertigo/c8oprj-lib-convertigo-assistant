@@ -96,7 +96,7 @@ test('the entry points that start, set up or prompt an agent, and the No Code co
   assert.match(catalog, /^function noCodeContextCatalogFromScope\(scope\) \{\n    var refused = bridgeCallerRefusal\(\) \|\| noCodeAgentRefusal\(\);/);
   assert.match(catalog.slice(0, 1500), /options = withCallerUserId\(options\);/, 'the catalog lists the forms and uses the token of the user of the session');
   // the token of a No Code agent is a Tigo token: C8Oforms refuses to create or validate it without the right
-  assert.match(source, /callLocalSequence\("C8Oforms", "APIV2_McpTokenCreate", \{\n\s+name: label,\n\s+client: "tigo"\n\s+\}\)/);
+  assert.match(source, /callLocalSequence\("C8Oforms", "APIV2_McpTokenCreate", \{\n\s+name: label,\n\s+client: "tigo",\n\s+__nolog: "true"\n\s+\}\)/);
   // closing and interrupting a running agent stay possible without the right
   for (const name of ['closeConversation', 'readResponse']) {
     assert.match(source, new RegExp(`C8O\\.assistantAgentBridge\\.${name} = function \\(options\\) \\{\\n    var refused = bridgeCallerRefusal\\(\\);`), name);

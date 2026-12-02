@@ -4,6 +4,7 @@ comment: Flash mode of the No Code panel - creates a form or a data application 
 responseTimeout: 300
 ↓Run [steps.SimpleStep-1795200000001]: 
   expression: |
+    include("js/tigo_request_logs.js");
     include("js/agent_bridge_client.js");
     result = C8O.assistantAgentBridge.flashFormFromSequenceScope(this);
 ↓result [steps.JsonToXmlStep-1795200000002]: 

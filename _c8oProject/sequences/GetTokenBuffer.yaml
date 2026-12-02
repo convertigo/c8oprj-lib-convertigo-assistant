@@ -1,3 +1,5 @@
+↓StartDiagnostics [steps.SimpleStep-1796199848000]: 
+  expression: Packages.org.apache.log4j.MDC.put("nolog", true);
 ↓Get_hosted_cookie_from_session [steps.SessionGetObjectStep-1782306919517]: 
   key: HostedAssistantCookie
   output: false

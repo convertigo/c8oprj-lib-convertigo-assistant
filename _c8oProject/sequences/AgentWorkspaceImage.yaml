@@ -4,7 +4,8 @@ includeResponseElement: false
 responseTimeout: 30
 ↓Run [steps.SimpleStep-1792265826771]: 
   expression: |
-    'include("js/agent_workspace_image.js");
+    'include("js/tigo_request_logs.js");
+    include("js/agent_workspace_image.js");
     try {
         response = C8O.assistantWorkspaceImage.read(context, { path: String(path || "") });
     } catch (e) {

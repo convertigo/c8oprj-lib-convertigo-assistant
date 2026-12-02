@@ -32,7 +32,7 @@ for(const sequence of ['TigoAccessBootstrap','TigoAccessStatus']) for(const conf
  const pscRead=psc?psc[0]:'';
  const engine={USER_WORKSPACE_PATH:'/workspace',isStudioMode:()=>true,authenticatedSessionManager:{hasRole:()=>true},theApp:{databaseObjectsManager:{symbolsGetValue:()=>configured}}};
  const com={twinsoft:{convertigo:{engine:{Engine:engine,AuthenticatedSessionManager:{Role:{WEB_ADMIN:'admin'}},EngineException:Error}}}};
- const box={com,context:{httpSession:{}},Packages:{com},java:{io:{File},nio:{file:{Paths:{get:p=>new Path(p)},Files:{isSymbolicLink:()=>false}}}}};
+ const box={com,context:{httpSession:{}},Packages:{com,org:{apache:{log4j:{MDC:{put(){}}}}}},java:{io:{File},nio:{file:{Paths:{get:p=>new Path(p)},Files:{isSymbolicLink:()=>false}}}}};
  const ctx=vm.createContext(box); box.include=name=>vm.runInContext(read(name),ctx);
  vm.runInContext(prefix+'\n'+pscRead,ctx);
  const expected=(configured||'/workspace/agents')+'/convertigo/';

@@ -4,7 +4,8 @@ includeResponseElement: false
 responseTimeout: 30
 ↓Run [steps.SimpleStep-1793290000101]: 
   expression: |
-    'include("js/agent_bridge_client.js");
+    'include("js/tigo_request_logs.js");
+    include("js/agent_bridge_client.js");
     result = C8O.assistantAgentBridge.writeConfirm({
       action: typeof action === "undefined" ? "" : action,
       enabled: typeof enabled === "undefined" ? "" : enabled,

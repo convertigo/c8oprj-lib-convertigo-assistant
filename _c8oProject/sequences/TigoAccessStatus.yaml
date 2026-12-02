@@ -4,7 +4,9 @@ includeResponseElement: false
 responseTimeout: 120
 ↓ReadLocalAccess [steps.SimpleStep-1791831268174]: 
   expression: |
-    'var engine=com.twinsoft.convertigo.engine.Engine;
+    'var __nolog = "true";
+    include("js/tigo_request_logs.js");
+    var engine=com.twinsoft.convertigo.engine.Engine;
     var role=com.twinsoft.convertigo.engine.AuthenticatedSessionManager.Role.WEB_ADMIN;
     var desktop=engine.isStudioMode();if(!desktop){try{desktop=engine.isDesktopStudio()===true;}catch(noDesktopStudio){desktop=false;}}
     if(!desktop||!engine.authenticatedSessionManager.hasRole(context.httpSession,role)){throw new com.twinsoft.convertigo.engine.EngineException("Authenticated local Studio session required");}
@@ -37,6 +39,7 @@ responseTimeout: 120
         - ↑traceable: false
         - →→: xd8e180806a1c1d83a6255212121ab827
       visibility: 15
+    ↓__nolog [variables.StepVariable-1796199849189]: 
   ↓StatusResult [steps.JsonSourceStep-1791831268182]: 
     sourceDefinition: 
       - xmlizable: 

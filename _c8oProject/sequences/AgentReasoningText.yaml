@@ -3,7 +3,8 @@ comment: The whole text of the long model reasoning blocks of a conversation (ru
 includeResponseElement: false
 ↓Run [steps.SimpleStep-1794620000001]: 
   expression: |
-    'include("js/agent_bridge_client.js");
+    'include("js/tigo_request_logs.js");
+    include("js/agent_bridge_client.js");
     try {
         response = C8O.assistantAgentBridge.reasoningText({
             threadid: typeof threadid === "undefined" ? "" : String(threadid || ""),

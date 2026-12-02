@@ -25,7 +25,7 @@ function engine(kind, admin) {
 function packages(Engine) {
   const com = { twinsoft: { convertigo: { engine: { Engine, AuthenticatedSessionManager: { Role: { WEB_ADMIN: 'WEB_ADMIN' } },
     EngineException: class extends Error {} } } } };
-  return { com, Packages: { com } };
+  return { com, include() {}, Packages: { com, org: { apache: { log4j: { MDC: { put() {} } } } } } };
 }
 
 // the JavaScript of the first expression of a sequence, as the Studio runs it

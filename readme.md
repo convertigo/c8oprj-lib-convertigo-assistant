@@ -53,9 +53,11 @@ checkouts are detected and are never overwritten automatically.
 
 Tigo panel requests, event polling and managed MCP traffic are quiet by default.
 Sequences and transactions run in an application project keep their normal engine logs.
-For diagnostics, set the Convertigo global symbol `agentbridge.mcp.nolog` to `false`,
-reload the Assistant view and start a new agent session. Set it back to `true`
-and repeat to silence internal traffic again. Credential-specific log guards stay active.
+Set the Convertigo global symbol `agentbridge.mcp.nolog` to `false` on each
+engine that hosts a Tigo library. The next request resumes logging once it enters
+the library, using the current panel and agent session. The initial request setup
+and credential exchanges stay quiet. Set the symbol back to `true` or remove it
+to restore quiet operation.
 
 ## Companion projects
 

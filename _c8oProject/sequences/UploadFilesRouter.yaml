@@ -2,7 +2,8 @@ comment: Static requestable router for prompt attachments. In local agent mode t
 responseTimeout: 120
 ↓Route [steps.SimpleStep-1789382489449]: 
   expression: |
-    'include("js/agent_bridge_client.js");
+    'include("js/tigo_request_logs.js");
+    include("js/agent_bridge_client.js");
     var HashMap = Packages.java.util.HashMap;
     var InternalRequester = Packages.com.twinsoft.convertigo.engine.requesters.InternalRequester;
     var XMLUtils = Packages.com.twinsoft.convertigo.engine.util.XMLUtils;

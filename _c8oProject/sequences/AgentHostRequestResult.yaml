@@ -4,7 +4,8 @@ includeResponseElement: false
 responseTimeout: 30
 ↓Run [steps.SimpleStep-1793040000001]: 
   expression: |
-    'include("js/agent_bridge_client.js");
+    'include("js/tigo_request_logs.js");
+    include("js/agent_bridge_client.js");
     result = C8O.assistantAgentBridge.hostRequestResult({
       threadid: typeof threadid === "undefined" ? "" : threadid,
       requestId: typeof requestId === "undefined" ? "" : requestId,

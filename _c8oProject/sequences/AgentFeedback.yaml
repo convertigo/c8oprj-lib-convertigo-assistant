@@ -4,6 +4,7 @@ includeResponseElement: false
 responseTimeout: 120
 ↓RunFeedback [steps.SimpleStep-1792540000001]: 
   expression: |
+    'include("js/tigo_request_logs.js");
     var engine=com.twinsoft.convertigo.engine.Engine;
     var studio=engine.isStudioMode();if(!studio){try{studio=engine.isDesktopStudio()===true;}catch(noDesktopStudio){studio=false;}}
     var admin=engine.authenticatedSessionManager.hasRole(context.httpSession,com.twinsoft.convertigo.engine.AuthenticatedSessionManager.Role.WEB_ADMIN);
@@ -28,7 +29,7 @@ responseTimeout: 120
      response=feedback.run(options);
      options=null;feedback=null;
     }
-    comment=null;
+    comment=null;'
 ↓Response [steps.JsonToXmlStep-1792540000003]: 
   jsonObject: 
     - xmlizable: 

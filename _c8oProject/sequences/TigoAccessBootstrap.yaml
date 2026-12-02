@@ -4,7 +4,8 @@ includeResponseElement: false
 responseTimeout: 120
 ↓ReadStudioProof [steps.SimpleStep-1791831268144]: 
   expression: |
-    'var engine=com.twinsoft.convertigo.engine.Engine;
+    'Packages.org.apache.log4j.MDC.put("nolog", true);
+    var engine=com.twinsoft.convertigo.engine.Engine;
     var role=com.twinsoft.convertigo.engine.AuthenticatedSessionManager.Role.WEB_ADMIN;
     var desktop=engine.isStudioMode();if(!desktop){try{desktop=engine.isDesktopStudio()===true;}catch(noDesktopStudio){desktop=false;}}
     if(!desktop||!engine.authenticatedSessionManager.hasRole(context.httpSession,role)){throw new com.twinsoft.convertigo.engine.EngineException("Authenticated local Studio session required");}

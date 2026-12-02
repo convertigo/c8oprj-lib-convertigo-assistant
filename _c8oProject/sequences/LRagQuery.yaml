@@ -1,7 +1,9 @@
 responseTimeout: 300
 ↓AgentAccess [steps.SimpleStep-1793875830976]: 
   expression: |
-    '// On a server: the callers of the agent only, with the Tigo right in the No Code Studio (the Studio is not concerned).
+    'var __nolog = "true";
+    include("js/tigo_request_logs.js");
+    // On a server: the callers of the agent only, with the Tigo right in the No Code Studio (the Studio is not concerned).
     include("js/agent_bridge_client.js");
     C8O.assistantAgentBridge.requireAgentAccess();'
 ↓inputVars [steps.InputVariablesStep-1767364410194]: 
@@ -325,6 +327,7 @@ responseTimeout: 300
           ↓gThen [steps.ThenStep-1789800000008]: 
             ↓Prime_Hosted_Buffer [steps.TransactionStep-1782306814622]: 
               sourceTransaction: lib_ConvertigoAssistant.HostedAssistantBuffer.GetTokenBuffer
+              ↓__nolog [variables.StepVariable-1796199849297]: 
             ↓hostedCookie [steps.SimpleSourceStep-1782306850840]: 
               sourceDefinition: 
                 - xmlizable: 
@@ -393,6 +396,7 @@ responseTimeout: 300
                 value: 
                   - ↑traceable: false
                 visibility: 3
+              ↓__nolog [variables.StepVariable-1796199849243]: 
             ↓Copy [steps.XMLCopyStep-1767365310190]: 
               sourceDefinition: 
                 - xmlizable: 

@@ -4,6 +4,7 @@ comment: Return the forms, selected form elements, and Baserow bases/tables avai
 responseTimeout: 120
 ↓Run [steps.SimpleStep-1784905051604]: 
   expression: |
+    include("js/tigo_request_logs.js");
     include("js/agent_bridge_client.js");
     result = C8O.assistantAgentBridge.noCodeContextCatalogFromSequenceScope(this);
 ↓result [steps.JsonToXmlStep-1784905051606]: 

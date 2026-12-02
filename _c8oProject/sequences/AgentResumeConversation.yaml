@@ -1,7 +1,8 @@
 comment: Resume a durable local agent conversation from its conversation id.
 ↓Run [steps.SimpleStep-1781602453161]: 
   expression: |
-    'include("js/agent_bridge_client.js");
+    'include("js/tigo_request_logs.js");
+    include("js/agent_bridge_client.js");
     var _targetProject = typeof targetProject === "undefined" ? "" : targetProject;
     if (!_targetProject && typeof projectName !== "undefined") {
       _targetProject = projectName;

@@ -2,7 +2,8 @@ comment: Static requestable router for the agent conversation bootstrap. Keeps N
 responseTimeout: 300
 ↓Route [steps.SimpleStep-1783011163446]: 
   expression: |
-    'var HashMap = Packages.java.util.HashMap;
+    'include("js/tigo_request_logs.js");
+    var HashMap = Packages.java.util.HashMap;
     var InternalRequester = Packages.com.twinsoft.convertigo.engine.requesters.InternalRequester;
     var XMLUtils = Packages.com.twinsoft.convertigo.engine.util.XMLUtils;
     var JsonOutput = Packages.com.twinsoft.convertigo.engine.enums.JsonOutput;

@@ -3,7 +3,8 @@ comment: WEB_ADMIN only. Every progress event of a turn of a conversation (runs/
 includeResponseElement: false
 ↓Run [steps.SimpleStep-1792277357091]: 
   expression: |
-    'if (!Packages.com.twinsoft.convertigo.engine.Engine.authenticatedSessionManager.hasRole(context.httpSession, Packages.com.twinsoft.convertigo.engine.AuthenticatedSessionManager.Role.WEB_ADMIN)) {
+    'include("js/tigo_request_logs.js");
+    if (!Packages.com.twinsoft.convertigo.engine.Engine.authenticatedSessionManager.hasRole(context.httpSession, Packages.com.twinsoft.convertigo.engine.AuthenticatedSessionManager.Role.WEB_ADMIN)) {
         response = {ok:false,error:{code:"authentication_required"}};
     } else {
         include("js/agent_bridge_client.js");

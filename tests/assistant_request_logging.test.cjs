@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { ts, blockWith, read } = require('./helpers/assistant-source.cjs');
-const { of, tap } = require('../_private/ionic/node_modules/rxjs');
+const { of } = require('../_private/ionic/node_modules/rxjs');
 
 function loggingInterceptor() {
   const yaml = '_c8oProject/mobileNgxApp.yaml';
@@ -10,10 +10,10 @@ function loggingInterceptor() {
   const source = blockWith(yaml, '/*Begin_c8o_AppDeclaration*/').split('/*Begin_c8o_AppDeclaration*/')[1]
     .split('/*End_c8o_AppDeclaration*/')[0];
   const code = ts.transpile('class AppComponent {' + source + '}', { target: ts.ScriptTarget.ES2022 });
-  return vm.runInNewContext(code + ';AppComponent.tigoLogging', { URLSearchParams, tap });
+  return vm.runInNewContext(code + ';AppComponent.tigoLogging', { URLSearchParams });
 }
 
-test('only panel requests carry the quiet query, including multipart, until GetVersion enables diagnostics', () => {
+test('panel requests always carry the quiet query, including multipart', () => {
   const interceptor = loggingInterceptor();
   function send(project, sequence, response = {}, multipart = false) {
     const fields = new URLSearchParams({ __project: project, __sequence: sequence });
@@ -28,8 +28,8 @@ test('only panel requests carry the quiet query, including multipart, until GetV
   assert.equal(send('lib_ConvertigoAssistant', 'AgentReadResponseRouter'), 'true');
   assert.equal(send('lib_ConvertigoAgentBridge', 'agent_status', {}, true), 'true');
   assert.equal(send('MyProject', 'AgentQuota'), undefined);
-  assert.equal(send('lib_ConvertigoAssistant', 'GetVersion', { document: { tigoNoLog: 'false' } }), 'true');
-  assert.equal(send('lib_ConvertigoAssistant', 'AgentFeedback'), undefined);
-  send('lib_ConvertigoAssistant', 'GetVersion', { tigoNoLog: 'true' });
+  assert.equal(send('lib_ConvertigoAssistant', 'GetVersion'), 'true');
+  assert.equal(send('lib_ConvertigoAssistant', 'AgentFeedback'), 'true');
   assert.equal(send('lib_ConvertigoAssistant', 'AgentQuota'), 'true');
+  assert.doesNotMatch(read('_c8oProject/sequences/GetVersion.yaml'), /tigoNoLog|agentbridge\.mcp\.nolog/);
 });

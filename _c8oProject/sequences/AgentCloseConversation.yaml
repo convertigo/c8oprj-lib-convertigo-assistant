@@ -1,7 +1,8 @@
 comment: Close a local agent conversation and its backing process.
 ↓Run [steps.SimpleStep-1781650000401]: 
   expression: |
-    'include("js/agent_bridge_client.js");
+    'include("js/tigo_request_logs.js");
+    include("js/agent_bridge_client.js");
     result = C8O.assistantAgentBridge.closeConversation({
       threadid: typeof threadid === "undefined" ? "" : threadid,
       provider: typeof provider === "undefined" ? "" : provider,

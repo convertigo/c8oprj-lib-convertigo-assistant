@@ -3,6 +3,7 @@ comment: 'The edit profiles this engine offers to a Studio conversation (js/agen
 responseTimeout: 30
 ↓Run [steps.SimpleStep-1816000000211]: 
   expression: |
+    include("js/tigo_request_logs.js");
     include("js/agent_bridge_client.js");
     result = C8O.assistantAgentBridge.editProfiles();
 ↓result [steps.JsonToXmlStep-1816000000212]: 

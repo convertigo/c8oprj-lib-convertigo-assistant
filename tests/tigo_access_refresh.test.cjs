@@ -14,7 +14,7 @@ test('selected credentials are refreshed from the trusted Studio sequence using 
  const quota={activeScope:'team',personal:{balanceUsd:10},team:{name:'Convertigo'}};
  const {result,calls}=refresh({document:{response:{status:'ok',quota}}});
  assert.equal(result.quota.activeScope,'team');
- assert.deepEqual(JSON.parse(JSON.stringify(calls)),[['lib_ConvertigoAssistant','TigoAccessBootstrap',{refresh:'true'}]]);
+ assert.deepEqual(JSON.parse(JSON.stringify(calls)),[['lib_ConvertigoAssistant','TigoAccessBootstrap',{refresh:'true',__nolog:'true'}]]);
 });
 test('membership or transport failure never returns a successful personal fallback',()=>{
  for(const reply of [null,{document:{error:{message:'internal'}}},{document:{response:{status:'error',code:'user_budget_migration_required',error:'Migration required'}}}]){

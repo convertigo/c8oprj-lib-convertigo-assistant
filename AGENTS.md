@@ -84,6 +84,13 @@ rediscovering the same context.
 
 ## Bridge Contract
 
+- The panel interceptor, Assistant-to-Bridge HTTP transport and internal sequence
+  helper always mark Tigo requests with `__nolog=true` or `X-Convertigo-No-Log`.
+  The Assistant's entry sequences include `js/tigo_request_logs.js` to read
+  `agentbridge.mcp.nolog` on each request. When false, it removes the MDC flag for
+  the rest of the sequence. `GetVersion` reports version and host. Keep managed
+  token creation, key bootstrap and calls that exchange credentials under
+  `__nolog=true`, including in diagnostic mode.
 - Main client file: `js/agent_bridge_client.js`.
 - Bridge project: `c8oprj-lib-convertigo-agent-bridge`.
 - Codex is the priority provider; Vibe remains supported. Claude Code is the

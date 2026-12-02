@@ -1,7 +1,8 @@
 comment: Delete a durable local agent conversation and its VIBE_HOME folder.
 ↓Run [steps.SimpleStep-1781602483096]: 
   expression: |
-    'include("js/agent_bridge_client.js");
+    'include("js/tigo_request_logs.js");
+    include("js/agent_bridge_client.js");
     result = C8O.assistantAgentBridge.deleteConversation({
       threadid: typeof threadid === "undefined" ? "" : threadid,
       conversationId: typeof conversationId === "undefined" ? "" : conversationId,

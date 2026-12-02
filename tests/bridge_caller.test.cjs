@@ -154,7 +154,7 @@ test('bridgeCall checks the caller first, sends the key to its own Bridge only a
 
   sandbox.Engine.theApp = { databaseObjectsManager: { symbolsGetValue: () => 'false' } };
   sandbox.bridgeCall({}, 'agent_events', { handle: 'h' });
-  assert.deepEqual(Object.keys(calls[2][3]), ['X-Convertigo-Agent-Bridge-Key'], 'diagnostic calls omit the quiet header');
+  assert.equal(calls[2][3]['X-Convertigo-No-Log'], 'true', 'the transport remains marked in diagnostic mode');
 
   sandbox.response = { error: { message: 'An exception occured while executing step',
     details: 'EngineException: agent_bridge_caller_refused: a WEB_ADMIN session or the Assistant of this engine is required' } };

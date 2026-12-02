@@ -3,6 +3,7 @@ comment: 'Tigo access of the user of the session (js/agent_bridge_client.js agen
 responseTimeout: 30
 ↓Run [steps.SimpleStep-1793875849341]: 
   expression: |
+    include("js/tigo_request_logs.js");
     include("js/agent_bridge_client.js");
     result = C8O.assistantAgentBridge.agentAccess();
 ↓result [steps.JsonToXmlStep-1793875849343]: 

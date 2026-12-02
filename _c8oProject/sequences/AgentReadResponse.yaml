@@ -2,7 +2,8 @@ comment: Poll a local agent conversation and update the existing assistant strea
 responseTimeout: 120
 ↓Run [steps.SimpleStep-1781650000301]: 
   expression: |
-    'include("js/agent_bridge_client.js");
+    'include("js/tigo_request_logs.js");
+    include("js/agent_bridge_client.js");
     result = C8O.assistantAgentBridge.readResponse({
       threadid: typeof threadid === "undefined" ? "" : threadid,
       runid: typeof runid === "undefined" ? "" : runid,

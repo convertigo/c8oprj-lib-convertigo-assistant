@@ -1,9 +1,9 @@
 // Two defects of the 27/11 TigoAccess triage, on the read of a running turn (readResponseOf):
-// - e1349aa7, 1ffa451a (Toulouse, 24/11): the managed MCP token of a Vibe process ended with its lease and Vibe kept it,
+// - The managed MCP token of a Vibe process ended with its lease and Vibe kept it,
 //   so its Convertigo tools answered "MCP token expired" and then disappeared. The Agent Bridge cannot create a token;
 //   this read runs in the user's session, which can: when the Bridge's state says mcpTokenRenewal "needed", the handle of
 //   a live token goes with an agent_events read, and the Bridge restarts Vibe with it within the turn.
-// - 9c3d8e62 (ACOSS, 26/11): every error event of the stream failed the run and was reported, including the answers of
+// - Every error event of the stream failed the run and was reported, including the answers of
 //   other requests than its prompt (a setting Vibe refused during its turn, a second prompt), and one failed prompt counted
 //   twice (its turn/error, then its acp/response_error). A turn Vibe refused as busy is told as such, not as a defect.
 // node --test tests/assistant_mcp_token_renewal.test.cjs

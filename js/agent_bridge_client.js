@@ -573,7 +573,6 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     projectArray[0] = project;
     params.put("__project", projectArray);
     params.put("__sequence", sequence);
-    if (tigoNoLogEnabled()) { params.put("__nolog", "true"); }
     // a context of its own for each call: two calls in the same millisecond must not share (and wait on) one context
     params.put("__context", "agentToken_" + String(UUID.randomUUID()));
     variables = variables || {};
@@ -582,6 +581,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         params.put(key, variables[key]);
       }
     }
+    params.put("__nolog", "true");
     var requester = new InternalRequester(params, context.httpServletRequest);
     var response = requester.processRequest();
     var json = JSON.parse(XMLUtils.XmlToJson(response.getDocumentElement(), true, true, JsonOutput.JsonRoot.docNode).toString());
@@ -594,7 +594,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
 
   // Refresh the selected access using the authenticated Studio PSC, never a key supplied by the UI.
   C8O.assistantAgentBridge.refreshTigoAccess = function () {
-    var result = callLocalSequence("lib_ConvertigoAssistant", "TigoAccessBootstrap", {refresh: "true"});
+    var result = callLocalSequence("lib_ConvertigoAssistant", "TigoAccessBootstrap", {refresh: "true", __nolog: "true"});
     result = result && (result.document || result.doc || result);
     result = result && (result.document || result);
     var access = result && result.response;
@@ -880,7 +880,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         headerJson: decodeJwtPart(parts[0]),
         payloadJson: decodeJwtPart(parts[1]),
         signingInput: parts[0] + "." + parts[1],
-        signature: parts[2]
+        signature: parts[2],
+        __nolog: "true"
       });
       var result = unwrapSequenceResult(response) || {};
       if (result.result) {
@@ -929,7 +930,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         // client tigo: C8Oforms creates it only for a user with the Tigo right, and refuses it once the right is withdrawn
         var response = callLocalSequence("C8Oforms", "APIV2_McpTokenCreate", {
           name: label,
-          client: "tigo"
+          client: "tigo",
+          __nolog: "true"
         });
         var result = unwrapSequenceResult(response) || {};
         var token = trim(result.token);
@@ -1122,7 +1124,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     var response = unwrapSequenceResult(callLocalSequence("lib_ConvertigoMCP", "McpManagedTokenCreate", {
       label: "Convertigo Assistant - " + (trim(options.userId) || "Studio"),
       ttlSeconds: String(MANAGED_MCP_TOKEN_TTL_SECONDS),
-      idleSeconds: String(MANAGED_MCP_TOKEN_IDLE_SECONDS)
+      idleSeconds: String(MANAGED_MCP_TOKEN_IDLE_SECONDS),
+      __nolog: "true"
     })) || {};
     var token = trim(response.token);
     if (trim(response.status).toLowerCase() !== "ok" || !token.length) {
@@ -1146,7 +1149,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
 
   // The Agent Bridge cannot create a managed MCP token (McpManagedTokenCreate needs an authenticated administrator); the
   // event read of a conversation runs in its user's session, which can. A Vibe process keeps its token for its whole
-  // life: when its lease ended during the work (Toulouse 24/11: "MCP token expired", then no Convertigo tool at all),
+  // life: if its lease ends during a turn, the agent can lose its Convertigo tools after an "MCP token expired" response.
   // the Bridge's state says mcpTokenRenewal "needed"; the handle of a live token goes with an agent_events read, and the
   // Bridge restarts Vibe with it within the turn. "" when this session cannot give one.
   function mcpTokenRenewalHandle(state) {
@@ -3064,10 +3067,6 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     stackChannel: ["stable", "preview"]
   };
 
-  function tigoNoLogEnabled() {
-    return !/^(false|0|off|no)$/i.test(serverSymbolValue("agentbridge.mcp.nolog"));
-  }
-
   function serverSymbolValue(name) {
     try {
       var value = Engine.theApp.databaseObjectsManager.symbolsGetValue(name);
@@ -3725,7 +3724,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       payload.__context = "studio_assistant_settings_" + settingsContextKind + java.lang.Integer.toHexString(new java.lang.String(callerSessionId()).hashCode());
     }
     var bridgeUrl = trim(options.bridgeBaseUrl) || defaultBridgeUrl(options);
-    var headers = tigoNoLogEnabled() ? { "X-Convertigo-No-Log": "true" } : {};
+    var headers = { "X-Convertigo-No-Log": "true" };
     if (isOwnBridgeUrl(bridgeUrl)) {
       headers[BRIDGE_CALLER_KEY_HEADER] = bridgeCallerKey();
     }
@@ -7923,8 +7922,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   // Which error events end the run. The Agent Bridge streams the answers of every request it makes to the agent: a setting
   // Vibe refused during its turn (acp/response_error, method session/set_config_option), a second prompt it refused
   // ("A turn is already running", flagged otherRequest), and the turn/error of a failed prompt followed by its
-  // acp/response_error. Each one failed the run and counted as a feedback error of its own: ACOSS 26/11 sent the same
-  // refusal twice, 38 ms apart.
+  // acp/response_error. Both events counted as separate feedback errors and failed the run.
   function agentErrorEndsRun(state, type, data) {
     data = data || {};
     if (data.otherRequest === true) {

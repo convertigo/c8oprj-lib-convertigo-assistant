@@ -1,7 +1,8 @@
 comment: Pin or archive a durable local agent conversation of the list.
 ↓Run [steps.SimpleStep-1795592498443]: 
   expression: |
-    'include("js/agent_bridge_client.js");
+    'include("js/tigo_request_logs.js");
+    include("js/agent_bridge_client.js");
     result = C8O.assistantAgentBridge.markConversation({
       threadid: typeof threadid === "undefined" ? "" : threadid,
       conversationId: typeof conversationId === "undefined" ? "" : conversationId,

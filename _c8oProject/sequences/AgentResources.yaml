@@ -4,7 +4,8 @@ includeResponseElement: false
 responseTimeout: 30
 ↓Run [steps.SimpleStep-1792084008401]: 
   expression: |
-    'include("js/tigo_resources.js");
+    'include("js/tigo_request_logs.js");
+    include("js/tigo_resources.js");
     include("js/agent_bridge_client.js");
     try {
         response = C8O.assistantAgentBridge.resources(JSON.parse(String(request || "{}")));

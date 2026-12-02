@@ -3,7 +3,8 @@ comment: Install or update the agent stack projects on this Convertigo server fr
 responseTimeout: 600
 ↓Run [steps.SimpleStep-1789000000003]: 
   expression: |
-    'include("js/agent_stack_server.js");
+    'include("js/tigo_request_logs.js");
+    include("js/agent_stack_server.js");
     result = C8O.assistantAgentStack.install({
       projects: typeof projects === "undefined" ? "" : projects,
       forceUpdate: typeof forceUpdate === "undefined" ? "" : forceUpdate

@@ -3,7 +3,8 @@ comment: 'Settings of the No Code agent for the whole server (js/agent_bridge_cl
 responseTimeout: 30
 ↓Run [steps.SimpleStep-1793875846341]: 
   expression: |
-    'include("js/agent_bridge_client.js");
+    'include("js/tigo_request_logs.js");
+    include("js/agent_bridge_client.js");
     result = C8O.assistantAgentBridge.serverSettings({
       action: typeof action === "undefined" ? "" : action,
       settings: typeof settings === "undefined" ? "" : settings
