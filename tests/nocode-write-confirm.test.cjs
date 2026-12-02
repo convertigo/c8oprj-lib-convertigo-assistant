@@ -168,7 +168,7 @@ test('the sequence and the client entry point: always the authenticated user, se
 
 const METHODS = ['agentConfirmText', 'writeConfirmAvailable', 'writeConfirmUserId', 'writeConfirmOn', 'writeConfirmChoices', 'toggleWriteConfirm',
   'setWriteConfirm', 'noteOpenWriteConfirmCards', 'writeConfirmCommand', 'writeConfirmAsked', 'offerWriteConfirmFor', 'offerWriteConfirm',
-  'writeConfirmSummary', 'writeConfirmItemText', 'onWriteConfirmCta', 'closeWriteConfirmCards', 'forwardAgentHostRequests', 'onFeedbackCta',
+  'writeConfirmSummary', 'writeConfirmItemText', 'writeConfirmWorkflowText', 'onWriteConfirmCta', 'closeWriteConfirmCards', 'forwardAgentHostRequests', 'onFeedbackCta',
   'feedbackCard', 'agentUiLanguage', 'normalizeAgentHostContextValue', 'runLocalCommand', 'feedbackCommand', 'endAgentHostTurn',
   'dropOpenFeedbackCards', 'localSlashCommands', 'agentMetricsText', 'agentFeedbackText', 'writeConfirmResult',
   'writeConfirmStudio', 'writeConfirmState', 'writeConfirmChoice', 'writeConfirmSwitchLabel', 'writeConfirmSwitchTitle', 'setWriteConfirmMode',
@@ -255,6 +255,30 @@ test('the summary words every kind of change', () => {
   for (const [language, text] of [['en', 'delete rows of the table “5715” (3 rows)'], ['it', 'eliminare righe della tabella «5715» (3 righe)'], ['es', 'eliminar filas de la tabla «5715» (3 filas)']]) {
     assert.equal(panel({ language }).view.writeConfirmItemText({ action: 'delete_rows', target: '5715', detail: '3' }), text, language);
   }
+  // the workflows of No Code Studio (lib_ConvertigoMCP 0.3.0-beta.64)
+  assert.equal(line({ action: 'create_workflow', target: 'Congés', detail: 'template' }), 'créer le workflow « Congés » à partir d’un modèle');
+  assert.equal(line({ action: 'create_workflow', target: 'Congés', detail: 'form', name: 'Demande de congé' }), 'créer le workflow « Congés » à partir du formulaire « Demande de congé »');
+  assert.equal(line({ action: 'create_workflow', target: 'Congés' }), 'créer le workflow « Congés »');
+  assert.equal(line({ action: 'update_workflow', target: 'Congés', keys: ['states', 'fields', 'other'] }), 'modifier le workflow « Congés » (étapes, champs, other)');
+  assert.equal(line({ action: 'create_workflow_start_form', target: 'Congés' }), 'créer le formulaire de départ du workflow « Congés »');
+  assert.equal(line({ action: 'create_workflow_step_form', target: 'Congés', name: 'Validation du manager' }), 'créer le formulaire de l’étape « Validation du manager » du workflow « Congés »');
+  assert.equal(line({ action: 'create_workflow_invite_form', target: 'Congés', name: 'Signature' }), 'créer le formulaire d’invitation de l’étape « Signature » du workflow « Congés »');
+  assert.equal(line({ action: 'publish_workflow', target: 'Congés', version: 1, forms: 2, names: ['Nouvelle demande', 'Validation du manager'] }),
+    'publier le workflow « Congés » (v1) et ses 2 formulaires : Nouvelle demande, Validation du manager');
+  assert.equal(line({ action: 'publish_workflow', target: 'Congés', version: 3, forms: 1, names: ['Nouvelle demande'] }), 'publier le workflow « Congés » (v3) et son formulaire « Nouvelle demande »');
+  assert.equal(line({ action: 'publish_workflow', target: 'Congés', version: 2, forms: 0, names: [] }), 'publier le workflow « Congés » (v2)');
+  assert.equal(line({ action: 'publish_workflow', target: 'conges' }), 'publier le workflow « conges »', 'nothing read: the key');
+  assert.equal(line({ action: 'publish_workflow', target: 'Congés', forms: 7, names: ['A', 'B', 'C', 'D', 'E'] }), 'publier le workflow « Congés » et ses 7 formulaires : A, B, C, D, E, …');
+  for (const [language, text] of [['en', 'publish the workflow “Leave” (v1) and its 2 forms : New request, Review'], ['it', 'pubblicare il workflow «Leave» (v1) e i suoi 2 moduli : New request, Review'], ['es', 'publicar el workflow «Leave» (v1) y sus 2 formularios : New request, Review']]) {
+    assert.equal(panel({ language }).view.writeConfirmItemText({ action: 'publish_workflow', target: 'Leave', version: 1, forms: 2, names: ['New request', 'Review'] }), text, language);
+  }
+  assert.equal(panel({ language: 'en' }).view.writeConfirmItemText({ action: 'create_workflow_step_form', target: 'Leave', name: 'Review' }), 'create the form of the step “Review” of the workflow “Leave”');
+  assert.equal(view.writeConfirmSummary({ tool: 'nocode-workflow-create', formName: 'Congés', items: [{ action: 'create_workflow', target: 'Congés', detail: 'template' }] }), 'Tigo veut créer :\n• créer le workflow « Congés » à partir d’un modèle');
+  assert.equal(view.writeConfirmSummary({ tool: 'nocode-workflow-form-create', formName: 'Congés', items: [{ action: 'create_workflow_start_form', target: 'Congés' }] }), 'Tigo veut créer :\n• créer le formulaire de départ du workflow « Congés »');
+  assert.equal(view.writeConfirmSummary({ tool: 'nocode-workflow-publish', formName: 'Congés', items: [{ action: 'publish_workflow', target: 'Congés', version: 1, forms: 1, names: ['Nouvelle demande'] }] }),
+    'Tigo veut modifier « Congés » :\n• publier le workflow « Congés » (v1) et son formulaire « Nouvelle demande »');
+  // an older MCP: the publication and the change of before
+  assert.equal(view.writeConfirmSummary({ tool: 'nocode-workflow-update', formName: 'Congés', items: [{ action: 'change' }] }), 'Tigo veut modifier « Congés » :\n• une modification');
   assert.equal(view.writeConfirmSummary({ tool: 'nocode-app-create', formName: 'Congés', items: [{ action: 'create_app', target: 'Congés' }] }), 'Tigo veut créer :\n• créer l’application « Congés »');
   assert.equal(view.writeConfirmSummary({ tool: 'nocode-baserow-schema-apply', formName: 'RH', items: [] }), 'Tigo veut modifier la base Baserow « RH » :');
 });

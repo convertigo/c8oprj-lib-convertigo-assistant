@@ -127,7 +127,7 @@ test('the entry point: read-only for the Studio only, the Studio choice from a W
 const METHODS = ['agentConfirmText', 'writeConfirmAvailable', 'writeConfirmStudio', 'writeConfirmUserId', 'writeConfirmOn', 'writeConfirmState',
   'writeConfirmChoice', 'writeConfirmChoices', 'writeConfirmSwitchLabel', 'writeConfirmSwitchTitle', 'toggleWriteConfirm', 'setWriteConfirm',
   'setWriteConfirmMode', 'noteOpenWriteConfirmCards', 'closeWriteConfirmCardsReadonly', 'writeConfirmCommand', 'writeConfirmAsked',
-  'offerWriteConfirmFor', 'offerWriteConfirm', 'writeConfirmSummary', 'writeConfirmItemText', 'onWriteConfirmCta', 'closeWriteConfirmCards',
+  'offerWriteConfirmFor', 'offerWriteConfirm', 'writeConfirmSummary', 'writeConfirmItemText', 'writeConfirmWorkflowText', 'onWriteConfirmCta', 'closeWriteConfirmCards',
   'forwardAgentHostRequests', 'onFeedbackCta', 'feedbackCard', 'agentUiLanguage', 'normalizeAgentHostContextValue', 'runLocalCommand',
   'feedbackCommand', 'endAgentHostTurn', 'dropOpenFeedbackCards', 'localSlashCommands', 'agentMetricsText', 'agentFeedbackText', 'writeConfirmResult'];
 const pageAst = ts.createSourceFile('page.ts', pageClass(), ts.ScriptTarget.Latest, true);
@@ -237,7 +237,10 @@ test('every change the MCP names has its words in the four languages', () => {
     { action: 'schedule', project: 'A', name: 'Nightly', detail: '0 2 * * *' }, { action: 'unschedule', project: 'A', name: 'Nightly' },
     { action: 'write_stub', project: 'A', target: 'A.sq:B' }, { action: 'tags', project: 'A', detail: 'create' }, { action: 'execute', target: 'lib_ConvertigoMCP.tools_project_save' },
     { action: 'subagent', project: 'A', detail: 'Build the pages' }, { action: 'change', target: 'some-tool' }, { action: 'more' },
-    { action: 'build', project: 'A' }
+    { action: 'build', project: 'A' },
+    // the workflows of lib_WorkflowEngine (lib_ConvertigoMCP 0.3.0-beta.64)
+    { action: 'create_workflow', project: 'lib_WorkflowEngine', target: 'Congés', detail: 'template' }, { action: 'create_workflow', project: 'lib_WorkflowEngine', target: 'Congés', detail: 'form', name: '17' },
+    { action: 'update_workflow', project: 'lib_WorkflowEngine', target: 'conges', keys: ['definition'] }, { action: 'publish_workflow', project: 'lib_WorkflowEngine', target: 'conges' }
   ];
   for (const language of ['fr', 'en', 'it', 'es']) {
     const { view } = panel({ language });
@@ -258,6 +261,9 @@ test('every change the MCP names has its words in the four languages', () => {
   assert.equal(view.writeConfirmItemText(items[14]), 'recharger A depuis ses fichiers (ses modifications non enregistrées sont perdues)');
   assert.equal(view.writeConfirmItemText(items[21]), 'confier à un sous-agent la construction dans A : « Build the pages »');
   assert.equal(view.writeConfirmItemText(items[24]), 'construire l’application de A pour la production');
+  assert.equal(view.writeConfirmItemText(items[27]), 'modifier le workflow « conges » (toute sa définition)');
+  assert.equal(view.writeConfirmSummary({ scope: 'studio', projects: ['lib_WorkflowEngine', 'CrmApp'], items: [items[25], items[28]] }),
+    'Tigo veut modifier les projets lib_WorkflowEngine, CrmApp :\n• créer le workflow « Congés » à partir d’un modèle dans lib_WorkflowEngine\n• publier le workflow « conges » dans lib_WorkflowEngine');
 });
 
 test('read-only closes the cards that wait, and says so', async () => {

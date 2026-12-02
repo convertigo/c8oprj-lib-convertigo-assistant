@@ -7521,6 +7521,10 @@ scriptContent:
         				op_add_flow_element: "ajouter une étape au flow « {flow} »", op_update_flow_element: "modifier une étape du flow « {flow} »", op_remove_flow_element: "supprimer une étape du flow « {flow} »", op_move_flow_element: "déplacer une étape du flow « {flow} »",
         				op_set_root: "modifier les réglages généraux du formulaire", op_finalize_baserow_bindings: "terminer la liaison aux tables Baserow", op_update_form: "remplacer des parties du formulaire",
         				op_publish: "publier « {target} »", op_create_form: "créer le formulaire « {target} » ({pages} page(s), {fields} champ(s))", op_create_app: "créer l’application « {target} »",
+        				op_create_workflow: "créer le workflow « {target} »", op_update_workflow: "modifier le workflow « {target} »", op_publish_workflow: "publier le workflow « {target} »",
+        				op_create_workflow_start_form: "créer le formulaire de départ du workflow « {target} »", op_create_workflow_step_form: "créer le formulaire de l’étape « {name} » du workflow « {target} »", op_create_workflow_invite_form: "créer le formulaire d’invitation de l’étape « {name} » du workflow « {target} »",
+        				workflowFromTemplate: "à partir d’un modèle", workflowFromForm: "à partir du formulaire « {name} »", workflowVersion: "(v{version})", workflowFormsOne: "et son formulaire « {name} »", workflowFormsMany: "et ses {count} formulaires",
+        				workflowPart_fields: "champs", workflowPart_states: "étapes", workflowPart_roles: "rôles", workflowPart_startForm: "formulaire de départ", workflowPart_title: "titre", workflowPart_description: "description", workflowPart_initialState: "première étape", workflowPart_definition: "toute sa définition",
         				op_apply_schema: "modifier la structure de la base « {target} »", op_delete_rows: "supprimer des lignes de la table « {target} »", rowsDetail: "{count} lignes", rowsOne: "1 ligne", rowsAll: "toutes ses lignes", op_more: "et d’autres modifications", op_change: "une modification", op_other: "{action} {target}" },
         			en: { title: "Confirm the change", introForm: "Tigo wants to change “{form}”:", introCreate: "Tigo wants to create:", introBase: "Tigo wants to change the Baserow base “{form}”:",
         				allow: "Allow", allowTurn: "Allow all for this turn", refuse: "Refuse",
@@ -7545,6 +7549,10 @@ scriptContent:
         				op_add_flow_element: "add a step to the flow “{flow}”", op_update_flow_element: "change a step of the flow “{flow}”", op_remove_flow_element: "delete a step of the flow “{flow}”", op_move_flow_element: "move a step of the flow “{flow}”",
         				op_set_root: "change the general settings of the form", op_finalize_baserow_bindings: "finish the binding to the Baserow tables", op_update_form: "replace parts of the form",
         				op_publish: "publish “{target}”", op_create_form: "create the form “{target}” ({pages} page(s), {fields} field(s))", op_create_app: "create the application “{target}”",
+        				op_create_workflow: "create the workflow “{target}”", op_update_workflow: "change the workflow “{target}”", op_publish_workflow: "publish the workflow “{target}”",
+        				op_create_workflow_start_form: "create the start form of the workflow “{target}”", op_create_workflow_step_form: "create the form of the step “{name}” of the workflow “{target}”", op_create_workflow_invite_form: "create the invitation form of the step “{name}” of the workflow “{target}”",
+        				workflowFromTemplate: "from a template", workflowFromForm: "from the form “{name}”", workflowVersion: "(v{version})", workflowFormsOne: "and its form “{name}”", workflowFormsMany: "and its {count} forms",
+        				workflowPart_fields: "fields", workflowPart_states: "steps", workflowPart_roles: "roles", workflowPart_startForm: "start form", workflowPart_title: "title", workflowPart_description: "description", workflowPart_initialState: "first step", workflowPart_definition: "its whole definition",
         				op_apply_schema: "change the structure of the base “{target}”", op_delete_rows: "delete rows of the table “{target}”", rowsDetail: "{count} rows", rowsOne: "1 row", rowsAll: "all its rows", op_more: "and other changes", op_change: "a change", op_other: "{action} {target}" },
         			it: { title: "Conferma la modifica", introForm: "Tigo vuole modificare «{form}»:", introCreate: "Tigo vuole creare:", introBase: "Tigo vuole modificare la base Baserow «{form}»:",
         				allow: "Consenti", allowTurn: "Consenti tutto per questo turno", refuse: "Rifiuta",
@@ -7569,6 +7577,10 @@ scriptContent:
         				op_add_flow_element: "aggiungere un passo al flow «{flow}»", op_update_flow_element: "modificare un passo del flow «{flow}»", op_remove_flow_element: "eliminare un passo del flow «{flow}»", op_move_flow_element: "spostare un passo del flow «{flow}»",
         				op_set_root: "modificare le impostazioni generali del modulo", op_finalize_baserow_bindings: "completare il collegamento alle tabelle Baserow", op_update_form: "sostituire parti del modulo",
         				op_publish: "pubblicare «{target}»", op_create_form: "creare il modulo «{target}» ({pages} pagine, {fields} campi)", op_create_app: "creare l’applicazione «{target}»",
+        				op_create_workflow: "creare il workflow «{target}»", op_update_workflow: "modificare il workflow «{target}»", op_publish_workflow: "pubblicare il workflow «{target}»",
+        				op_create_workflow_start_form: "creare il modulo di avvio del workflow «{target}»", op_create_workflow_step_form: "creare il modulo del passo «{name}» del workflow «{target}»", op_create_workflow_invite_form: "creare il modulo di invito del passo «{name}» del workflow «{target}»",
+        				workflowFromTemplate: "a partire da un modello", workflowFromForm: "a partire dal modulo «{name}»", workflowVersion: "(v{version})", workflowFormsOne: "e il suo modulo «{name}»", workflowFormsMany: "e i suoi {count} moduli",
+        				workflowPart_fields: "campi", workflowPart_states: "passi", workflowPart_roles: "ruoli", workflowPart_startForm: "modulo di avvio", workflowPart_title: "titolo", workflowPart_description: "descrizione", workflowPart_initialState: "primo passo", workflowPart_definition: "tutta la sua definizione",
         				op_apply_schema: "modificare la struttura della base «{target}»", op_delete_rows: "eliminare righe della tabella «{target}»", rowsDetail: "{count} righe", rowsOne: "1 riga", rowsAll: "tutte le sue righe", op_more: "e altre modifiche", op_change: "una modifica", op_other: "{action} {target}" },
         			es: { title: "Confirmar el cambio", introForm: "Tigo quiere modificar «{form}»:", introCreate: "Tigo quiere crear:", introBase: "Tigo quiere modificar la base Baserow «{form}»:",
         				allow: "Permitir", allowTurn: "Permitir todo en este turno", refuse: "Rechazar",
@@ -7593,6 +7605,10 @@ scriptContent:
         				op_add_flow_element: "añadir un paso al flow «{flow}»", op_update_flow_element: "modificar un paso del flow «{flow}»", op_remove_flow_element: "eliminar un paso del flow «{flow}»", op_move_flow_element: "mover un paso del flow «{flow}»",
         				op_set_root: "modificar los ajustes generales del formulario", op_finalize_baserow_bindings: "terminar el enlace con las tablas Baserow", op_update_form: "sustituir partes del formulario",
         				op_publish: "publicar «{target}»", op_create_form: "crear el formulario «{target}» ({pages} páginas, {fields} campos)", op_create_app: "crear la aplicación «{target}»",
+        				op_create_workflow: "crear el workflow «{target}»", op_update_workflow: "modificar el workflow «{target}»", op_publish_workflow: "publicar el workflow «{target}»",
+        				op_create_workflow_start_form: "crear el formulario de inicio del workflow «{target}»", op_create_workflow_step_form: "crear el formulario del paso «{name}» del workflow «{target}»", op_create_workflow_invite_form: "crear el formulario de invitación del paso «{name}» del workflow «{target}»",
+        				workflowFromTemplate: "a partir de una plantilla", workflowFromForm: "a partir del formulario «{name}»", workflowVersion: "(v{version})", workflowFormsOne: "y su formulario «{name}»", workflowFormsMany: "y sus {count} formularios",
+        				workflowPart_fields: "campos", workflowPart_states: "pasos", workflowPart_roles: "roles", workflowPart_startForm: "formulario de inicio", workflowPart_title: "título", workflowPart_description: "descripción", workflowPart_initialState: "primer paso", workflowPart_definition: "toda su definición",
         				op_apply_schema: "modificar la estructura de la base «{target}»", op_delete_rows: "eliminar filas de la tabla «{target}»", rowsDetail: "{count} filas", rowsOne: "1 fila", rowsAll: "todas sus filas", op_more: "y otros cambios", op_change: "un cambio", op_other: "{action} {target}" }
         		};
         		// The Studio (its Tigo panel, js/studio_write_confirm.js of lib_ConvertigoMCP): the projects instead of the forms, and a
@@ -7958,6 +7974,10 @@ scriptContent:
         		text = text.replace("{target}", value(item.target)).replace("{flow}", value(item.flow))
         			.replace("{name}", value(item.name)).replace("{to}", value(item.to)).replace("{project}", value(item.project)).replace("{detail}", value(item.detail))
         			.replace("{pages}", "" + (item.pages || 0)).replace("{fields}", "" + (item.fields || 0)).replace(/\s+$/, "");
+        		// A workflow of No Code Studio or of lib_WorkflowEngine (lib_ConvertigoMCP 0.3.0-beta.64): its own words.
+        		if (/workflow/.test(action) && template !== "op_" + action) {
+        			return this.writeConfirmWorkflowText(item, action, text, withProject);
+        		}
         		if (action === "change" && value(item.target).length && template.indexOf("{target}") < 0) {
         			text += " (" + value(item.target) + ")";
         		}
@@ -8001,6 +8021,40 @@ scriptContent:
         		}
         		if (action === "publish" && value(item.access) === "anonymous") {
         			text += t("anonymous");
+        		}
+        		return text;
+        	}
+        	public writeConfirmWorkflowText(item, action, text, withProject?) {
+        		// The workflow by its title, the step of its form, what it is created from, the parts a change touches, and for a
+        		// publication its version and the forms published with it: « publier le workflow « Congés » (v1) et ses 2 formulaires ».
+        		var t = (key: any) => this.agentConfirmText(key);
+        		var value = (text: any) => ("" + (text == null ? "" : text)).trim();
+        		var detail = value(item.detail);
+        		if (action === "create_workflow" && detail === "form") {
+        			text += " " + t("workflowFromForm").replace("{name}", value(item.name));
+        		} else if (action === "create_workflow" && detail === "template") {
+        			text += " " + t("workflowFromTemplate");
+        		}
+        		if (action === "update_workflow" && item.keys && item.keys.length) {
+        			text += " (" + item.keys.map((key: any) => {
+        				var part = t("workflowPart_" + value(key));
+        				return part === "workflowPart_" + value(key) ? value(key) : part;
+        			}).join(", ") + ")";
+        		}
+        		if (action === "publish_workflow") {
+        			if (Number(item.version) > 0) {
+        				text += " " + t("workflowVersion").replace("{version}", "" + Number(item.version));
+        			}
+        			var names = [].concat(item.names || []).map((name: any) => value(name)).filter((name: any) => name.length);
+        			var count = Number(item.forms) || 0;
+        			if (count === 1) {
+        				text += " " + t("workflowFormsOne").replace("{name}", names[0] || "");
+        			} else if (count > 1) {
+        				text += " " + t("workflowFormsMany").replace("{count}", "" + count) + (names.length ? " : " + names.join(", ") + (count > names.length ? ", …" : "") : "");
+        			}
+        		}
+        		if (withProject === true && value(item.project).length) {
+        			text += " " + t("inProject").replace("{project}", value(item.project));
         		}
         		return text;
         	}
