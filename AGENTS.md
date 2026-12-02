@@ -251,6 +251,17 @@ rediscovering the same context.
   MCP internal execution does not populate the original servlet parameters.
   Run `node --test tests/nocode-agent-startup.test.cjs` after Mobile Builder has
   installed its TypeScript dependency to check this separation and timeout paths.
+- A Vibe process keeps its managed MCP token for its whole life. When the token's lease ended during the work, the
+  Bridge's state says `mcpTokenRenewal: "needed"` (warning `mcp_token_expired`): the event read (`readResponseOf`,
+  the user's session) creates a token with `managedMcpTokenHandle` and gives its handle with an `agent_events` read
+  (`mcpBearerTokenHandle`, a short read that does not move the cursor), and the Bridge restarts Vibe with it within
+  the turn. Cover with `node --test tests/assistant_mcp_token_renewal.test.cjs`.
+- Only the errors of the run's own prompt end the run (`agentErrorEndsRun`): not an `acp/response_error` of another
+  method (a setting Vibe refused), not an event flagged `otherRequest`, not the `acp/response_error` that repeats a
+  `turn/error` already read; a `turn/error` with `busy: true` (Vibe still finishing a turn) shows `turnBusy` and is no
+  feedback error. One send of a conversation at a time (`lockConversationSend`, `send.lock` beside it) from the
+  running-turn check to the first save: two sends at once otherwise both wrote the conversation and the busy one put
+  back the state from before it, over the other's turn. Cover with `node --test tests/assistant_send_lock.test.cjs`.
 
 ## UI Expectations
 
@@ -638,6 +649,10 @@ rediscovering the same context.
 
 ## Prompt attachments
 
+- The generic picker sets `accept=.*` only in the macOS Eclipse view. Its SWT
+  chooser otherwise starts with an empty filter and disables file selection.
+  Chrome treats `.*` as an extension filter, so keep the generic web input
+  unrestricted.
 - The prompt footer sends files through `UploadFilesRouter`. With
   `agentBridgeOperational=true` the uploaded temporary files are copied under
   `<conversationDir>/attachments/` by `storeAttachments` and returned as `file`
@@ -664,8 +679,11 @@ rediscovering the same context.
 - TigoAccess credential installation uses `js/tigo_access_files.js`: POSIX
   permissions on Unix, current-process-user ACLs on Windows. Java File permission
   toggles cannot make a Windows file private. Keep symlink rejection, private
-  temporary files and atomic replacement. Run
-  `node --test tests/tigo_access_files.test.cjs` after changing this path.
+  temporary files and atomic replacement. Every turn refreshes the access: write
+  nothing identical, keep one installation at a time (`serialized`), retry a
+  held file's move, and answer ok when the selected key is already in place.
+  Run `node --test tests/tigo_access_files.test.cjs tests/tigo_access_switch.test.cjs`
+  and the native test (interpreted and compiled Rhino) after changing this path.
 - A `local_installation_failed` response means the remote key was already
   obtained. Keep its sanitized operation/cause diagnostic and propagate the local
   error through AgentSetup; do not replace it with PSC troubleshooting or log
