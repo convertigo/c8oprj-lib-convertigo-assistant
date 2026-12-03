@@ -61,12 +61,12 @@ test('Reveal and confirm-before-modifying live in the Preferences category, the 
   }
 });
 
-test('each agent card shows whether that agent is ready, once the Bridge listed the providers', () => {
+test('each agent card renders its own check state', () => {
   const choices = block('↓AgentChoices [', '↓AgentNotReady [');
   for (const provider of ['convertigo', 'vibe', 'codex', 'claude']) {
-    assert.match(choices, new RegExp("hasReadyAgentProvider\\('" + provider + "'\\)"), provider);
+    assert.match(choices, new RegExp("getAgentProviderCheckState\\('" + provider + "'\\)"), provider);
   }
-  assert.equal((choices.match(/hasAgentSettingsProvidersLoaded\(\)/g) || []).length, 4);
+  assert.equal((choices.match(/{{state.text}}/g) || []).length, 4);
 });
 
 test('the style replaces the accordion headers and switches to a side list on wide views', () => {

@@ -1646,6 +1646,7 @@ scriptContent:
         			if (forceFullSettings !== true && presenceRecheck !== true && this.hasAgentSettingsProvidersLoaded && this.hasAgentSettingsProvidersLoaded()) { return; }
         			if (!this.isEmbeddedNoCodeAgent() && (!this.hasLocalAgentBridgeCapability || !this.hasLocalAgentBridgeCapability())) { return; }
         			this.local.AgentSettingsRefreshRunning = true;
+                        this.local.AgentSettingsCheckStartedAt = Date.now();
         			// what the settings page waits for (getSettingsWaitState); a failure stays until the next check
         			var checkKind = forceFullSettings === true ? (refreshCatalog === true ? "catalog" : "check") : "";
         			if (checkKind.length) {
@@ -1729,7 +1730,9 @@ scriptContent:
         					this.c8o.callJsonObject(''lib_ConvertigoAssistant.AgentSettings'', payload).async().then(resolve).catch(reject);
         				});
         			} else {
-        				settingsRequest = this.c8o.callJsonObject(''lib_ConvertigoAssistant.AgentSettings'', payload).async();
+                        settingsRequest = forceFullSettings === true
+                                ? this.readStudioProviderSettings(payload, requestedAt, settingsPageLeft)
+                                : this.c8o.callJsonObject(''lib_ConvertigoAssistant.AgentSettings'', payload).async();
         			}
         			settingsRequest.then((settingsResponse) => {
         				if (settingsTimer !== null) { clearTimeout(settingsTimer); }
@@ -1791,11 +1794,12 @@ scriptContent:
         						}
                                                         if (!selectedProvider && !preserveSelection) { selectedProvider = providers[0]; provider = normalize(selectedProvider && selectedProvider.id); }
         						this.local.AgentProvider = provider;
-        						this.local.AgentModels = selectedProvider && selectedProvider.models ? selectedProvider.models : [];
+                                this.local.AgentModels = selectedProvider?.catalogLoaded !== false && selectedProvider?.models ? selectedProvider.models : [];
         						this.local.AgentProviderSupportsReasoning = selectedProvider && selectedProvider.supports && selectedProvider.supports.reasoning === true;
                                                         var model = clean(preserveSelection && clean(this.local.AgentModel).length ? this.local.AgentModel : (preferencesConfirmed ? preferences.model : (this.local.AgentModel || storedModel || result.model || (settings.defaults && normalize(settings.defaults.provider) === provider ? settings.defaults.model : '''') || selectedProvider && selectedProvider.defaultModel)));
         						if (!model.length && this.local.AgentModels.length) { model = clean(this.local.AgentModels[0] && this.local.AgentModels[0].id); }
-        						this.local.AgentModel = model;
+                                model = this.local.AgentModels.length ? model : "";
+                                this.local.AgentModel = model;
         						if (!preserveSelection) { this.local.AgentSettingsChoice = { provider: provider, model: model, reasoning: clean(preferencesConfirmed ? preferences.reasoning : storedReasoning) }; }
         						var selectedModel = null;
         						for (var j = 0; j < this.local.AgentModels.length; j++) {
@@ -3710,7 +3714,7 @@ scriptContent:
                 if (!providerInfo) {
                     return false;
                 }
-                return providerInfo.ready === true || providerInfo.status === "ready";
+                return providerInfo.catalogLoaded !== false && (providerInfo.ready === true || providerInfo.status === "ready");
             } catch (e) {}
             return false;
         }
@@ -3901,6 +3905,7 @@ scriptContent:
             if (!(this.isAgentBridgeMode && this.isAgentBridgeMode()) || (this.getNoCodeServerAgent && this.getNoCodeServerAgent())) { return false; }
             var p = this.normalizeAgentProviderValue(provider || this.getAgentProvider());
             var descriptor: any = p.length ? this.getAgentProviderDescriptor(p) : null;
+            if (descriptor?.catalogLoaded === false) { return this.local?.AgentProviderChecks?.[p]?.pending === true; }
             if (!this.isProvisionalAgentCatalog(descriptor)) { return false; }
             if (!this.local) { this.local = {}; }
             var since: any = this.local.AgentModelCatalogWaitSince || (this.local.AgentModelCatalogWaitSince = {});
@@ -4253,10 +4258,122 @@ scriptContent:
             this.tick();
             return true;
         }
+        private readStudioProviderSettings(payload: any, requestedAt: number, pageLeft: () => boolean) {
+            const ids = [''convertigo'', ''codex'', ''vibe'', ''claude''];
+            const checks: any = {};
+            const initial = this.getAgentSettingsRoot();
+            const providers: any = {};
+            for (const descriptor of initial.providers || []) { providers[descriptor.id] = descriptor; }
+            for (const id of ids) { checks[id] = { startedAt: requestedAt, pending: true }; }
+            this.local.AgentProviderChecks = checks;
+            let preferences = initial.preferences || null;
+            let agentProfile = initial.agentProfile;
+            let agentProfiles = initial.agentProfiles;
+            const stale = () => pageLeft() || (this.local.AgentSettingsFreshAt || 0) > requestedAt;
+            const snapshot = () => {
+                const list = ids.map(id => providers[id]).filter(Boolean);
+                const defaultProvider = list.find(item => item.id === preferences?.provider && this.isAgentProviderReady(item))
+                    || list.find(item => this.isAgentProviderReady(item));
+                return { ...initial, ok: true, providers: list, preferences, agentProfile, agentProfiles,
+                    defaults: { provider: defaultProvider?.id || '''', model: defaultProvider?.defaultModel || '''' } };
+            };
+            const ticker = setInterval(() => { if (!stale()) { this.tick(); } }, 1000);
+            const timeBudget = 25000;
+            const read = async (id: string) => {
+                const scoped = { ...payload, provider: id, settingsTimeoutMs: timeBudget, __context: payload.__context + ''_'' + id };
+                let timer: any;
+                try {
+                    const response: any = await new Promise((resolve, reject) => {
+                        timer = setTimeout(() => reject(new Error(''timeout'')), timeBudget + 7000);
+                        this.c8o.callJsonObject(''lib_ConvertigoAssistant.AgentSettings'', scoped).async().then(resolve, reject);
+                    });
+                    const result = response?.result;
+                    let settings = result?.settings;
+                    if (settings?.settings?.providers && !settings.providers) { settings = settings.settings; }
+                    const descriptor = settings?.providers?.find(item => item.id === id);
+                    if (result?.ok === false || !descriptor) { throw new Error(''unavailable''); }
+                    if (descriptor.status === ''settings_error'') {
+                        checks[id].error = /timed out|timeout/i.test(descriptor.source?.error || '''') ? ''timeout'' : ''error'';
+                    }
+                    // A failed refresh leaves an already usable catalogue in place.
+                    if (!checks[id].error || !this.isAgentProviderReady(providers[id])) { providers[id] = descriptor; }
+                    preferences = settings.preferences || preferences;
+                    agentProfile = settings.agentProfile || agentProfile;
+                    agentProfiles = settings.agentProfiles || agentProfiles;
+                } catch (e) {
+                    checks[id].error = e?.message === ''timeout'' ? ''timeout'' : ''error'';
+                    if (!providers[id]) { providers[id] = { id, status: ''settings_error'', ready: false, models: [] }; }
+                } finally {
+                    clearTimeout(timer);
+                    checks[id].pending = false;
+                    if (!stale()) {
+                        this.local.AgentSettings = snapshot();
+                        const selected = this.normalizeAgentProviderValue(this.local.AgentProvider);
+                        if (selected === id) {
+                            const descriptor = providers[id];
+                            this.local.AgentRuntime = descriptor.runtime || {};
+                            this.local.AgentRuntimeLoading = false;
+                            this.local.AgentRuntimeProvider = id;
+                            this.local.AgentAuthenticationRequired = descriptor.status === ''authentication_required'';
+                            const models = descriptor.catalogLoaded === false ? [] : descriptor.models || [];
+                            this.local.AgentModels = models;
+                            if (!models.some(model => model.id === this.local.AgentModel)) {
+                                const preferred = preferences?.provider === id ? preferences.model : providers[id].defaultModel;
+                                this.local.AgentModel = models.find(model => model.id === preferred)?.id || models[0]?.id || '''';
+                            }
+                            this.local.AgentProviderSupportsReasoning = descriptor.supports?.reasoning === true;
+                            const model = models.find(model => model.id === this.local.AgentModel);
+                            this.local.AgentReasoningLevels = this.local.AgentProviderSupportsReasoning ? model?.reasoningLevels || [] : [];
+                            this.local.AgentReasoningEffort = this.resolveAgentReasoning([this.local.AgentReasoningEffort, model?.defaultReasoning], true);
+                        }
+                        if (this.setEnableChat) { this.setEnableChat(); }
+                        this.tick();
+                    }
+                }
+            };
+            return Promise.all(ids.map(read)).then(() => ({ result: { ok: true, settings: snapshot() } })).finally(() => clearInterval(ticker));
+        }
+        
+        public agentProviderSettingsText(key: string) {
+            const language = String(this.global?.currentLanguage?.() || ''en'').substring(0, 2);
+            const texts: any = {
+                fr: { checking: ''Vérification en cours'', ready: ''Prêt'', signIn: ''Connexion requise'', connect: ''Se connecter'', error: ''Réglages indisponibles'', timeout: ''Délai de vérification dépassé'', missing: ''Runtime non installé'', unsupported: ''Profil non pris en charge'', catalog: ''Liste des modèles non chargée'', reload: ''Recharger la liste'' },
+                en: { checking: ''Checking'', ready: ''Ready'', signIn: ''Sign-in required'', connect: ''Sign in'', error: ''Settings unavailable'', timeout: ''Check timed out'', missing: ''Runtime not installed'', unsupported: ''Unsupported profile'', catalog: ''Model list not loaded'', reload: ''Reload list'' },
+                it: { checking: ''Verifica in corso'', ready: ''Pronto'', signIn: ''Accesso richiesto'', connect: ''Accedi'', error: ''Impostazioni non disponibili'', timeout: ''Tempo di verifica scaduto'', missing: ''Runtime non installato'', unsupported: ''Profilo non supportato'', catalog: ''Elenco dei modelli non caricato'', reload: ''Ricarica elenco'' },
+                es: { checking: ''Verificando'', ready: ''Listo'', signIn: ''Inicio de sesión requerido'', connect: ''Iniciar sesión'', error: ''Ajustes no disponibles'', timeout: ''Tiempo de verificación agotado'', missing: ''Runtime no instalado'', unsupported: ''Perfil no compatible'', catalog: ''Lista de modelos sin cargar'', reload: ''Recargar lista'' }
+            };
+            return (texts[language] || texts.en)[key] || key;
+        }
+        
+        public getAgentProviderCheckState(provider: string) {
+            const check = this.local?.AgentProviderChecks?.[provider];
+            const descriptor = this.getAgentProviderDescriptor(provider);
+            const state = (kind: string, key: string) => ({ kind, text: this.agentProviderSettingsText(key) });
+            if (this.local?.AgentSettingsRefreshRunning === true && (check?.pending || !check && !descriptor)) {
+                const started = check?.startedAt || this.local.AgentSettingsCheckStartedAt || Date.now();
+                return { kind: ''checking'', text: this.agentProviderSettingsText(''checking'') + '' · '' + Math.floor(Math.max(0, Date.now() - started) / 1000) + '' s'' };
+            }
+            if (descriptor?.status === ''authentication_required'' || descriptor?.authentication?.configured === false && descriptor?.runtime?.installed === true) {
+                return state(''signIn'', ''signIn'');
+            }
+            if (check?.error) { return state(''error'', check.error); }
+            if (descriptor?.status === ''unsupported_profile'') { return state(''error'', ''unsupported''); }
+            if (descriptor?.status === ''missing'') { return state(''error'', ''missing''); }
+            if (descriptor?.status === ''settings_error'') { return state(''error'', ''error''); }
+            if (this.isAgentProviderReady(descriptor) && descriptor.catalogLoaded !== false && descriptor.models?.length) { return state(''ready'', ''ready''); }
+            return state(''error'', ''catalog'');
+        }
+        
+        public showAgentCatalogMissing() {
+            const provider = this.normalizeAgentProviderValue(this.local?.AgentProvider);
+            const loaded = (item: any) => item?.catalogLoaded !== false && !!item?.models?.length;
+            return provider ? !loaded(this.getAgentProviderDescriptor(provider))
+                : !(this.getAgentSettingsRoot().providers || []).some(loaded);
+        }
         public getAgentModelOptions(provider = null) {
             var p = this.normalizeAgentProviderValue(provider || this.getAgentProvider());
             var descriptor = this.getAgentProviderDescriptor(p);
-            var models = descriptor && descriptor.models ? descriptor.models : [];
+            var models = descriptor?.catalogLoaded !== false && descriptor?.models ? descriptor.models : [];
             if (models.length) {
                 var mapped = [];
                 for (var i = 0; i < models.length; i++) {
@@ -4374,7 +4491,10 @@ scriptContent:
                     return options[i].label;
                 }
             }
-            return value.length ? value : ((this.getAgentProviderLabel ? this.getAgentProviderLabel(provider) : "Agent") + " default");
+            if (model == null && !this.local?.Conversation && !options.length && this.isAgentBridgeMode && this.isAgentBridgeMode()) {
+                        return this.agentProviderSettingsText(''catalog'');
+                    }
+                    return value;
         }
         public isNoCodeServerManaged() {
             return !!(this.local && this.local.AgentSettings && this.local.AgentSettings.serverSettings && this.local.AgentSettings.serverSettings.managed === true);
@@ -4405,7 +4525,7 @@ scriptContent:
             var descriptor: any = this.getAgentProviderDescriptor(provider);
             var settings: any = this.getAgentSettingsRoot ? this.getAgentSettingsRoot() : {};
             var model = clean(server.model) || clean(descriptor && descriptor.defaultModel) || clean(settings && settings.defaults && settings.defaults.model);
-            var models = descriptor && descriptor.models ? descriptor.models : [];
+            var models = descriptor?.catalogLoaded !== false && descriptor?.models ? descriptor.models : [];
             var entry: any = null;
             for (var i = 0; i < models.length; i++) {
                 if (clean(models[i] && models[i].id) === model) {
@@ -11614,7 +11734,13 @@ title: Tigo
                   htmlTemplate: '<ng-container *ngIf="{lang: ((global && global.currentLanguage ? global.currentLanguage() : ''en'') + '''').substring(0, 2), managed: (local?.AgentSettings?.serverSettings?.managed === true && local?.AgentSettings?.serverSettings?.administrator !== true), admin: (local?.AgentSettings?.serverSettings?.managed === true && local?.AgentSettings?.serverSettings?.administrator === true), section: ((local?.AgentSettings?.serverSettings?.managed === true && local?.AgentSettings?.serverSettings?.administrator !== true && [''agent'', ''runtime'', ''mcp''].includes(local?.ResourceAccordion || ''agent'')) ? ''prefs'' : (local?.ResourceAccordion || ''agent''))} as tab"><nav class="tigo-settings-tabs" [class.library-open]="tab.section === ''prompts'' || tab.section === ''skills'' || tab.section === ''mcp''" role="tablist" [attr.aria-label]="t(''Agent_Settings_Title'', ''Configuration Agent IA'')"><button *ngIf="!tab.managed" type="button" role="tab" class="tigo-settings-tab" [class.active]="tab.section === ''agent''" [attr.aria-selected]="tab.section === ''agent''" (click)="onTigoResourcesAccordionChange({target: {tagName: ''ION-ACCORDION-GROUP''}, detail: {value: ''agent''}})"><ion-icon name="options-outline" aria-hidden="true"></ion-icon><span class="tigo-settings-tab-copy"><span class="tigo-settings-tab-label">{{tigoText(''agent'')}}</span><span class="tigo-settings-tab-status">{{local?.AgentProvider ? getAgentProviderLabel() : ''''}}{{isAgentModelCatalogPending() ? '' · '' + agentConfiguringText(''short'') : ((local?.AgentModel ? '' · '' + getAgentModelLabel() : '''') + (getAgentReasoningLabel() ? '' · '' + getAgentReasoningLabel() : ''''))}}</span></span></button><button type="button" role="tab" class="tigo-settings-tab" [class.active]="tab.section === ''prefs''" [attr.aria-selected]="tab.section === ''prefs''" (click)="onTigoResourcesAccordionChange({target: {tagName: ''ION-ACCORDION-GROUP''}, detail: {value: ''prefs''}})"><ion-icon name="eye-outline" aria-hidden="true"></ion-icon><span class="tigo-settings-tab-copy"><span class="tigo-settings-tab-label">{{tab.lang === ''fr'' ? ''Préférences'' : (tab.lang === ''it'' ? ''Preferenze'' : (tab.lang === ''es'' ? ''Preferencias'' : ''Preferences''))}}</span><span class="tigo-settings-tab-status">Reveal {{getAgentRevealMode() ? t(''Agent_Enabled'', ''Activé'') : t(''Agent_Disabled'', ''Désactivé'')}}{{'' · '' + (tab.lang === ''fr'' ? ''Français'' : (tab.lang === ''it'' ? ''Italiano'' : (tab.lang === ''es'' ? ''Español'' : ''English'')))}}</span></span></button><button type="button" role="tab" class="tigo-settings-tab tigo-settings-tab-account" [class.active]="tab.section === ''account''" [attr.aria-selected]="tab.section === ''account''" (click)="onTigoResourcesAccordionChange({target: {tagName: ''ION-ACCORDION-GROUP''}, detail: {value: ''account''}})"><ion-icon name="person-circle-outline" aria-hidden="true"></ion-icon><span class="tigo-settings-tab-copy"><span class="tigo-settings-tab-label">{{quotaLabel(''account'')}}</span><span class="tigo-settings-tab-status">{{getAccountTabStatus()}}</span></span></button><button *ngIf="!tab.managed" type="button" role="tab" class="tigo-settings-tab" [class.active]="tab.section === ''runtime''" [attr.aria-selected]="tab.section === ''runtime''" [attr.title]="getAgentStackStatusText()" (click)="onTigoResourcesAccordionChange({target: {tagName: ''ION-ACCORDION-GROUP''}, detail: {value: ''runtime''}})"><ion-icon name="layers-outline" aria-hidden="true"></ion-icon><span class="tigo-settings-tab-copy"><span class="tigo-settings-tab-label">{{tigoText(''runtime'')}}</span><span class="tigo-settings-tab-status"><span class="tigo-settings-dot" [class.is-update]="isAgentStackUpdateAvailable()" aria-hidden="true"></span>{{agentStackOfferText(getAgentStackChannel() === ''preview'' ? ''channelPreview'' : ''channelStable'')}}{{isAgentStackUpdateAvailable() ? '' · '' + (tab.lang === ''fr'' ? ''mise à jour disponible'' : (tab.lang === ''it'' ? ''aggiornamento disponibile'' : (tab.lang === ''es'' ? ''actualización disponible'' : ''update available''))) : ''''}}</span></span></button><button type="button" role="tab" class="tigo-settings-tab tigo-settings-tab-library" [class.active]="tab.section === ''prompts'' || tab.section === ''skills'' || tab.section === ''mcp''" [attr.aria-selected]="tab.section === ''prompts'' || tab.section === ''skills'' || tab.section === ''mcp''" (click)="onTigoResourcesAccordionChange({target: {tagName: ''ION-ACCORDION-GROUP''}, detail: {value: ''prompts''}})"><ion-icon name="library-outline" aria-hidden="true"></ion-icon><span class="tigo-settings-tab-copy"><span class="tigo-settings-tab-label">{{tab.lang === ''fr'' ? ''Bibliothèque'' : (tab.lang === ''it'' ? ''Libreria'' : (tab.lang === ''es'' ? ''Biblioteca'' : ''Library''))}}</span><span class="tigo-settings-tab-status">{{local?.ResourcePromptItems?.length || 0}} {{tigoText(''prompts'')}} · {{local?.ResourceSkillItems?.length || 0}} {{tigoText(''skills'')}}{{tab.managed ? '''' : '' · '' + (local?.ResourceMcpItems?.length || 0) + '' MCP''}}</span></span></button><div class="tigo-library-tabs" role="presentation"><button type="button" role="tab" class="tigo-settings-tab tigo-settings-subtab" [class.active]="tab.section === ''prompts''" [attr.aria-selected]="tab.section === ''prompts''" (click)="onTigoResourcesAccordionChange({target: {tagName: ''ION-ACCORDION-GROUP''}, detail: {value: ''prompts''}})"><ion-icon name="document-text-outline" aria-hidden="true"></ion-icon><span class="tigo-settings-tab-copy"><span class="tigo-settings-tab-label">{{tigoText(''prompts'')}}</span><span class="tigo-settings-tab-status">{{local?.ResourcePromptItems?.length || 0}}</span></span></button><button type="button" role="tab" class="tigo-settings-tab tigo-settings-subtab" [class.active]="tab.section === ''skills''" [attr.aria-selected]="tab.section === ''skills''" (click)="onTigoResourcesAccordionChange({target: {tagName: ''ION-ACCORDION-GROUP''}, detail: {value: ''skills''}})"><ion-icon name="extension-puzzle-outline" aria-hidden="true"></ion-icon><span class="tigo-settings-tab-copy"><span class="tigo-settings-tab-label">{{tigoText(''skills'')}}</span><span class="tigo-settings-tab-status">{{local?.ResourceSkillItems?.length || 0}}</span></span></button><button *ngIf="!tab.managed" type="button" role="tab" class="tigo-settings-tab tigo-settings-subtab" [class.active]="tab.section === ''mcp''" [attr.aria-selected]="tab.section === ''mcp''" (click)="onTigoResourcesAccordionChange({target: {tagName: ''ION-ACCORDION-GROUP''}, detail: {value: ''mcp''}})"><ion-icon name="server-outline" aria-hidden="true"></ion-icon><span class="tigo-settings-tab-copy"><span class="tigo-settings-tab-label">{{tigoText(''mcp'')}}</span><span class="tigo-settings-tab-status">{{local?.ResourceMcpItems?.length || 0}}</span></span></button></div></nav><p *ngIf="tab.admin" class="tigo-server-scope" role="note" style="margin: 10px 18px 0; font-size: 12px; line-height: 1.45; opacity: .78">{{tab.lang === ''fr'' ? ''Ces réglages s’appliquent à tous les utilisateurs du No Code Studio.'' : (tab.lang === ''it'' ? ''Queste impostazioni valgono per tutti gli utenti del No Code Studio.'' : (tab.lang === ''es'' ? ''Estos ajustes se aplican a todos los usuarios del No Code Studio.'' : ''These settings apply to every user of the No Code Studio.''))}}</p><p *ngIf="tab.managed" class="tigo-server-scope" role="note" style="margin: 10px 18px 0; font-size: 12px; line-height: 1.45; opacity: .78">{{getNoCodeAgentNote()}}</p></ng-container>'
                 ↓SettingsWait [ngx.components.UICustom-1794870000001]: 
                   comment: 'What the settings page waits for (getSettingsWaitState): the check of the agent, a refresh of the model catalog, a save; a check that did not finish says so with Retry. Under the tabs, in every tab.'
-                  htmlTemplate: '<div *ngIf="getSettingsWaitState() as wait" class="tigo-settings-wait" [class.is-error]="wait.error" [attr.role]="wait.error ? ''alert'' : ''status''" aria-live="polite" style="display: flex; align-items: center; gap: 8px; margin: 10px 18px 0; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; line-height: 1.4; color: var(--ion-text-color, inherit)" [style.background]="wait.error ? ''color-mix(in srgb, var(--ion-color-danger, #c5000f) 10%, transparent)'' : ''color-mix(in srgb, var(--ion-color-primary, #2f6fed) 9%, transparent)''"><ion-spinner *ngIf="!wait.error" name="crescent" aria-hidden="true" style="width: 16px; height: 16px; flex: 0 0 auto; color: var(--ion-color-primary, #2f6fed)"></ion-spinner><span style="flex: 1 1 auto">{{wait.text}}</span><ion-button *ngIf="wait.retry" fill="clear" size="small" class="tigo-settings-wait-retry" (click)="retrySettingsCheck()">{{settingsWaitText(''retry'')}}</ion-button></div>'
+                  htmlTemplate: |
+                    '<div *ngIf="getSettingsWaitState() as wait" class="tigo-settings-wait" [class.is-error]="wait.error" [attr.role]="wait.error ? ''alert'' : ''status''" aria-live="polite" style="display: flex; align-items: center; gap: 8px; margin: 10px 18px 0; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; line-height: 1.4; color: var(--ion-text-color, inherit)" [style.background]="wait.error ? ''color-mix(in srgb, var(--ion-color-danger, #c5000f) 10%, transparent)'' : ''color-mix(in srgb, var(--ion-color-primary, #2f6fed) 9%, transparent)''"><ion-spinner *ngIf="!wait.error" name="crescent" aria-hidden="true" style="width: 16px; height: 16px; flex: 0 0 auto; color: var(--ion-color-primary, #2f6fed)"></ion-spinner><span style="flex: 1 1 auto">{{wait.text}}</span><ion-button *ngIf="wait.retry" fill="clear" size="small" class="tigo-settings-wait-retry" (click)="retrySettingsCheck()">{{settingsWaitText(''retry'')}}</ion-button></div>
+                    <div *ngIf="showAgentCatalogMissing() && local.ResourceAccordion === ''agent''" class="tigo-settings-wait" role="status">
+                      <span>{{agentProviderSettingsText(''catalog'')}}</span>
+                      <ion-button *ngIf="canConnectSelectedAgent()" fill="clear" size="small" (click)="connectSelectedAgent()">{{agentProviderSettingsText(''connect'')}}</ion-button>
+                      <ion-button *ngIf="!canConnectSelectedAgent()" fill="clear" size="small" [disabled]="local.AgentSettingsRefreshRunning === true" (click)="refreshAgentModelCatalog()">{{agentProviderSettingsText(''reload'')}}</ion-button>
+                    </div>'
                 ↓ResourceSearch [ngx.components.UIDynamicElement-1792084623537]: 
                   beanData: '{"ionBean":"DivTag"}'
                   tagName: div
@@ -12130,7 +12256,7 @@ title: Tigo
                                       - MobileSmartSourceType: 'script:this.getConvertigoAccessRefusalText() || this.t(''Agent_Provider_Convertigo_Copy'', ''No setup, uses your Convertigo account'')'
                             ↓ProviderState [ngx.components.UICustom-1793872653026]: 
                               comment: Ready or to set up, once the Bridge listed the providers.
-                              htmlTemplate: '<ng-container *ngIf="hasAgentSettingsProvidersLoaded()"><span *ngIf="((global && global.currentLanguage ? global.currentLanguage() : ''en'') + '''').substring(0, 2) as lang" class="agent-provider-state" [class.is-checking]="!hasReadyAgentProvider(''convertigo'') && (local?.AgentSettingsRefreshRunning === true || local?.AgentRuntimeLoading === true)" [class.is-ready]="hasReadyAgentProvider(''convertigo'')">{{hasReadyAgentProvider(''convertigo'') ? (lang === ''fr'' ? ''Prêt'' : (lang === ''it'' ? ''Pronto'' : (lang === ''es'' ? ''Listo'' : ''Ready''))) : ((local?.AgentSettingsRefreshRunning === true || local?.AgentRuntimeLoading === true) ? (lang === ''fr'' ? ''Vérification…'' : (lang === ''it'' ? ''Verifica…'' : (lang === ''es'' ? ''Comprobando…'' : ''Checking…''))) : (lang === ''fr'' ? ''À configurer'' : (lang === ''it'' ? ''Da configurare'' : (lang === ''es'' ? ''Por configurar'' : ''Needs setup''))))}}</span></ng-container>'
+                              htmlTemplate: <span *ngIf="getAgentProviderCheckState('convertigo') as state" class="agent-provider-state" [class.is-ready]="state.kind === 'ready'" [class.is-missing]="state.kind === 'error' || state.kind === 'signIn'">{{state.text}}</span>
                             ↓SelectedIcon [ngx.components.UIDynamicElement-1789580000034]: 
                               beanData: |
                                 '{
@@ -12318,7 +12444,7 @@ title: Tigo
                                       - MobileSmartSourceType: script:this.t('Agent_Provider_Vibe_Copy', 'Explore and create quickly')
                             ↓ProviderState [ngx.components.UICustom-1793872658359]: 
                               comment: Ready or to set up, once the Bridge listed the providers.
-                              htmlTemplate: '<ng-container *ngIf="hasAgentSettingsProvidersLoaded()"><span *ngIf="((global && global.currentLanguage ? global.currentLanguage() : ''en'') + '''').substring(0, 2) as lang" class="agent-provider-state" [class.is-checking]="!hasReadyAgentProvider(''vibe'') && (local?.AgentSettingsRefreshRunning === true || local?.AgentRuntimeLoading === true)" [class.is-ready]="hasReadyAgentProvider(''vibe'')">{{hasReadyAgentProvider(''vibe'') ? (lang === ''fr'' ? ''Prêt'' : (lang === ''it'' ? ''Pronto'' : (lang === ''es'' ? ''Listo'' : ''Ready''))) : ((local?.AgentSettingsRefreshRunning === true || local?.AgentRuntimeLoading === true) ? (lang === ''fr'' ? ''Vérification…'' : (lang === ''it'' ? ''Verifica…'' : (lang === ''es'' ? ''Comprobando…'' : ''Checking…''))) : (lang === ''fr'' ? ''À configurer'' : (lang === ''it'' ? ''Da configurare'' : (lang === ''es'' ? ''Por configurar'' : ''Needs setup''))))}}</span></ng-container>'
+                              htmlTemplate: <span *ngIf="getAgentProviderCheckState('vibe') as state" class="agent-provider-state" [class.is-ready]="state.kind === 'ready'" [class.is-missing]="state.kind === 'error' || state.kind === 'signIn'">{{state.text}}</span>
                             ↓SelectedIcon [ngx.components.UIDynamicElement-1787737642874]: 
                               beanData: |
                                 '{
@@ -12506,7 +12632,7 @@ title: Tigo
                                       - MobileSmartSourceType: script:this.t('Agent_Provider_Codex_Copy', 'Build and modify code')
                             ↓ProviderState [ngx.components.UICustom-1793872662113]: 
                               comment: Ready or to set up, once the Bridge listed the providers.
-                              htmlTemplate: '<ng-container *ngIf="hasAgentSettingsProvidersLoaded()"><span *ngIf="((global && global.currentLanguage ? global.currentLanguage() : ''en'') + '''').substring(0, 2) as lang" class="agent-provider-state" [class.is-checking]="!hasReadyAgentProvider(''codex'') && (local?.AgentSettingsRefreshRunning === true || local?.AgentRuntimeLoading === true)" [class.is-ready]="hasReadyAgentProvider(''codex'')">{{hasReadyAgentProvider(''codex'') ? (lang === ''fr'' ? ''Prêt'' : (lang === ''it'' ? ''Pronto'' : (lang === ''es'' ? ''Listo'' : ''Ready''))) : ((local?.AgentSettingsRefreshRunning === true || local?.AgentRuntimeLoading === true) ? (lang === ''fr'' ? ''Vérification…'' : (lang === ''it'' ? ''Verifica…'' : (lang === ''es'' ? ''Comprobando…'' : ''Checking…''))) : (lang === ''fr'' ? ''À configurer'' : (lang === ''it'' ? ''Da configurare'' : (lang === ''es'' ? ''Por configurar'' : ''Needs setup''))))}}</span></ng-container>'
+                              htmlTemplate: <span *ngIf="getAgentProviderCheckState('codex') as state" class="agent-provider-state" [class.is-ready]="state.kind === 'ready'" [class.is-missing]="state.kind === 'error' || state.kind === 'signIn'">{{state.text}}</span>
                             ↓SelectedIcon [ngx.components.UIDynamicElement-1787737656266]: 
                               beanData: |
                                 '{
@@ -12694,7 +12820,7 @@ title: Tigo
                                       - MobileSmartSourceType: script:this.t('Agent_Provider_Claude_Copy', 'Reason deeply and build carefully')
                             ↓ProviderState [ngx.components.UICustom-1793872665680]: 
                               comment: Ready or to set up, once the Bridge listed the providers.
-                              htmlTemplate: '<ng-container *ngIf="hasAgentSettingsProvidersLoaded()"><span *ngIf="((global && global.currentLanguage ? global.currentLanguage() : ''en'') + '''').substring(0, 2) as lang" class="agent-provider-state" [class.is-checking]="!hasReadyAgentProvider(''claude'') && (local?.AgentSettingsRefreshRunning === true || local?.AgentRuntimeLoading === true)" [class.is-ready]="hasReadyAgentProvider(''claude'')">{{hasReadyAgentProvider(''claude'') ? (lang === ''fr'' ? ''Prêt'' : (lang === ''it'' ? ''Pronto'' : (lang === ''es'' ? ''Listo'' : ''Ready''))) : ((local?.AgentSettingsRefreshRunning === true || local?.AgentRuntimeLoading === true) ? (lang === ''fr'' ? ''Vérification…'' : (lang === ''it'' ? ''Verifica…'' : (lang === ''es'' ? ''Comprobando…'' : ''Checking…''))) : (lang === ''fr'' ? ''À configurer'' : (lang === ''it'' ? ''Da configurare'' : (lang === ''es'' ? ''Por configurar'' : ''Needs setup''))))}}</span></ng-container>'
+                              htmlTemplate: <span *ngIf="getAgentProviderCheckState('claude') as state" class="agent-provider-state" [class.is-ready]="state.kind === 'ready'" [class.is-missing]="state.kind === 'error' || state.kind === 'signIn'">{{state.text}}</span>
                             ↓SelectedIcon [ngx.components.UIDynamicElement-1789370113997]: 
                               beanData: |
                                 '{

@@ -3721,7 +3721,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     if (sequence === "agent_settings") {
       var presenceRead = !!params && (params.runtimePresenceOnly === true || /^(true|1|yes|on)$/i.test(trim(params.runtimePresenceOnly)));
       var settingsContextKind = presenceRead ? "" : "full_";
-      payload.__context = "studio_assistant_settings_" + settingsContextKind + java.lang.Integer.toHexString(new java.lang.String(callerSessionId()).hashCode());
+      var settingsProvider = trim(params && params.provider).toLowerCase();
+      var providerContext = ["convertigo", "codex", "vibe", "claude"].indexOf(settingsProvider) >= 0 ? settingsProvider + "_" : "";
+      payload.__context = "studio_assistant_settings_" + settingsContextKind + providerContext + java.lang.Integer.toHexString(new java.lang.String(callerSessionId()).hashCode());
     }
     var bridgeUrl = trim(options.bridgeBaseUrl) || defaultBridgeUrl(options);
     var headers = { "X-Convertigo-No-Log": "true" };
@@ -9825,7 +9827,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       runtimePresenceOnly: typeof options.runtimePresenceOnly === "undefined" ? "" : options.runtimePresenceOnly
     };
     try {
-      var settings = bridgeCall(options, "agent_settings", payload, 120000);
+      var settingsTimeout = providerFilter.length && trim(payload.settingsTimeoutMs).length
+        ? intValue(payload.settingsTimeoutMs, 25000, 1000, 60000) + 5000 : 120000;
+      var settings = bridgeCall(options, "agent_settings", payload, settingsTimeout);
       settings.ok = settings.ok !== false;
       // every reader of the settings (the settings screen, a new conversation, the answer of a setup) sees the refusal
       attachTigoAccessRefusal(settings);

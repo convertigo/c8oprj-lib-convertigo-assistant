@@ -1035,4 +1035,9 @@ rediscovering the same context.
   choice is retained. A panel start or a conversation creation says neither and
   keeps the Bridge's caches: a refresh starts a Vibe process, probes the gateway
   models' efforts and starts the wrapper metadata process.
+- The Studio configuration reads each provider in its own Convertigo context
+  and applies each answer as it arrives. The cards show elapsed check time and
+  the last result of each check. A loaded catalogue stays usable during a failed
+  refresh. Without a loaded catalogue, show its missing state and offer reload
+  or sign-in. Run `node --test tests/settings-wait.test.cjs tests/nocode-panel-start-cost.test.cjs`.
 - Run tests/assistant_settings_home.test.cjs with setup and panel-start tests.

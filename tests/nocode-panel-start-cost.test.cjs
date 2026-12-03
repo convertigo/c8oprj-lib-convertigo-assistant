@@ -43,6 +43,10 @@ test('the settings are read on Bridge contexts of their own, one per caller sess
   assert.equal(posts[2].__context, posts[0].__context.replace('studio_assistant_settings_', 'studio_assistant_settings_full_'));
   assert.equal(posts[3].__context, posts[2].__context, 'one full-read context per session');
   assert.equal(posts[4].__context, undefined, 'starts, prompts and stops keep the shared context that orders them');
+  sandbox.bridgeCall({ userId: 'studio' }, 'agent_settings', { provider: 'claude', runtimePresenceOnly: false }, 30000);
+  sandbox.bridgeCall({ userId: 'studio' }, 'agent_settings', { provider: 'codex', runtimePresenceOnly: false }, 30000);
+  assert.equal(posts[5].__context, posts[2].__context.replace('_full_', '_full_claude_'));
+  assert.equal(posts[6].__context, posts[2].__context.replace('_full_', '_full_codex_'));
   const other = bridgeCallSandbox('session-B');
   other.sandbox.bridgeCall({ userId: 'forms-user' }, 'agent_settings', { runtimePresenceOnly: true }, 120000);
   assert.notEqual(other.posts[0].__context, posts[0].__context, 'another browser session');

@@ -10,15 +10,93 @@ const { ts, read, pageClass, formattedEntries } = require('./helpers/assistant-s
 const PAGE = '_c8oProject/mobilePages/Page.yaml';
 const pageYaml = read(PAGE);
 
-function subject(names) {
+function subject(names, environment = {}) {
   const ast = ts.createSourceFile('page.ts', pageClass(), ts.ScriptTarget.Latest, true);
   const members = ast.statements.find(ts.isClassDeclaration).members.filter((m) => m.name && names.includes(m.name.getText(ast)));
   assert.deepEqual(members.map((m) => m.name.getText(ast)).sort(), [...names].sort());
-  const sandbox = { setTimeout: () => 0 };
+  const sandbox = { setTimeout: () => 0, ...environment };
   vm.runInNewContext(ts.transpileModule('class Subject { ' + members.map((m) => m.getText(ast)).join('\n') + ' }; this.Subject = Subject;',
     { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText, sandbox);
   return new sandbox.Subject();
 }
+
+test('Studio applies each provider separately and shows the remaining checks with their own state', async () => {
+  let now = 1000;
+  let nextTimer = 0;
+  const timeouts = new Map();
+  const intervals = new Map();
+  const requests = new Map();
+  const page = subject(['readStudioProviderSettings', 'isAgentProviderReady', 'getAgentProviderDescriptor',
+    'getAgentProviderCheckState', 'agentProviderSettingsText', 'showAgentCatalogMissing', 'getAgentModelOptions',
+    'getAgentModelLabel', 'getDefaultAgentModel', 'getAgentNotReadyState', 'canConnectSelectedAgent'], {
+    Date: { now: () => now },
+    setTimeout: (callback, ms) => { timeouts.set(++nextTimer, { callback, ms }); return nextTimer; },
+    clearTimeout: id => timeouts.delete(id),
+    setInterval: (callback, ms) => { intervals.set(++nextTimer, { callback, ms }); return nextTimer; },
+    clearInterval: id => intervals.delete(id)
+  });
+  let redraws = 0;
+  Object.assign(page, {
+    local: { AgentProvider: 'claude', AgentModel: 'old-default', AgentRuntimeLoading: true, AgentSettingsRefreshRunning: true },
+    global: { currentLanguage: () => 'fr' },
+    getAgentSettingsRoot: () => page.local.AgentSettings || {},
+    normalizeAgentProviderValue: value => String(value || '').trim().toLowerCase(),
+    cleanProjectName: value => String(value || '').trim(),
+    getAgentProvider: () => page.local.AgentProvider,
+    getAgentModel: () => page.local.AgentModel,
+    isAgentBridgeMode: () => true,
+    hasReadyAgentProvider: id => page.isAgentProviderReady(page.getAgentProviderDescriptor(id)),
+    resolveAgentReasoning: () => '',
+    tick: () => { redraws++; },
+    c8o: { callJsonObject: (name, payload) => {
+      assert.equal(name, 'lib_ConvertigoAssistant.AgentSettings');
+      return { async: () => new Promise(resolve => requests.set(payload.provider, { payload, resolve })) };
+    } }
+  });
+  const finish = (id, descriptor) => requests.get(id).resolve({ result: { ok: true, settings: { providers: [{ id, ...descriptor }] } } });
+  const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+  assert.equal(page.getAgentModelLabel(), 'Liste des modèles non chargée');
+  assert.equal(page.getDefaultAgentModel(), '');
+  const pending = page.readStudioProviderSettings({ __context: 'settings' }, now, () => false);
+  assert.deepEqual([...requests.keys()], ['convertigo', 'codex', 'vibe', 'claude']);
+  assert.deepEqual([...requests.values()].map(({ payload }) => payload.__context), ['settings_convertigo', 'settings_codex', 'settings_vibe', 'settings_claude']);
+  assert.ok([...timeouts.values()].every(timer => timer.ms === 32000));
+  assert.equal(page.getAgentProviderCheckState('codex').text, 'Vérification en cours · 0 s');
+  now += 5100;
+  for (const interval of intervals.values()) interval.callback();
+  assert.equal(redraws, 1);
+  assert.equal(page.getAgentProviderCheckState('codex').text, 'Vérification en cours · 5 s');
+
+  finish('claude', { ready: true, catalogLoaded: true, models: [{ id: 'claude-model', label: 'Claude modèle' }] });
+  await flush();
+  assert.equal(page.getAgentProviderCheckState('claude').text, 'Prêt');
+  assert.equal(page.getAgentModelLabel(), 'Claude modèle');
+  assert.equal(page.local.AgentModel, 'claude-model');
+  assert.equal(page.local.AgentRuntimeLoading, false);
+  assert.equal(page.local.AgentSettingsRefreshRunning, true);
+  assert.equal(page.showAgentCatalogMissing(), false);
+  assert.equal(page.getAgentProviderCheckState('codex').kind, 'checking');
+
+  page.local.AgentProvider = 'codex';
+  finish('codex', { status: 'authentication_required', authentication: { configured: false }, runtime: { installed: true }, models: [] });
+  finish('vibe', { status: 'configuration_required', catalogLoaded: false, models: [{ id: 'placeholder' }] });
+  await flush();
+  assert.equal(page.getAgentProviderCheckState('codex').text, 'Connexion requise');
+  assert.equal(page.local.AgentModel, '');
+  assert.equal(page.showAgentCatalogMissing(), true);
+  assert.equal(page.canConnectSelectedAgent(), true);
+  assert.equal(page.getAgentProviderCheckState('vibe').text, 'Liste des modèles non chargée');
+  assert.equal(page.getAgentModelOptions('vibe').length, 0);
+  assert.equal(timeouts.size, 1);
+  for (const timer of timeouts.values()) timer.callback();
+  await pending;
+  assert.equal(page.getAgentProviderCheckState('convertigo').text, 'Délai de vérification dépassé');
+  assert.equal(page.getAgentProviderCheckState('claude').text, 'Prêt');
+  assert.equal(intervals.size, 0);
+  for (const id of requests.keys()) assert.match(pageYaml, new RegExp("getAgentProviderCheckState\\('" + id + "'\\)"));
+  assert.match(pageYaml, /\(click\)="connectSelectedAgent\(\)"/);
+  assert.match(pageYaml, /\(click\)="refreshAgentModelCatalog\(\)"/);
+});
 
 function waitPage(language = 'fr') {
   const page = subject(['settingsWaitText', 'getSettingsWaitState', 'retrySettingsCheck', 'refreshAgentModelCatalog']);
@@ -91,7 +169,7 @@ test('the opening reads the cached catalog; Refresh models, a sign-in and a re-r
   assert.equal((pageYaml.match(/refreshAgentSettingsAfterHostContext\(true, false, true\)/g) || []).length, 3,
     'Refresh models, the sign-in, the Convertigo key (Retry repeats the kind that failed)');
   // the banner under the tabs, the footer status
-  assert.match(pageYaml, /↓SettingsWait \[ngx\.components\.UICustom-\d+\]: \n[^\n]+\n\s+htmlTemplate: '<div \*ngIf="getSettingsWaitState\(\) as wait"/);
+  assert.match(pageYaml, /↓SettingsWait \[ngx\.components\.UICustom-\d+\]: \n[^\n]+\n\s+htmlTemplate: \|\n\s+'<div \*ngIf="getSettingsWaitState\(\) as wait"/);
   assert.match(pageYaml, /<ion-spinner \*ngIf="!wait\.error" name="crescent"/);
   assert.match(pageYaml, /\(click\)="retrySettingsCheck\(\)"/);
   assert.match(pageYaml, /MobileSmartSourceType: 'script:''agent-settings-sync-status'' \+ \(this\.getSettingsWaitState && this\.getSettingsWaitState\(\)/);

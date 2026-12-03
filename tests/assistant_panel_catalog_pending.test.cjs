@@ -60,6 +60,15 @@ test('a listing that never comes stops the wait after three minutes, per agent',
   assert.equal(p.isAgentModelCatalogPending('codex'), true);
 });
 
+test('an explicitly unloaded catalogue is pending only while its provider is being checked', () => {
+  const p = panel({ value: 1000 }, [{ id: 'convertigo', catalogLoaded: false, source: { type: 'config' } }]);
+  assert.equal(p.isAgentModelCatalogPending(), false);
+  p.local.AgentProviderChecks = { convertigo: { pending: true } };
+  assert.equal(p.isAgentModelCatalogPending(), true);
+  p.local.AgentProviderChecks.convertigo.pending = false;
+  assert.equal(p.isAgentModelCatalogPending(), false);
+});
+
 test('no wait outside the agent mode or for the model the No Code administrators chose', () => {
   const now = { value: 1000 };
   const p = panel(now, [{ id: 'convertigo', source: { type: 'fallback' } }]);

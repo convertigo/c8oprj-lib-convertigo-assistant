@@ -91,7 +91,7 @@ test('the settings of a desktop Studio attach the last refusal to the Convertigo
   assert.equal(none.providers[0].accessRefusal, undefined, 'no refusal file');
   // in the one read of the settings: the settings screen, a new conversation and the answer of a setup all carry it
   const client = read('js/agent_bridge_client.js');
-  assert.match(client, /var settings = bridgeCall\(options, "agent_settings", payload, 120000\);\n\s+settings\.ok = settings\.ok !== false;\n\s+\/\/[^\n]*\n\s+attachTigoAccessRefusal\(settings\);/);
+  assert.match(client, /var settings = bridgeCall\(options, "agent_settings", payload, settingsTimeout\);\n\s+settings\.ok = settings\.ok !== false;\n\s+\/\/[^\n]*\n\s+attachTigoAccessRefusal\(settings\);/);
   assert.equal((client.match(/attachTigoAccessRefusal\(settings\);/g) || []).length, 1);
 });
 

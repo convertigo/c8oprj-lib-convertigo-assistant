@@ -54,11 +54,14 @@ test('one conversation is in the singular', () => {
 });
 
 test('an agent being checked says so instead of "Needs setup"', () => {
-  const states = page.split('↓ProviderState [').slice(1).map(block => plain(block.slice(0, 4000)));
-  assert.equal(states.length, 4);
-  for (const state of states) {
-    assert.match(state, /\(local\?\.AgentSettingsRefreshRunning === true \|\| local\?\.AgentRuntimeLoading === true\) \? \(lang === 'fr' \? 'Vérification…' : \(lang === 'it' \? 'Verifica…' : \(lang === 'es' \? 'Comprobando…' : 'Checking…'\)\)\)/);
-    assert.match(state, /\[class\.is-checking\]="!hasReadyAgentProvider\('(convertigo|vibe|codex|claude)'\) && \(local\?\.AgentSettingsRefreshRunning === true \|\| local\?\.AgentRuntimeLoading === true\)"/);
+  const p = methods(['getAgentProviderCheckState', 'agentProviderSettingsText']);
+  p.local = { AgentSettingsRefreshRunning: true, AgentProviderChecks: { convertigo: { pending: true, startedAt: Date.now() } } };
+  p.getAgentProviderDescriptor = () => null;
+  for (const [language, text] of Object.entries({ fr: 'Vérification en cours', it: 'Verifica in corso', es: 'Verificando', en: 'Checking' })) {
+    p.global = { currentLanguage: () => language };
+    const state = p.getAgentProviderCheckState('convertigo');
+    assert.equal(state.kind, 'checking');
+    assert.match(state.text, new RegExp('^' + text + ' · \\d+ s$'));
   }
 });
 

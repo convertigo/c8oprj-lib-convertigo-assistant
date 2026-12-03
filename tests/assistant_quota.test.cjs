@@ -13,6 +13,7 @@ const code=ts.transpileModule('class QuotaPage{'+methods+'}',{compilerOptions:{t
 const sandbox={Date,console};vm.runInNewContext(code+'\nthis.QuotaPage=QuotaPage;',sandbox);
 const page=new sandbox.QuotaPage();let provider='convertigo';const events=[];
 page.local={Conversation:'first'};page.global={language:'fr'};page.translate={currentLang:'fr'};
+page.agentUiLanguage=()=>page.translate.currentLang;
 page.getAgentProvider=()=>provider;page.getAgentProviderLabel=p=>p;page.isAgentBridgeMode=()=>true;page.tick=()=>{};
 page.requestTigoResources=()=>{}; // Library startup is covered separately; isolate quota events here.
 page.events={publish(topic,data){events.push({topic,data});}};
@@ -66,7 +67,10 @@ assert.equal(find(portalNode,'Href').properties.attrValue.mode,'SCRIPT');
 assert.equal(find(portalNode,'Rel').properties.attrValue.value,'noopener noreferrer');
 assert.equal(find(footer,'QuotaRows').properties.directiveItemName,'quotaRow');
 assert.equal(find(root,'ReadQuota').properties.requestable.value,'lib_ConvertigoAssistant.AgentQuota');
-assert.ok(!/fetch\(|callJson/.test(methods));
+const quotaSource=ts.createSourceFile('quota.ts','class QuotaPage{'+methods+'}',ts.ScriptTarget.Latest,true);
+const quotaMethods=quotaSource.statements[0].members.filter(member=>/quota/i.test(member.name?.getText(quotaSource)||''));
+assert.ok(quotaMethods.some(member=>member.name.getText(quotaSource)==='requestAgentQuota'));
+for(const method of quotaMethods) assert.doesNotMatch(method.getText(quotaSource),/fetch\(|callJson/);
 // The compact indicator uses the limiting account window, never Vibe context capacity.
 provider='codex';page.local.AgentQuotaConversation=page.local.Conversation;
 page.local.AgentQuota={provider:'codex',available:true,kind:'limits',windows:[{usedPercent:21,windowDurationMins:300},{remainingPercent:7,windowDurationMins:10080}]};
