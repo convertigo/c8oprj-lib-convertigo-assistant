@@ -4394,6 +4394,27 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return models.length ? models[0] : null;
   }
 
+  // A skill on for a new conversation can ask for its agent profile (Tigo library, skill.json "agentProfile"), as a
+  // project does through its settings. It applies only when the request names no profile, and the conversation keeps
+  // it: turning the skill off later does not change the profile of a conversation already started.
+  function applySkillAgentProfile(options, requestedProfile, threadid, projectFilter) {
+    var userId = trim(options.userId);
+    if (requestedProfile.length || (userId.length && userId.toLowerCase() !== "studio") ||
+      !C8O.tigoResources || typeof C8O.tigoResources.agentProfile !== "function") {
+      return;
+    }
+    var profile = trim(C8O.tigoResources.agentProfile({ threadid: threadid, projectId: projectFilter, userId: userId }));
+    if (profile !== "flow" || !flowCapabilityAvailable()) {
+      return;
+    }
+    if (trim(options.mcpEndpoint) === defaultMcpEndpoint({ agentProfile: normalizeSkillProfile(options) })) {
+      options.mcpEndpoint = "";
+    }
+    delete options.agentCapabilityProfile;
+    options.agentProfile = profile;
+    options.skillProfile = profile;
+  }
+
   function applyAgentSettingsDefaults(options, settings, provider) {
     options = options || {};
     settings = settings || {};
@@ -10055,6 +10076,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     var userKey = normalizeUserKey(options.userId);
     var provider = trim(options.provider).length ? normalizeProvider(options.provider) : "all";
     var skillProfile = normalizeSkillProfile(options);
+    var requestedProfile = trim(options.agentProfile || options.skillProfile || options.assistantContext);
     var projectFilter = trim(options.targetProject || options.projectName || options.projectId);
     var includeSettings = boolValue(options.includeSettings, true);
     var requestedThreadId = normalizeThreadId(options.threadid);
@@ -10145,6 +10167,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     }
     var state = readState(requestedThreadId);
     if (state === null) {
+      applySkillAgentProfile(options, requestedProfile, requestedThreadId, projectFilter);
       state = createState(options);
     }
     state = ensureState(state);
@@ -11093,6 +11116,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         return agentChanged;
       }
       if (state === null) {
+        applySkillAgentProfile(options, trim(options.agentProfile || options.skillProfile || options.assistantContext), threadid,
+          trim(options.targetProject || options.projectName || options.projectId));
         state = createState(options);
       }
       state = ensureState(state);

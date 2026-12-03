@@ -804,6 +804,15 @@ rediscovering the same context.
   panel lists the library per project in context, refreshes it on a Studio
   project selection, when the composer opens Skills/MCP, and after 30 s. Cover
   with `node --test tests/tigo_resources*.test.cjs tests/tigo_compact_resources.test.cjs`.
+- A skill's `skill.json` may ask for an agent profile (`"agentProfile"`, only
+  `flow` today, `SKILL_AGENT_PROFILES`): a library ships it in its own
+  `.tigo/skills`. When a new Studio conversation starts and the request names no
+  profile, `applySkillAgentProfile` (conversation creation and first message)
+  asks `C8O.tigoResources.agentProfile`, a read of the skills on for it (its
+  selection, else the draft, which it leaves for `prepare()`), and starts it in
+  that profile if the engine offers it, as a project's settings do. The
+  conversation keeps its profile; No Code users never get one from a skill.
+  Cover with `node --test tests/tigo_resources.test.cjs tests/tigo_skill_agent_profile.test.cjs`.
 - MCP activation uses an opaque private-memory handle and conversation homes;
   raw secrets never enter browser state, prompts, records or generated configs.
   Keep the managed Convertigo skill/MCP intact.

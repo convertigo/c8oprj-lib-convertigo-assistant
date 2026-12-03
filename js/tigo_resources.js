@@ -25,6 +25,8 @@ if (typeof C8O === "undefined") {
 C8O.tigoResources = (function () {
   // Characters of project skills applied by default that a turn includes in full (a skill body is at most 64 KiB).
   var AUTO_SKILL_BUDGET = 48000;
+  // The agent profiles a skill can ask for (skill.json "agentProfile"): the conversations it starts with use it.
+  var SKILL_AGENT_PROFILES = ["flow"];
   function fail(code) {
     var e = new Error(code);
     e.code = code;
@@ -135,6 +137,12 @@ C8O.tigoResources = (function () {
     }
     if (kind === "skill") {
       value.requiresMcp = unique(data.requiresMcp);
+      if (text(data.agentProfile).length) {
+        if (SKILL_AGENT_PROFILES.indexOf(text(data.agentProfile)) < 0) {
+          fail("invalid_agent_profile");
+        }
+        value.agentProfile = text(data.agentProfile);
+      }
       languages.forEach(function (code) {
         var body = value.translations[code].body;
         if (
@@ -1103,7 +1111,30 @@ C8O.tigoResources = (function () {
         fingerprint: host.hash(JSON.stringify(connections))
       };
     }
+    // The agent profile that a skill on in a conversation asks for, or "" (Studio only). A read: unlike prepare, it
+    // leaves the conversation's selection and the draft as they are. A new conversation reads the draft, the choices
+    // made before its first message. A skill that is gone or misses its MCP connections asks for nothing.
+    function agentProfile(state) {
+      if (!who.admin) {
+        return "";
+      }
+      var thread = text(state.threadid),
+        s = thread.length && host.read(personal, selection(thread)) ? selected(thread) : selected(""),
+        found = "";
+      activeSkills(s, text(state.projectId || state.primaryProject).trim()).keys.some(function (k) {
+        try {
+          var item = entry(k),
+            needs = (item.data.requiresMcp || []).filter(function (required) {
+              return s.mcp.indexOf(required) < 0;
+            });
+          found = needs.length ? "" : text(item.data.agentProfile);
+        } catch (ignoreUnavailableSkill) {}
+        return found.length > 0;
+      });
+      return found;
+    }
     return {
+      agentProfile: agentProfile,
       execute: function (args) {
         if (
           ["list", "get", "readFile"].indexOf(
@@ -1438,6 +1469,14 @@ C8O.tigoResources = (function () {
     javaHost: javaHost,
     manage: function (args) {
       return create(javaHost(context)).execute(args);
+    },
+    // Never stops a conversation: an unreadable library asks for no profile.
+    agentProfile: function (state) {
+      try {
+        return create(javaHost(context)).agentProfile(state || {});
+      } catch (ignoreUnreadableLibrary) {
+        return "";
+      }
     },
     prepare: function (state) {
       try {

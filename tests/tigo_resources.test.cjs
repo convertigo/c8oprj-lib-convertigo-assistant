@@ -715,3 +715,52 @@ test("a personal skill created by the agent starts not on by default; the user d
   f.api.execute({ action: "skillDefault", key: result.item.key, input: { enabled: true } });
   assert.match(f.api.prepare({ threadid: "c2", provider: "codex", projectId: "Other", language: "en" }).text, /Source: workspace::skill:agent-made/);
 });
+function profileSkill(f, project, id, profile) {
+  projectSkill(f, project, id);
+  f.files.set(
+    "project/" + project + "/skills/" + id + "/skill.json",
+    JSON.stringify({
+      schemaVersion: 1,
+      id,
+      defaultLanguage: "en",
+      translations: { en: { title: "Profile " + id, description: "Asks for " + profile } },
+      agentProfile: profile,
+    }),
+  );
+  return "project:" + project + ":skill:" + id;
+}
+test("a skill turned on for a new conversation asks for its agent profile without consuming the draft", () => {
+  const f = withProjects(fixture());
+  assert.equal(f.api.agentProfile({ threadid: "", projectId: "" }), "");
+  const key = profileSkill(f, "Other", "build-profile", "flow");
+  assert.equal(f.api.agentProfile({ threadid: "", projectId: "Demo" }), "", "a skill of another project, off, asks for nothing");
+  f.api.execute({ action: "select", input: { skills: [key], mcp: [], off: [] } });
+  assert.equal(f.api.agentProfile({ threadid: "", projectId: "" }), "flow");
+  assert.equal(f.api.agentProfile({ threadid: "c1", projectId: "Demo" }), "flow", "a new conversation reads the draft");
+  assert.deepEqual(plain(f.api.execute({ action: "list" }).selection.skills), [key], "the draft stays for the first message");
+  f.api.prepare({ threadid: "c1", provider: "claude", language: "en" });
+  assert.equal(f.api.agentProfile({ threadid: "c1" }), "flow", "the conversation keeps its choices");
+  assert.equal(f.api.agentProfile({ threadid: "c2", projectId: "Demo" }), "", "the next conversation starts from the defaults");
+  assert.equal(f.api.agentProfile({ threadid: "c3", projectId: "Other" }), "flow", "on by default in its own project");
+  f.api.execute({ action: "select", threadid: "c4", input: { skills: [], mcp: [], off: [key] } });
+  assert.equal(f.api.agentProfile({ threadid: "c4", projectId: "Other" }), "", "turned off for a conversation");
+});
+test("skills ask only for known agent profiles, and a skill without one is unchanged", () => {
+  assert.equal(lib.normalize("skill", { ...data("example", "skill"), agentProfile: "flow" }).agentProfile, "flow");
+  assert.throws(() => lib.normalize("skill", { ...data("example", "skill"), agentProfile: "nocode" }), /invalid_agent_profile/);
+  assert.equal("agentProfile" in plain(lib.normalize("skill", data("example", "skill"))), false);
+  const f = withProjects(fixture());
+  const odd = profileSkill(f, "Demo", "odd-profile", "full-access");
+  assert.throws(() => f.api.execute({ action: "select", input: { skills: [odd], mcp: [], off: [] } }), /invalid_agent_profile/);
+  f.files.set("users/studio/conversations/c1.json", JSON.stringify({ skills: [odd] }));
+  assert.equal(f.api.agentProfile({ threadid: "c1", projectId: "Demo" }), "", "an invalid manifest asks for nothing");
+});
+test("No Code users never get an agent profile from skills", () => {
+  const f = withProjects(fixture(false, "user@example.com"));
+  f.files.set("users/user@example.com/skills/mine/SKILL.md", "---\nname: mine\ndescription: Mine\n---\nBody");
+  f.files.set(
+    "users/user@example.com/skills/mine/skill.json",
+    JSON.stringify({ schemaVersion: 1, id: "mine", defaultLanguage: "en", translations: { en: { title: "Mine", description: "Mine" } }, agentProfile: "flow" }),
+  );
+  assert.equal(f.api.agentProfile({ threadid: "c1", userId: "user@example.com" }), "");
+});

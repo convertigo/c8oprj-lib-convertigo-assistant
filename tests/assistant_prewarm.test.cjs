@@ -139,7 +139,7 @@ function sendWith({ taken, prompt }) {
     optionsWithRequestFallbacks: v => v, enrichNoCodePrompt: v => v, extractUserMessage: v => v, buildSequencePrompt: v => v,
     normalizeThreadId: v => String(v ?? ''), readState: () => null, ensureState: v => v,
     createState: options => ({ threadid: options.threadid || 'agent-new', handle: options.threadid || 'agent-new', provider: options.provider, status: '' }),
-    clearCancellationRequested() {}, firstOptionValue: () => '', noCodeConversationContext: () => null, conversationTitleFromText: v => v,
+    applySkillAgentProfile() {}, clearCancellationRequested() {}, firstOptionValue: () => '', noCodeConversationContext: () => null, conversationTitleFromText: v => v,
     normalizeAssistantLanguage: () => 'fr', detectLanguage: () => 'fr', enrichViewerDebugOptions() {}, collectFeedbackContextNames() {}, feedbackCatalogKey: () => '',
     addArrayValue: (a, v) => (a || []).concat([v]), agentSlashCommandName: () => '',
     shouldInstallForRun: () => false, shouldShowAgentPreparingProgress: () => false,
