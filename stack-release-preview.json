@@ -4,9 +4,9 @@
   "projects": [
     {
       "name": "lib_ConvertigoMCP",
-      "version": "0.3.0-beta.63",
-      "tag": "v0.3.0-beta.63",
-      "importUrl": "lib_ConvertigoMCP=https://github.com/convertigo/c8oprj-lib-c8o-mcp/releases/download/v0.3.0-beta.63/lib_ConvertigoMCP.car"
+      "version": "0.3.0-beta.64",
+      "tag": "v0.3.0-beta.64",
+      "importUrl": "lib_ConvertigoMCP=https://github.com/convertigo/c8oprj-lib-c8o-mcp/releases/download/v0.3.0-beta.64/lib_ConvertigoMCP.car"
     },
     {
       "name": "lib_ConvertigoAgentBridge",
@@ -16,9 +16,9 @@
     },
     {
       "name": "lib_ConvertigoAssistant",
-      "version": "1.6.0-beta.49",
-      "tag": "v1.6.0-beta.49",
-      "importUrl": "lib_ConvertigoAssistant=https://github.com/convertigo/c8oprj-lib-convertigo-assistant/releases/download/v1.6.0-beta.49/lib_ConvertigoAssistant.car"
+      "version": "1.6.0-beta.50",
+      "tag": "v1.6.0-beta.50",
+      "importUrl": "lib_ConvertigoAssistant=https://github.com/convertigo/c8oprj-lib-convertigo-assistant/releases/download/v1.6.0-beta.50/lib_ConvertigoAssistant.car"
     }
   ]
 }
