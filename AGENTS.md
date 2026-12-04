@@ -323,8 +323,11 @@ rediscovering the same context.
   its accent border, no animation under `prefers-reduced-motion`. The dock and the
   side column keep the plan line, never the reasoning. Once settled, the reasoning
   folds into its work log step: a bulb, "Réflexion · duration — first sentence"
-  in the accent colour (size in the tooltip), the latest one of the turn open
-  (`isLatestReasoningStep`), the text in the normal colour. A block over 8,000
+  in the accent colour (size in the tooltip), the text in the normal colour.
+  While the turn runs its latest block is open and the older ones fold; once the
+  turn ends every block folds, the latest one included, and so does a
+  conversation opened again from the history (`isReasoningOpenByDefault`). A
+  block the user opened or closed keeps that state. A block over 8,000
   characters keeps its head and tail with an "omitted" marker, and the client
   also writes it whole to `runs/<runid>.reasoning/r<n>.txt` (`full` refs), which
   "show all" reads through `AgentReasoningText` (caller's own conversation only).

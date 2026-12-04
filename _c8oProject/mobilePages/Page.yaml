@@ -6388,9 +6388,17 @@ scriptContent:
         		// A question or an exclamation keeps its mark; otherwise the ellipsis takes the place of the closing punctuation.
         		return more && !/[?!]$/.test(sentence) ? sentence.replace(/[\s.,;:…]+$/, "") + "…" : sentence;
         	}
+        	public isReasoningOpenByDefault(item, step) {
+        		// While a turn runs, its latest reasoning is open and the older ones fold: an older block closes when a newer one
+        		// comes. When the turn ends (the final answer written, the run no longer writing), every block folds, the latest
+        		// one included, so the answer is not read under the model's working notes; a conversation opened again from the
+        		// history shows them folded too. [open] is set only when this value changes, so a block the user opened or closed
+        		// keeps that state until then, and for good once the turn is over.
+        		return !!item && item.writing === true && this.isLatestReasoningStep(item, step);
+        	}
         	public isLatestReasoningStep(item, step) {
-        		// The latest reasoning of a turn is open by default, the older ones stay folded: an older block closes when a newer
-        		// one comes, a block the user opened or closed keeps that state until then. Found once per read of the turn.
+        		// The latest reasoning of a turn (isReasoningOpenByDefault opens it while the turn runs). Found once per read of the
+        		// turn.
         		var steps = item && item.progressItems ? item.progressItems : [];
         		var key = steps.length + "|" + (item && item.progressNow ? item.progressNow : "") + "|" + (item && item.writing === true ? "1" : "0");
         		var self: any = this;
@@ -18250,7 +18258,7 @@ title: Tigo
                           attrValue: 
                             - xmlizable: 
                               - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                              - MobileSmartSourceType: script:this.isLatestReasoningStep(item, step)
+                              - MobileSmartSourceType: script:this.isReasoningOpenByDefault(item, step)
                         ↓Summary [ngx.components.UIDynamicElement-1792530000007]: 
                           beanData: '{"ionBean":"DivTag"}'
                           tagName: summary
