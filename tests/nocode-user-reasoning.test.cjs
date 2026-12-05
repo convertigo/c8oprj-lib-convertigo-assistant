@@ -26,7 +26,8 @@ const LEVELS = [{ id: 'low', label: 'Low' }, { id: 'medium', label: 'Medium' }, 
 
 // A page of the No Code Studio, as the settings answer leaves it (applyNoCodeServerDefaults).
 function noCodePage({ server = {}, language = 'fr', answer = { ok: true, userReasoning: 'low' } } = {}) {
-  const page = subject(['isNoCodeServerManaged', 'noCodeEffortText', 'getNoCodeServerAgent', 'getNoCodeAgentNote', 'setNoCodeUserReasoning', 'getNoCodeComposerModels']);
+  const page = subject(['isNoCodeServerManaged', 'noCodeEffortText', 'getNoCodeServerAgent', 'getNoCodeAgentNote', 'setNoCodeUserReasoning', 'getNoCodeComposerModels',
+    'getNoCodeComposerModel']);
   const calls = [];
   const descriptor = { id: 'convertigo', defaultModel: 'glm-5-3', supports: { reasoning: true }, models: [
     { id: 'glm-5-3', label: 'GLM 5.3', defaultReasoning: 'high', reasoningLevels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }, { id: 'max', label: 'Max' }] },
@@ -175,7 +176,7 @@ test('the composer\'s model select: read only for a locked model, the model chan
   assert.doesNotMatch(select, /attrName: '\[disabled\]'/, 'one disabled value for the select');
   assert.match(select, /attrName: '\[attr\.title\]'/);
   assert.match(footer, /\.agent-prompt-model-select\.select-disabled \{\n\s+opacity: \.9;/, 'legible, not Ionic\'s 0.3');
-  const code = action('// No Code server: the model is the administrators one, shown read only');
+  const code = action('// No Code server: the user own model among those of the server agent');
   const run = (page, model) => new Promise((resolve) => new Function('page', 'event', 'props', 'resolve', code)(page, { model }, {}, resolve));
   const { page } = noCodePage();
   page.local.AgentModel = 'mistral-large-4';

@@ -4,87 +4,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const { read, backendParts } = require('./helpers/assistant-source.cjs');
+const { read } = require('./helpers/assistant-source.cjs');
+const { fixture } = require('./helpers/nocode-server-fixture.cjs');
 
-function fixture({ studio = false, webAdmin = false, admin = false, user = 'alice@example.com', symbols = {}, platformPolicy = '', c8oformsRight = true, tigoRight = true, method = 'POST', origin = 'https://settings.example.test', token = '', sessionToken = '', fetchSite = null, configuredUrl = '', requestUrl = 'https://settings.example.test/convertigo/projects/lib_ConvertigoAssistant/.json', bridgeLevels = { 'mistral-large-4': ['low', 'medium', 'high'], 'glm-5-3': ['low', 'high', 'max'] }, bridgeDown = false, files = new Map() } = {}) {
-  const store = new Map(Object.entries(symbols));
-  const edits = [];
-  const bridgeCalls = [];
-  // a file of the workspace: its path, read and written through the helpers of the Assistant
-  function File(parent, name) { this.path = (parent && parent.path ? parent.path : String(parent)) + '/' + name; }
-  File.prototype.exists = function () { return files.has(this.path); };
-  File.prototype.delete = function () { return files.delete(this.path); };
-  // what the Bridge offers (agent_settings, cached catalog): the Convertigo agent and its models' levels
-  const bridgeSettings = () => ({ ok: true, providers: [{ id: 'convertigo', defaultModel: 'glm-5-3', supports: { reasoning: true },
-    models: Object.keys(bridgeLevels).map(id => ({ id, defaultReasoning: bridgeLevels[id][0], reasoningLevels: bridgeLevels[id].map(level => ({ id: level, label: level })) })) }] });
-  const uri = value => {
-    const u = new URL(value);
-    return { getScheme: () => u.protocol.slice(0, -1), getHost: () => u.hostname,
-      getPort: () => u.port ? Number(u.port) : -1, getUserInfo: () => u.username || u.password || null,
-      getRawPath: () => u.pathname, getRawQuery: () => u.search || null, getRawFragment: () => u.hash || null };
-  };
-  const sandbox = {
-    context: { httpSession: {}, httpServletRequest: {
-      getMethod: () => method,
-      getHeader: name => name.toLowerCase() === 'origin' ? origin : (name.toLowerCase() === 'x-xsrf-token' ? token : (name.toLowerCase() === 'sec-fetch-site' ? fetchSite : null)),
-      getParameter: () => null, getRequestURL: () => requestUrl
-    } },
-    configuredConvertigoBaseUrl: () => configuredUrl,
-    Packages: { com: { twinsoft: { convertigo: { engine: { enums: { SessionAttribute: { xsrfToken: { get: () => sessionToken } } } } } } } },
-    MessageDigest: { isEqual: (a, b) => a.length === b.length && require('node:crypto').timingSafeEqual(a, b) },
-    trim: value => String(value ?? '').trim(),
-    log: { info() {}, warn() {} },
-    java: { net: { URI: function (value) { return uri(value); } }, lang: { String: function (value) { return { getBytes: () => Buffer.from(String(value), 'utf8') }; }, System: { getProperty: name => (name === 'convertigo.engine.agents.tool_policy' ? platformPolicy : null) } } },
-    Engine: {
-      isStudioMode: () => studio,
-      theApp: { databaseObjectsManager: {
-        symbolsGetValue: name => (store.has(name) ? store.get(name) : null),
-        symbolsEdit: (oldName, name, value) => { edits.push(['edit', name, value]); store.delete(oldName); store.set(name, value); },
-        symbolsDelete: name => { edits.push(['delete', name]); store.delete(name); }
-      } }
-    },
-    normalizeProvider: value => {
-      const provider = String(value ?? '').trim().toLowerCase();
-      return provider === 'mistral-vibe' ? 'vibe' : (provider === 'claude-code' ? 'claude' : provider || 'vibe');
-    },
-    assistantProfileDescriptor: options => ({ id: String(options.userId || '').trim() && options.userId !== 'studio' ? 'nocode' : 'generalist' }),
-    truthyAccess: value => value === true || String(value ?? '').trim().toLowerCase() === 'true',
-    isWebAdminSession: () => webAdmin,
-    agentAccessSequenceAvailable: () => c8oformsRight,
-    publicState: state => ({ threadid: state.threadid, provider: state.provider }),
-    agentAccessOfSession: () => ({ admin }),
-    bridgeCallerRefusal: () => null,
-    noCodeAgentRefusal: () => (tigoRight ? null : { ok: false, status: 'failed', error: { code: 'agent_not_allowed', message: 'agent_not_allowed' } }),
-    withCallerUserId: options => Object.assign(options || {}, { userId: user }),
-    File,
-    resolveWorkspaceRoot: () => '/workspace',
-    safePathPart: value => String(value),
-    normalizeUserKey: value => String(value ?? '').trim().toLowerCase(),
-    readJsonFile: file => (files.has(file.path) ? JSON.parse(files.get(file.path)) : null),
-    writeJsonFile: (file, value) => { files.set(file.path, JSON.stringify(value)); },
-    now: () => 1794850000000,
-    agentSettingsForOptions: (options, workspaceRoot, userKey, projectFilter, provider) => {
-      bridgeCalls.push({ options: { ...options }, userKey, provider });
-      if (bridgeDown) { return { ok: false, status: 'error', error: 'bridge down' }; }
-      return bridgeSettings();
-    },
-    C8O: { assistantAgentBridge: {} }
-  };
-  const requestHelpers = read('js/agent_bridge_client.js').includes('function noCodeServerSettingsWriteRefusal(')
-    ? ['noCodeServerSettingsWriteRefusal', 'noCodeSettingsOrigin'] : [];
-  vm.runInNewContext(backendParts([...requestHelpers,'serverSymbolValue', 'noCodeServerChoice', 'readNoCodeServerSettings', 'noCodeServerSettings',
-    'isNoCodeAdministrator', 'withNoCodeServerSettings', 'applyNoCodeServerDefaults', 'saveNoCodeServerSettings',
-    'keepNoCodeServerValues', 'noCodeAgentChanged', ...['settingsObjectOf', 'noCodeUserReasoningFile', 'noCodeUserReasoning',
-      'noCodeServerModelLevels', 'saveNoCodeUserReasoning', 'saveCallerReasoning', 'providerSettings', 'modelSettings']
-      .filter(name => read('js/agent_bridge_client.js').includes('function ' + name + '('))],
-  ['NOCODE_SERVER_SYMBOLS', 'NOCODE_SERVER_PROVIDERS', 'NOCODE_SERVER_REASONING', 'NOCODE_SERVER_CHOICES']), sandbox);
-  // the public entry point is an assignment: run it with the same helpers
-  const source = read('js/agent_bridge_client.js');
-  const start = source.indexOf('  C8O.assistantAgentBridge.serverSettings = function (options) {');
-  const end = source.indexOf('\n  };\n', start) + 5;
-  vm.runInNewContext(source.slice(start, end), sandbox);
-  return { sandbox, store, edits, user, files, bridgeCalls };
-}
 
 test('a No Code user gets the server agent, model and effort, whatever the page sends, and saves none of them', () => {
   const { sandbox } = fixture({ symbols: { 'assistant.nocode.provider': 'mistral-vibe', 'assistant.nocode.model': 'mistral-large-4', 'assistant.nocode.reasoning': 'High' } });

@@ -954,8 +954,8 @@ rediscovering the same context.
   (or the platform property) is the operator's, read only.
   Only where C8Oforms knows the right (`agentAccessSequenceAvailable`): elsewhere
   the users keep their own choice.
-  `withNoCodeServerSettings` puts the server's agent, model and effort on every
-  No Code request, clears the service tier and the runtime update flags of a
+  `withNoCodeServerSettings` puts the server's agent, the model the user runs on
+  and their effort on every No Code request, clears the service tier and the runtime update flags of a
   user, and saves no preference (`savePreferences` "false", kept by
   `keepNoCodeServerValues` after the request fallbacks of `agentSettingsForOptions`).
   A conversation of another agent than the server's answers `agent_changed`
@@ -967,19 +967,36 @@ rediscovering the same context.
   Preferences tab sets the default of "confirm before changing" and the feedback
   policy, the Runtime tab the update channel (`AgentServerSettings`). A user
   keeps Reveal, confirm before changing, feedback when the policy is `user`,
-  prompts and skills, and their own reasoning effort; no agent, runtime or MCP tab.
+  prompts and skills, their own model on the Convertigo agent, and their own
+  reasoning effort; no agent, runtime or MCP tab.
   The page keys this on `serverSettings.managed === true` (never on the surface
-  alone). Every user, administrators included, sees the server's agent and model
-  read only (the composer's model select holds that model alone, `locked`, and is
-  disabled: `getNoCodeComposerModels`; settings note `getNoCodeAgentNote`) and
-  chooses their own effort among the levels of that
-  model (`getNoCodeServerAgent`, `setNoCodeUserReasoning`; composer select and the
-  first block of the Preferences tab): `AgentServerSettings` action `reasoning`
-  (`saveCallerReasoning`) checks the level against the Bridge's cached catalog and
-  keeps it in `agents/nocode/users/<userKey>/reasoning.json` with the agent and
-  model it was chosen for; `withNoCodeServerSettings` runs the user's turns on it
-  while the server keeps that agent and model, else on the server default
-  (`noCodeUserReasoning`). The answers carry it as `serverSettings.userReasoning`.
+  alone). Every user, administrators included, sees the server's agent read only
+  (settings note `getNoCodeAgentNote`). On the Convertigo agent
+  (`serverSettings.userModelAllowed`, `NOCODE_USER_MODEL_PROVIDERS`) each user picks
+  their own model among the models the server's gateway key sees, the list of the
+  administrators' picker (`getNoCodeServerAgent`, `setNoCodeUserModel`; the composer
+  select, `getNoCodeComposerModels` with a « Default (<administrators' model>) »
+  entry `__nocode_server_model__`, and the « Your model » block of the Preferences
+  tab, `UserModelSettings`, in the look of the agent tab's model list):
+  `AgentServerSettings` action `model` (`saveCallerModel`, `saveNoCodeUserModel`)
+  refuses a model the Bridge's catalog of the server's agent does not list and keeps
+  it in `agents/nocode/users/<userKey>/model.json` with its levels and default
+  effort; `withNoCodeServerSettings` runs the user's turns on it while the server
+  keeps that agent and the gateway still offers it (`noCodeUserModel` reads the
+  Bridge's `agents/convertigo/gateway-models.json`, no call), else on the
+  administrators' model (`serverSettings.userModel`, `userModelUnavailable`). On
+  another agent the composer holds the server's model alone, `locked`, disabled.
+  Each user chooses their own effort among the levels of the model they run on
+  (`setNoCodeUserReasoning`; composer select and the Preferences tab):
+  `AgentServerSettings` action `reasoning` (`saveCallerReasoning`) checks the level
+  against the Bridge's cached catalog and keeps it in
+  `agents/nocode/users/<userKey>/reasoning.json` with the agent and model it was
+  chosen for; `withNoCodeServerSettings` runs the user's turns on it while they run
+  that agent and model, else on the default (`noCodeUserReasoning`,
+  `noCodeDefaultReasoning`: the server's default when the model offers it, else the
+  model's own). A model change carries the effort only to a model with the same
+  levels (`carryNoCodeUserReasoning`). The answers carry it as
+  `serverSettings.userReasoning`.
   The C8Oforms GESTION menu entry "Tigo" opens the panel on these settings.
 - Server settings writes (`noCodeServerSettingsWriteRefusal`): a supplied
   `x-xsrf-token` is compared with the session's only when the engine issued one to
@@ -992,7 +1009,8 @@ rediscovering the same context.
   is `cross-site` is refused first (validated with Nicolas in
   convertigo/c8oprj-lib-convertigo-assistant#5). See `docs/nocode-server-settings.md`.
 - Cover with `tests/nocode-tigo-right.test.cjs`, `tests/nocode-server-settings.test.cjs`,
-  `tests/nocode-server-settings-ui.test.cjs` and `tests/nocode-user-reasoning.test.cjs`.
+  `tests/nocode-server-settings-ui.test.cjs`, `tests/nocode-user-reasoning.test.cjs` and
+  `tests/nocode-user-model.test.cjs` (the server side runs in `tests/helpers/nocode-server-fixture.cjs`).
 
 
 

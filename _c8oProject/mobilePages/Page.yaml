@@ -4500,12 +4500,12 @@ scriptContent:
             return !!(this.local && this.local.AgentSettings && this.local.AgentSettings.serverSettings && this.local.AgentSettings.serverSettings.managed === true);
         }
         public noCodeEffortText(key) {
-            // Texts of the agent the administrators of the No Code Studio set and of the effort each user chooses.
+            // Texts of the agent the administrators of the No Code Studio set, and of the model and the effort each user chooses.
             var texts: any = {
-                fr: { userTitle: "Votre effort de raisonnement", userHint: "Pour vos conversations avec {model}, le modèle choisi par les administrateurs du No Code Studio. Un niveau élevé est plus précis, mais plus lent.", adminHint: "Pour vos propres conversations, avec le modèle du serveur. L’effort par défaut de chaque utilisateur se règle dans l’onglet de l’agent.", defaultChoice: "Par défaut ({level})", saveError: "Non enregistré : ", agentNote: "Agent et modèle : {agent}, choisis par les administrateurs du No Code Studio.", modelLocked: "Modèle choisi par les administrateurs du No Code Studio" },
-                en: { userTitle: "Your reasoning effort", userHint: "For your conversations with {model}, the model the administrators of the No Code Studio chose. A higher level is more precise, but slower.", adminHint: "For your own conversations, with the server’s model. The default effort of every user is set in the agent tab.", defaultChoice: "Default ({level})", saveError: "Not saved: ", agentNote: "Agent and model: {agent}, chosen by the administrators of the No Code Studio.", modelLocked: "Model chosen by the administrators of the No Code Studio" },
-                it: { userTitle: "Il tuo livello di ragionamento", userHint: "Per le tue conversazioni con {model}, il modello scelto dagli amministratori del No Code Studio. Un livello alto è più preciso, ma più lento.", adminHint: "Per le tue conversazioni, con il modello del server. Il livello predefinito di ogni utente si imposta nella scheda dell’agente.", defaultChoice: "Predefinito ({level})", saveError: "Non salvato: ", agentNote: "Agente e modello: {agent}, scelti dagli amministratori del No Code Studio.", modelLocked: "Modello scelto dagli amministratori del No Code Studio" },
-                es: { userTitle: "Su nivel de razonamiento", userHint: "Para sus conversaciones con {model}, el modelo elegido por los administradores del No Code Studio. Un nivel alto es más preciso, pero más lento.", adminHint: "Para sus propias conversaciones, con el modelo del servidor. El nivel predeterminado de cada usuario se ajusta en la pestaña del agente.", defaultChoice: "Predeterminado ({level})", saveError: "No guardado: ", agentNote: "Agente y modelo: {agent}, elegidos por los administradores del No Code Studio.", modelLocked: "Modelo elegido por los administradores del No Code Studio" }
+                fr: { userTitle: "Votre effort de raisonnement", userHint: "Pour vos conversations avec {model}, le modèle choisi par les administrateurs du No Code Studio. Un niveau élevé est plus précis, mais plus lent.", userHintOwn: "Pour vos conversations avec {model}, le modèle que vous avez choisi. Un niveau élevé est plus précis, mais plus lent.", adminHint: "Pour vos propres conversations, avec le modèle du serveur. L’effort par défaut de chaque utilisateur se règle dans l’onglet de l’agent.", defaultChoice: "Par défaut ({level})", saveError: "Non enregistré : ", agentNote: "Agent et modèle : {agent}, choisis par les administrateurs du No Code Studio.", agentNoteModel: "Agent : {agent}, choisi par les administrateurs du No Code Studio. Modèle par défaut : {model}.", modelLocked: "Modèle choisi par les administrateurs du No Code Studio", modelTitle: "Votre modèle", modelHint: "Le modèle de vos conversations avec Tigo, parmi ceux que propose le serveur. Par défaut, celui choisi par les administrateurs du No Code Studio. Il s’applique dès votre prochain message.", modelAdminHint: "Pour vos propres conversations. Le modèle des utilisateurs qui n’en ont pas choisi se règle dans l’onglet de l’agent.", modelDefaultChoice: "Par défaut ({model})", modelUnavailable: "Le modèle que vous aviez choisi, {model}, n’est plus proposé par le serveur : vos conversations utilisent le modèle par défaut." },
+                en: { userTitle: "Your reasoning effort", userHint: "For your conversations with {model}, the model the administrators of the No Code Studio chose. A higher level is more precise, but slower.", userHintOwn: "For your conversations with {model}, the model you chose. A higher level is more precise, but slower.", adminHint: "For your own conversations, with the server’s model. The default effort of every user is set in the agent tab.", defaultChoice: "Default ({level})", saveError: "Not saved: ", agentNote: "Agent and model: {agent}, chosen by the administrators of the No Code Studio.", agentNoteModel: "Agent: {agent}, chosen by the administrators of the No Code Studio. Default model: {model}.", modelLocked: "Model chosen by the administrators of the No Code Studio", modelTitle: "Your model", modelHint: "The model of your conversations with Tigo, among those the server offers. By default, the one the administrators of the No Code Studio chose. It applies from your next message.", modelAdminHint: "For your own conversations. The model of the users who did not choose one is set in the agent tab.", modelDefaultChoice: "Default ({model})", modelUnavailable: "The model you chose, {model}, is no longer offered by the server: your conversations use the default model." },
+                it: { userTitle: "Il tuo livello di ragionamento", userHint: "Per le tue conversazioni con {model}, il modello scelto dagli amministratori del No Code Studio. Un livello alto è più preciso, ma più lento.", userHintOwn: "Per le tue conversazioni con {model}, il modello che hai scelto. Un livello alto è più preciso, ma più lento.", adminHint: "Per le tue conversazioni, con il modello del server. Il livello predefinito di ogni utente si imposta nella scheda dell’agente.", defaultChoice: "Predefinito ({level})", saveError: "Non salvato: ", agentNote: "Agente e modello: {agent}, scelti dagli amministratori del No Code Studio.", agentNoteModel: "Agente: {agent}, scelto dagli amministratori del No Code Studio. Modello predefinito: {model}.", modelLocked: "Modello scelto dagli amministratori del No Code Studio", modelTitle: "Il tuo modello", modelHint: "Il modello delle tue conversazioni con Tigo, tra quelli offerti dal server. Per impostazione predefinita, quello scelto dagli amministratori del No Code Studio. Si applica dal tuo prossimo messaggio.", modelAdminHint: "Per le tue conversazioni. Il modello degli utenti che non ne hanno scelto uno si imposta nella scheda dell’agente.", modelDefaultChoice: "Predefinito ({model})", modelUnavailable: "Il modello che avevi scelto, {model}, non è più offerto dal server: le tue conversazioni usano il modello predefinito." },
+                es: { userTitle: "Su nivel de razonamiento", userHint: "Para sus conversaciones con {model}, el modelo elegido por los administradores del No Code Studio. Un nivel alto es más preciso, pero más lento.", userHintOwn: "Para sus conversaciones con {model}, el modelo que usted eligió. Un nivel alto es más preciso, pero más lento.", adminHint: "Para sus propias conversaciones, con el modelo del servidor. El nivel predeterminado de cada usuario se ajusta en la pestaña del agente.", defaultChoice: "Predeterminado ({level})", saveError: "No guardado: ", agentNote: "Agente y modelo: {agent}, elegidos por los administradores del No Code Studio.", agentNoteModel: "Agente: {agent}, elegido por los administradores del No Code Studio. Modelo predeterminado: {model}.", modelLocked: "Modelo elegido por los administradores del No Code Studio", modelTitle: "Su modelo", modelHint: "El modelo de sus conversaciones con Tigo, entre los que ofrece el servidor. Por defecto, el que eligieron los administradores del No Code Studio. Se aplica a partir de su próximo mensaje.", modelAdminHint: "Para sus propias conversaciones. El modelo de los usuarios que no eligieron uno se ajusta en la pestaña del agente.", modelDefaultChoice: "Predeterminado ({model})", modelUnavailable: "El modelo que usted eligió, {model}, ya no lo ofrece el servidor: sus conversaciones usan el modelo predeterminado." }
             };
             var lang = "en";
             try { lang = ("" + (this.global && this.global.currentLanguage ? this.global.currentLanguage() : "en")).substring(0, 2).toLowerCase(); } catch (e) {}
@@ -4514,8 +4514,9 @@ scriptContent:
         }
         public getNoCodeServerAgent() {
             // The agent the administrators of the No Code Studio set for the server (serverSettings), as the Bridge offers it:
-            // its model, the levels of that model, the server default effort and the user own one (AgentServerSettings action
-            // reasoning). null outside a server whose administrators set Tigo.
+            // the model the user runs on (their own among the models of the agent when the server lets them choose,
+            // AgentServerSettings action model, else the administrators one), the levels of that model, the default effort and
+            // the user own one (action reasoning). null outside a server whose administrators set Tigo.
             if (!this.isNoCodeServerManaged()) {
                 return null;
             }
@@ -4524,15 +4525,26 @@ scriptContent:
             var provider = this.normalizeAgentProviderValue(server.provider) || "convertigo";
             var descriptor: any = this.getAgentProviderDescriptor(provider);
             var settings: any = this.getAgentSettingsRoot ? this.getAgentSettingsRoot() : {};
-            var model = clean(server.model) || clean(descriptor && descriptor.defaultModel) || clean(settings && settings.defaults && settings.defaults.model);
+            var serverModel = clean(server.model) || clean(descriptor && descriptor.defaultModel) || clean(settings && settings.defaults && settings.defaults.model);
             var models = descriptor?.catalogLoaded !== false && descriptor?.models ? descriptor.models : [];
-            var entry: any = null;
-            for (var i = 0; i < models.length; i++) {
-                if (clean(models[i] && models[i].id) === model) {
-                    entry = models[i];
-                    break;
+            var find = (id: any) => {
+                for (var i = 0; id && i < models.length; i++) {
+                    if (clean(models[i] && models[i].id) === id) {
+                        return models[i];
+                    }
                 }
-            }
+                return null;
+            };
+            var modelLabel = (id: any) => {
+                var found: any = find(id);
+                return found ? clean(found.label || found.name || found.id) : id;
+            };
+            // the user own model: the server answer (it applies), or the one being saved
+            var choice = server.userModelAllowed === true;
+            var pendingModel = this.local.AgentUserModelPending;
+            var userModel = choice ? clean(pendingModel != null ? pendingModel : server.userModel) : "";
+            var model = userModel || serverModel;
+            var entry: any = find(model);
             var levels = descriptor && descriptor.supports && descriptor.supports.reasoning === true && entry && Array.isArray(entry.reasoningLevels) ? entry.reasoningLevels : [];
             var offered = (value: any) => {
                 var wanted = clean(value).toLowerCase();
@@ -4554,11 +4566,19 @@ scriptContent:
             var pending = this.local.AgentUserReasoningPending;
             var own = offered(pending != null ? pending : server.userReasoning);
             var byDefault = offered(server.reasoning) || offered(entry && entry.defaultReasoning) || (levels.length ? clean(levels[0] && levels[0].id) : "");
+            var unavailable = choice && !userModel && pendingModel == null ? clean(server.userModelUnavailable) : "";
             return {
                 provider: provider,
                 providerLabel: this.getAgentProviderLabel(provider),
                 model: model,
                 modelLabel: entry ? clean(entry.label || entry.name || entry.id) : model,
+                serverModel: serverModel,
+                serverModelLabel: modelLabel(serverModel),
+                modelChoice: choice,
+                models: choice ? models : [],
+                userModel: userModel,
+                userModelUnavailable: unavailable,
+                userModelUnavailableLabel: unavailable ? modelLabel(unavailable) : "",
                 levels: levels,
                 defaultReasoning: byDefault,
                 defaultReasoningLabel: labelOf(byDefault),
@@ -4566,35 +4586,65 @@ scriptContent:
                 reasoning: own || byDefault,
                 reasoningLabel: labelOf(own || byDefault),
                 administrator: server.administrator === true,
-                saving: this.local.AgentUserReasoningSaving === true,
-                error: clean(this.local.AgentUserReasoningError)
+                saving: this.local.AgentUserReasoningSaving === true || this.local.AgentUserModelSaving === true,
+                error: clean(this.local.AgentUserReasoningError),
+                modelError: clean(this.local.AgentUserModelError)
             };
         }
+        public getNoCodeComposerModel() {
+            // The value of the composer model select: the model the user runs on, or the default entry while they follow the
+            // administrators model (getNoCodeComposerModels).
+            var agent: any = this.getNoCodeServerAgent();
+            if (!agent) {
+                return "";
+            }
+            return agent.modelChoice && !agent.userModel ? "__nocode_server_model__" : agent.model;
+        }
         public getNoCodeComposerModels() {
-            // The composer shows the server model read only: that model alone, locked (its select is disabled), with who chose
-            // it as its title. The same array while nothing changes, so the select keeps its option.
+            // The composer lists the models a user may run on: the default entry (the administrators model, by name) then
+            // every model of the agent, when the server lets them choose. Otherwise it shows the server model read only: that
+            // model alone, locked (its select is disabled), with who chose it as its title. The same array while nothing
+            // changes, so the select keeps its options.
             var agent: any = this.getNoCodeServerAgent();
             if (!agent || !agent.model) {
                 return [];
             }
-            var title = this.noCodeEffortText("modelLocked");
             var cached: any = this.local.NoCodeComposerModels;
-            if (cached && cached.length === 1 && cached[0].id === agent.model && cached[0].label === agent.modelLabel && cached[0].title === title) {
+            var list: any[] = [];
+            if (agent.modelChoice) {
+                list.push({ id: "__nocode_server_model__", label: this.noCodeEffortText("modelDefaultChoice").replace("{model}", agent.serverModelLabel) });
+                for (var i = 0; i < agent.models.length; i++) {
+                    var id = ("" + (agent.models[i] && agent.models[i].id != null ? agent.models[i].id : "")).trim();
+                    if (id.length) {
+                        list.push({ id: id, label: ("" + (agent.models[i].label || agent.models[i].name || id)).trim() });
+                    }
+                }
+            } else {
+                list.push({ id: agent.model, label: agent.modelLabel, locked: true, title: this.noCodeEffortText("modelLocked") });
+            }
+            var same = cached && cached.length === list.length;
+            for (var k = 0; same && k < list.length; k++) {
+                same = cached[k].id === list[k].id && cached[k].label === list[k].label && cached[k].locked === list[k].locked && cached[k].title === list[k].title;
+            }
+            if (same) {
                 return cached;
             }
-            this.local.NoCodeComposerModels = [{ id: agent.model, label: agent.modelLabel, locked: true, title: title }];
-            return this.local.NoCodeComposerModels;
+            this.local.NoCodeComposerModels = list;
+            return list;
         }
         public getNoCodeAgentNote() {
             var agent: any = this.getNoCodeServerAgent();
             if (!agent) {
                 return "";
             }
+            if (agent.modelChoice) {
+                return this.noCodeEffortText("agentNoteModel").replace("{agent}", agent.providerLabel).replace("{model}", agent.serverModelLabel);
+            }
             return this.noCodeEffortText("agentNote").replace("{agent}", agent.providerLabel + (agent.modelLabel ? " · " + agent.modelLabel : ""));
         }
         public setNoCodeUserReasoning(reasoning) {
-            // The effort of this user for the server model (AgentServerSettings action reasoning, kept for them on the server);
-            // empty follows the server default. Their next message runs on it. A refused choice leaves the previous one.
+            // The effort of this user for the model they run on (AgentServerSettings action reasoning, kept for them on the
+            // server); empty follows the default. Their next message runs on it. A refused choice leaves the previous one.
             var agent: any = this.getNoCodeServerAgent();
             if (!agent || !this.c8o || !this.c8o.callJsonObject || agent.saving) {
                 return;
@@ -4629,6 +4679,58 @@ scriptContent:
                     return;
                 }
                 done(clean(result.userReasoning), "");
+            }).catch((error: any) => {
+                done(null, "" + (error && error.message ? error.message : error));
+            });
+        }
+        public setNoCodeUserModel(model) {
+            // The model of this user among those of the server agent (AgentServerSettings action model, kept for them on the
+            // server); empty, or the default entry of the composer, follows the administrators model. Their next message runs
+            // on it; their effort follows them only to a model with the same levels (the answer says which effort applies).
+            // A refused choice leaves the previous one and says why.
+            var agent: any = this.getNoCodeServerAgent();
+            if (!agent || !agent.modelChoice || !this.c8o || !this.c8o.callJsonObject || agent.saving) {
+                return;
+            }
+            var clean = (value: any) => ("" + (value == null ? "" : value)).replace(/^\s+|\s+$/g, "");
+            var wanted = clean(model);
+            if (wanted === "__nocode_server_model__") {
+                wanted = "";
+            }
+            // the default again clears a model the server no longer offers too
+            if (wanted === agent.userModel && !(wanted === "" && agent.userModelUnavailable)) {
+                return;
+            }
+            this.local.AgentUserModelPending = wanted;
+            this.local.AgentUserModelSaving = true;
+            this.local.AgentUserModelError = "";
+            this.tick();
+            var done = (saved: any, error: any) => {
+                this.local.AgentUserModelSaving = false;
+                this.local.AgentUserModelPending = null;
+                var server: any = this.local.AgentSettings && this.local.AgentSettings.serverSettings;
+                if (saved !== null && server) {
+                    server.userModel = clean(saved.userModel);
+                    server.userModelUnavailable = "";
+                    server.userReasoning = clean(saved.userReasoning);
+                    if (server.administrator !== true) {
+                        var now: any = this.getNoCodeServerAgent();
+                        if (now) {
+                            this.local.AgentModel = now.model;
+                            this.local.AgentReasoningEffort = now.reasoning;
+                        }
+                    }
+                }
+                this.local.AgentUserModelError = error || "";
+                this.tick();
+            };
+            this.c8o.callJsonObject("lib_ConvertigoAssistant.AgentServerSettings", { action: "model", settings: JSON.stringify({ model: wanted }) }).async().then((response: any) => {
+                var result: any = response && response.result ? response.result : {};
+                if (result.ok === false) {
+                    done(null, (result.error && result.error.message) || "error");
+                    return;
+                }
+                done(result, "");
             }).catch((error: any) => {
                 done(null, "" + (error && error.message ? error.message : error));
             });
@@ -13151,9 +13253,12 @@ title: Tigo
                           - xmlizable: 
                             - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
                             - MobileSmartSourceType: plain:content
+                      ↓UserModelSettings [ngx.components.UICustom-1796500000001]: 
+                        comment: 'No Code server with the Convertigo agent: the model of this user among the models the server gateway key sees (getNoCodeServerAgent, setNoCodeUserModel; AgentServerSettings action model), in the look of the model list of the agent tab (its buttons, not its agent-model-setting block, whose sentences narrow views hide: the note of a model no longer offered must show in the drawer). Default follows the model the administrators chose; a chosen model the gateway no longer offers is said so.'
+                        htmlTemplate: '<ng-container *ngIf="getNoCodeServerAgent() as agent"><div *ngIf="agent.modelChoice && agent.models.length" class="agent-create-settings-block agent-setting-section agent-user-model-setting"><p class="agent-create-label">{{noCodeEffortText(''modelTitle'')}}</p><p class="agent-setting-description">{{noCodeEffortText(agent.administrator ? ''modelAdminHint'' : ''modelHint'')}}</p><ion-button fill="clear" size="small" class="agent-choice-button agent-model-option agent-user-model-default" [class.active]="!agent.userModel" [disabled]="agent.saving" (click)="setNoCodeUserModel('''')"><div class="agent-model-copy"><p class="agent-model-title">{{noCodeEffortText(''modelDefaultChoice'').replace(''{model}'', agent.serverModelLabel)}}</p><p class="agent-model-description">{{noCodeEffortText(''modelLocked'')}}</p></div></ion-button><ion-button *ngFor="let model of agent.models" fill="clear" size="small" class="agent-choice-button agent-model-option" [class.active]="agent.userModel === model.id" [disabled]="agent.saving" (click)="setNoCodeUserModel(model.id)"><div class="agent-model-copy"><p class="agent-model-title">{{model.label || model.name || model.id}}</p><p class="agent-model-description">{{model.description || model.summary || ''''}}</p></div></ion-button><p *ngIf="agent.userModelUnavailable" class="agent-setting-description agent-user-model-unavailable" role="note">{{noCodeEffortText(''modelUnavailable'').replace(''{model}'', agent.userModelUnavailableLabel)}}</p><p *ngIf="agent.modelError" class="agent-setting-description agent-user-model-error" role="alert">{{noCodeEffortText(''saveError'')}}{{agent.modelError}}</p></div></ng-container>'
                       ↓UserReasoningSettings [ngx.components.UICustom-1794860000001]: 
-                        comment: 'No Code server: the reasoning effort of this user for the model the administrators chose (getNoCodeServerAgent, setNoCodeUserReasoning; AgentServerSettings action reasoning). Default follows the server default effort.'
-                        htmlTemplate: '<ng-container *ngIf="getNoCodeServerAgent() as agent"><div *ngIf="agent.levels.length" class="agent-create-settings-block agent-setting-section agent-user-reasoning-setting"><p class="agent-create-label">{{noCodeEffortText(''userTitle'')}}</p><p class="agent-setting-description">{{noCodeEffortText(agent.administrator ? ''adminHint'' : ''userHint'').replace(''{model}'', agent.modelLabel)}}</p><div class="agent-choice-row"><ion-button fill="clear" size="small" class="agent-choice-button agent-reasoning-option agent-user-reasoning-default" [class.active]="!agent.userReasoning" [disabled]="agent.saving" (click)="setNoCodeUserReasoning('''')">{{noCodeEffortText(''defaultChoice'').replace(''{level}'', agent.defaultReasoningLabel)}}</ion-button><ion-button *ngFor="let level of agent.levels" fill="clear" size="small" class="agent-choice-button agent-reasoning-option" [class.active]="agent.userReasoning === level.id" [disabled]="agent.saving" (click)="setNoCodeUserReasoning(level.id)">{{level.label || level.id}}</ion-button></div><p *ngIf="agent.error" class="agent-setting-description agent-user-reasoning-error" role="alert">{{noCodeEffortText(''saveError'')}}{{agent.error}}</p></div></ng-container>'
+                        comment: 'No Code server: the reasoning effort of this user for the model they run on, the administrators one or their own (getNoCodeServerAgent, setNoCodeUserReasoning; AgentServerSettings action reasoning). Default follows the server default effort when that model offers it, else the model own default.'
+                        htmlTemplate: '<ng-container *ngIf="getNoCodeServerAgent() as agent"><div *ngIf="agent.levels.length" class="agent-create-settings-block agent-setting-section agent-user-reasoning-setting"><p class="agent-create-label">{{noCodeEffortText(''userTitle'')}}</p><p class="agent-setting-description">{{noCodeEffortText(agent.userModel ? ''userHintOwn'' : (agent.administrator ? ''adminHint'' : ''userHint'')).replace(''{model}'', agent.modelLabel)}}</p><div class="agent-choice-row"><ion-button fill="clear" size="small" class="agent-choice-button agent-reasoning-option agent-user-reasoning-default" [class.active]="!agent.userReasoning" [disabled]="agent.saving" (click)="setNoCodeUserReasoning('''')">{{noCodeEffortText(''defaultChoice'').replace(''{level}'', agent.defaultReasoningLabel)}}</ion-button><ion-button *ngFor="let level of agent.levels" fill="clear" size="small" class="agent-choice-button agent-reasoning-option" [class.active]="agent.userReasoning === level.id" [disabled]="agent.saving" (click)="setNoCodeUserReasoning(level.id)">{{level.label || level.id}}</ion-button></div><p *ngIf="agent.error" class="agent-setting-description agent-user-reasoning-error" role="alert">{{noCodeEffortText(''saveError'')}}{{agent.error}}</p></div></ng-container>'
                       ↓RevealSettings1 [ngx.components.UIDynamicElement-1782955202301]: 
                         beanData: '{"ionBean":"DivTag"}'
                         tagName: div
@@ -25423,7 +25528,7 @@ title: Tigo
       varValue: 
         - xmlizable: 
           - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-          - MobileSmartSourceType: 'script:(this.getNoCodeServerAgent && this.getNoCodeServerAgent()) ? this.getNoCodeServerAgent().model : ((this.isAgentModelCatalogPending && this.isAgentModelCatalogPending()) ? ''__agent_configuring__'' : (local && local.AgentModel ? local.AgentModel : ''''))'
+          - MobileSmartSourceType: 'script:(this.getNoCodeServerAgent && this.getNoCodeServerAgent()) ? this.getNoCodeComposerModel() : ((this.isAgentModelCatalogPending && this.isAgentModelCatalogPending()) ? ''__agent_configuring__'' : (local && local.AgentModel ? local.AgentModel : ''''))'
     ↓AgentModels [ngx.components.UIUseVariable-1782124568128]: 
       varValue: 
         - xmlizable: 
@@ -25478,8 +25583,11 @@ title: Tigo
                 			resolve();
                 			return;
                 		}
-                		// No Code server: the model is the administrators one, shown read only
-                		if (page.getNoCodeServerAgent && page.getNoCodeServerAgent()) {
+                		// No Code server: the user own model among those of the server agent when the server lets them choose
+                		// (setNoCodeUserModel; the default entry follows the administrators one), else the administrators one, read only
+                		var noCodeAgent = page.getNoCodeServerAgent ? page.getNoCodeServerAgent() : null;
+                		if (noCodeAgent) {
+                			if (noCodeAgent.modelChoice && modelId.length && modelId !== page.getNoCodeComposerModel()) { page.setNoCodeUserModel(modelId); }
                 			resolve();
                 			return;
                 		}

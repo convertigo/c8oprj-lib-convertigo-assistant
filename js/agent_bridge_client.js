@@ -3050,7 +3050,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   //   assistant.stack.channel         stable or preview (js/agent_stack_server.js)
   //   agents.tool_policy              the confinement of the agents: set by the operator, shown read only
   // A No Code user then keeps only their own preferences (Reveal, confirm before modifying, feedback when the policy
-  // lets each user choose, prompts and skills).
+  // lets each user choose, prompts and skills), their effort, and on the Convertigo agent their model among the models
+  // the server's gateway key sees (the administrators' model stays the default: noCodeUserModel).
   var NOCODE_SERVER_SYMBOLS = {
     provider: "assistant.nocode.provider",
     model: "assistant.nocode.model",
@@ -3140,8 +3141,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return isLocalStudio() || isWebAdminSession() || agentAccessOfSession(true).admin === true;
   }
 
-  // Right after withCallerUserId: a No Code user's agent and model are the server's, whatever the page sends, and the
-  // effort is the one the user chose for that model (saved with AgentServerSettings action reasoning), else the server's.
+  // Right after withCallerUserId: a No Code user's agent is the server's, whatever the page sends. The model is the one
+  // the user chose among the server's (AgentServerSettings action model, noCodeUserModel) while the server runs that agent
+  // and its gateway still offers that model, else the administrators'; the effort is the one the user chose for the model
+  // they run on (action reasoning), else the server's default for that model.
   // The settings screen of an administrator of the No Code Studio is the server's (the Tigo page of the C8Oforms
   // administration opens it): it lists every agent and model, and the choice it saves is the server's.
   function withNoCodeServerSettings(options, forSettings) {
@@ -3161,10 +3164,12 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       options.savePreferences = "false";
       return options;
     }
+    var own = noCodeUserModel(options, server);
+    var model = own !== null && own.offered ? own.model : server.model;
     options.provider = server.provider;
     options.agentProvider = server.provider;
-    options.model = server.model;
-    options.agentModel = server.model;
+    options.model = model;
+    options.agentModel = model;
     delete options.reasoningLevel;
     delete options.modelReasoningEffort;
     options.serviceTier = "";
@@ -3177,26 +3182,36 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         options[runtimeFlags[i]] = "false";
       }
     }
-    // the effort is the user's own for the server's model (noCodeUserReasoning), else the server's default
-    var reasoning = noCodeUserReasoning(options, server) || server.reasoning;
+    // the effort is the user's own for the model they run on (noCodeUserReasoning), else the server's default for it
+    var reasoning = noCodeUserReasoning(options, server, model) || noCodeDefaultReasoning(server, own !== null && own.offered ? own : null);
     options.reasoningEffort = reasoning;
     // the agent of a No Code user is not theirs to save; not empty, so no request parameter fills it again
     options.savePreferences = "false";
-    options.noCodeServerValues = { provider: server.provider, model: server.model, reasoning: reasoning };
+    options.noCodeServerValues = { provider: server.provider, model: model, reasoning: reasoning };
     return options;
   }
 
-  // Each No Code user sets their own reasoning effort for the model the administrators chose; the administrators set
-  // the agent, the model and the default effort. Kept for the user beside their MCP token,
-  // agents/nocode/users/<userKey>/reasoning.json {provider, model, reasoning, at}. It applies while the server runs that
+  // The default effort of the model a user runs on: the server's own default on the administrators' model; on a model the
+  // user chose, the server's default when that model offers it, else the model's own default (as the Bridge offers it).
+  function noCodeDefaultReasoning(server, own) {
+    if (own === null) {
+      return server.reasoning;
+    }
+    return server.reasoning.length && own.levels.indexOf(server.reasoning) >= 0 ? server.reasoning : own.defaultReasoning;
+  }
+
+  // Each No Code user sets their own reasoning effort for the model they run on; the administrators set the agent, the
+  // model and the default effort. Kept for the user beside their MCP token,
+  // agents/nocode/users/<userKey>/reasoning.json {provider, model, reasoning, at}. It applies while the user runs that
   // agent and that model (the level was checked against the model's levels when saved): once the administrators change
-  // either, the user is back on the server's default until they choose again.
+  // either, or the user moves to a model with other levels, the user is back on the default until they choose again.
   function noCodeUserReasoningFile(options) {
     var root = new File(resolveWorkspaceRoot(options), "agents");
     return new File(new File(new File(new File(root, "nocode"), "users"), safePathPart(normalizeUserKey(options.userId))), "reasoning.json");
   }
 
-  function noCodeUserReasoning(options, server) {
+  // model: the model the user runs on (the server's when not given)
+  function noCodeUserReasoning(options, server, model) {
     if (!server || !options || !trim(options.userId).length) {
       return "";
     }
@@ -3207,15 +3222,102 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       }
       var reasoning = noCodeServerChoice("reasoning", trim(record.reasoning), true);
       return reasoning.length && normalizeProvider(record.provider) === normalizeProvider(server.provider)
-        && trim(record.model) === trim(server.model) ? reasoning : "";
+        && trim(record.model) === trim(typeof model === "undefined" ? server.model : model) ? reasoning : "";
     } catch (_ignoreNoUserReasoning) {
       return "";
     }
   }
 
-  // The levels of the server's model, as the Bridge offers them (its cached catalog, no runtime check): null when the
-  // Bridge does not answer.
-  function noCodeServerModelLevels(options, server) {
+  // The model of each user. When the server's agent is the Convertigo one, a user with the Tigo right runs any model the
+  // server's gateway key sees (the list of the administrators' picker: the Bridge's gateway catalog); the administrators'
+  // model stays the default of whoever did not choose. Kept beside reasoning.json, agents/nocode/users/<userKey>/model.json
+  // {provider, model, levels, defaultReasoning, at}: the levels and the default effort of that model when it was chosen.
+  // It applies while the server runs that agent and its gateway still offers that model (noCodeGatewayModelAliases, at
+  // every request): else the user runs on the administrators' model, and the file stays for when the model comes back.
+  var NOCODE_USER_MODEL_PROVIDERS = ["convertigo"];
+
+  function noCodeUserModelFile(options) {
+    return new File(noCodeUserReasoningFile(options).getParentFile(), "model.json");
+  }
+
+  // Whether the users of this server choose their model: only on the Convertigo agent, whose models are the gateway's.
+  function noCodeUserModelChoice(server) {
+    return !!server && NOCODE_USER_MODEL_PROVIDERS.indexOf(normalizeProvider(server.provider)) >= 0;
+  }
+
+  // The name the Bridge gives a gateway model in its settings (its gatewayModelAlias): no upstream path, no vendor prefix,
+  // mistral/zai-glm-5-3 is glm-5-3.
+  function noCodeGatewayModelAlias(name) {
+    var text = trim(name);
+    var slash = text.lastIndexOf("/");
+    if (slash >= 0) {
+      text = text.substring(slash + 1);
+    }
+    return text.replace(/^zai-/i, "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+  }
+
+  // The models the gateway offers the server's key, as the Bridge last read them (<agents>/convertigo/gateway-models.json,
+  // written by its catalog reads: the same list as the settings), by the names of its settings. A file read, no gateway or
+  // Bridge call, at every request. null when there is none or it cannot be read: no model is known to be offered then.
+  function noCodeGatewayModelAliases(options) {
+    try {
+      var file = new File(new File(agentsDirectory(resolveWorkspaceRoot(options || {})), "convertigo"), "gateway-models.json");
+      var cached = readJsonFile(file);
+      var names = cached && typeof cached === "object" && cached.models && typeof cached.models.length === "number" ? cached.models : null;
+      if (names === null) {
+        return null;
+      }
+      var aliases = [];
+      for (var i = 0; i < names.length; i++) {
+        var alias = noCodeGatewayModelAlias(names[i]);
+        if (alias.length && aliases.indexOf(alias) < 0) {
+          aliases.push(alias);
+        }
+      }
+      return aliases;
+    } catch (_ignoreNoGatewayModels) {
+      return null;
+    }
+  }
+
+  function noCodeLevelList(value) {
+    var levels = [];
+    for (var i = 0; value && typeof value.length === "number" && i < value.length; i++) {
+      var level = noCodeServerChoice("reasoning", trim(value[i] && (value[i].id != null ? value[i].id : value[i])), true);
+      if (level.length && levels.indexOf(level) < 0) {
+        levels.push(level);
+      }
+    }
+    return levels;
+  }
+
+  // The model the user chose for the server's agent: {model, levels, defaultReasoning, offered}, offered when it applies
+  // (the gateway still offers it); null when they chose none, or for another agent than the server's.
+  function noCodeUserModel(options, server) {
+    if (!noCodeUserModelChoice(server) || !options || !trim(options.userId).length) {
+      return null;
+    }
+    try {
+      var record = readJsonFile(noCodeUserModelFile(options));
+      if (!record || typeof record !== "object" || normalizeProvider(record.provider) !== normalizeProvider(server.provider)) {
+        return null;
+      }
+      var model = noCodeServerChoice("model", trim(record.model), true);
+      if (!model.length) {
+        return null;
+      }
+      var offered = noCodeGatewayModelAliases(options);
+      return { model: model, levels: noCodeLevelList(record.levels),
+        defaultReasoning: noCodeServerChoice("reasoning", trim(record.defaultReasoning), true),
+        offered: offered !== null && offered.indexOf(model) >= 0 };
+    } catch (_ignoreNoUserModel) {
+      return null;
+    }
+  }
+
+  // The models of the server's agent as the Bridge offers them (its cached catalog, no runtime check), each with its
+  // levels: {defaultModel, models: [{id, label, levels, defaultReasoning}]}; null when the Bridge does not answer.
+  function noCodeServerCatalog(options, server) {
     var read = {};
     for (var key in options) {
       if (Object.prototype.hasOwnProperty.call(options, key)) {
@@ -3242,24 +3344,47 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     if (!descriptor || normalizeProvider(descriptor.id) !== normalizeProvider(server.provider)) {
       return null;
     }
-    var model = modelSettings(descriptor, trim(server.model) || trim(descriptor.defaultModel));
-    // modelSettings falls back on the first model: the levels must be those of the server's model itself
-    if (!model || (trim(server.model).length && trim(model.id) !== trim(server.model))) {
-      return null;
-    }
-    var levels = [];
-    var offered = descriptor.supports && descriptor.supports.reasoning === true && model && model.reasoningLevels ? model.reasoningLevels : [];
-    for (var i = 0; i < offered.length; i++) {
-      var id = trim(offered[i] && (offered[i].id != null ? offered[i].id : offered[i])).toLowerCase();
+    var reasoning = descriptor.supports && descriptor.supports.reasoning === true;
+    var source = descriptor.models || [];
+    var models = [];
+    for (var i = 0; i < source.length; i++) {
+      var id = trim(source[i] && source[i].id);
       if (id.length) {
-        levels.push(id);
+        models.push({ id: id, label: trim(source[i].label || source[i].name) || id, levels: reasoning ? noCodeLevelList(source[i].reasoningLevels) : [],
+          defaultReasoning: trim(source[i].defaultReasoning).toLowerCase() });
       }
     }
-    return { model: trim(model && model.id), levels: levels, defaultReasoning: trim(model && model.defaultReasoning).toLowerCase() };
+    return { defaultModel: trim(descriptor.defaultModel), models: models };
   }
 
-  // A No Code user chooses their effort (an empty one goes back to the server's default). Only a level the server's
-  // model offers is kept; the caller is the user of the session, checked as a save of the server settings is.
+  // A model of the catalog by its id; an empty id is the agent's default model (its first one when it names none).
+  function noCodeCatalogModel(catalog, model) {
+    var models = catalog && catalog.models ? catalog.models : [];
+    var wanted = trim(model) || trim(catalog && catalog.defaultModel);
+    for (var i = 0; i < models.length; i++) {
+      if (models[i].id === wanted) {
+        return models[i];
+      }
+    }
+    return !trim(model).length && !wanted.length && models.length ? models[0] : null;
+  }
+
+  // The levels of a model of the server's agent (the server's own model when none is given), as the Bridge offers them:
+  // null when the Bridge does not answer or does not list that model (no levels of another model stand for it).
+  function noCodeServerModelLevels(options, server, model) {
+    var catalog = noCodeServerCatalog(options, server);
+    var entry = catalog === null ? null : noCodeCatalogModel(catalog, typeof model === "undefined" ? server.model : model);
+    return entry === null ? null : { model: entry.id, levels: entry.levels, defaultReasoning: entry.defaultReasoning };
+  }
+
+  // The model the user runs on now: theirs when it applies, else the administrators'.
+  function noCodeRunModel(options, server) {
+    var own = noCodeUserModel(options, server);
+    return own !== null && own.offered ? own.model : server.model;
+  }
+
+  // A No Code user chooses their effort (an empty one goes back to the default). Only a level of the model they run on is
+  // kept; the caller is the user of the session, checked as a save of the server settings is.
   function saveNoCodeUserReasoning(options, server, value) {
     var refused = noCodeServerSettingsWriteRefusal();
     if (refused !== null) { return refused; }
@@ -3279,21 +3404,96 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     if (!reasoning.length) {
       return { ok: false, status: "failed", error: { code: "invalid_value", message: "invalid_value: reasoning" } };
     }
-    var offer = noCodeServerModelLevels(options, server);
+    var model = noCodeRunModel(options, server);
+    var offer = noCodeServerModelLevels(options, server, model);
     if (offer === null) {
       return { ok: false, status: "failed", error: { code: "levels_unavailable",
-        message: "levels_unavailable: the efforts of the server's model could not be read. Try again." } };
+        message: "levels_unavailable: the efforts of the model could not be read. Try again." } };
     }
     if (offer.levels.indexOf(reasoning) < 0) {
       return { ok: false, status: "failed", error: { code: "invalid_value",
-        message: "invalid_value: reasoning " + reasoning + " is not offered by " + (offer.model || "the server's model") + " (" + offer.levels.join(", ") + ")" } };
+        message: "invalid_value: reasoning " + reasoning + " is not offered by " + (offer.model || "the model") + " (" + offer.levels.join(", ") + ")" } };
     }
     try {
-      writeJsonFile(file, { provider: server.provider, model: server.model, reasoning: reasoning, at: Number(now()) });
+      writeJsonFile(file, { provider: server.provider, model: model, reasoning: reasoning, at: Number(now()) });
     } catch (writeError) {
       return { ok: false, status: "failed", error: { code: "not_saved", message: "not_saved: " + writeError } };
     }
     return { ok: true, reasoning: reasoning, levels: offer.levels };
+  }
+
+  // A user's own effort follows them to another model only when both models offer the same levels: elsewhere a level
+  // means another thing (GLM 5.3 takes low, high and max, Mistral Large 4 low, medium and high). Otherwise it stays with
+  // its model (it applies again back there) and the new model runs on its default. Answers the user's effort on `next`.
+  function carryNoCodeUserReasoning(options, server, catalog, previous, next) {
+    var own = trim(previous) === trim(next) ? "" : noCodeUserReasoning(options, server, previous);
+    if (!own.length) {
+      return noCodeUserReasoning(options, server, next);
+    }
+    var from = noCodeCatalogModel(catalog, previous);
+    var to = noCodeCatalogModel(catalog, next);
+    if (from === null || to === null || from.levels.join(",") !== to.levels.join(",") || to.levels.indexOf(own) < 0) {
+      return "";
+    }
+    try {
+      writeJsonFile(noCodeUserReasoningFile(options), { provider: server.provider, model: trim(next), reasoning: own, at: Number(now()) });
+      return own;
+    } catch (_ignoreNotCarried) {
+      return "";
+    }
+  }
+
+  // A No Code user chooses their model among those of the server's agent (an empty one goes back to the administrators'
+  // model): only on the Convertigo agent, and only a model the Bridge's catalog lists; the caller is the user of the
+  // session, checked as a save of the server settings is.
+  function saveNoCodeUserModel(options, server, value) {
+    var refused = noCodeServerSettingsWriteRefusal();
+    if (refused !== null) { return refused; }
+    if (!noCodeUserModelChoice(server)) {
+      return { ok: false, status: "failed", error: { code: "model_locked",
+        message: "model_locked: the users choose their model when the agent of the server is the Convertigo one; the administrators of the No Code Studio chose " + server.provider + "." } };
+    }
+    var raw = trim(value);
+    var wanted = raw.length ? noCodeServerChoice("model", raw, true) : "";
+    if (raw.length && !wanted.length) {
+      return { ok: false, status: "failed", error: { code: "invalid_value", message: "invalid_value: model" } };
+    }
+    var previous = noCodeRunModel(options, server);
+    var catalog = noCodeServerCatalog(options, server);
+    if (catalog === null) {
+      return { ok: false, status: "failed", error: { code: "models_unavailable",
+        message: "models_unavailable: the models of the server's agent could not be read. Try again." } };
+    }
+    var entry = null;
+    for (var i = 0; wanted.length && i < catalog.models.length; i++) {
+      if (catalog.models[i].id === wanted) {
+        entry = catalog.models[i];
+      }
+    }
+    if (wanted.length && entry === null) {
+      var ids = [];
+      for (var j = 0; j < catalog.models.length; j++) {
+        ids.push(catalog.models[j].id);
+      }
+      return { ok: false, status: "failed", error: { code: "invalid_value",
+        message: "invalid_value: model " + wanted + " is not offered by the server's agent (" + ids.join(", ") + ")" } };
+    }
+    var file = noCodeUserModelFile(options);
+    try {
+      if (entry === null) {
+        if (file.exists()) {
+          file["delete"]();
+        }
+      } else {
+        writeJsonFile(file, { provider: server.provider, model: entry.id, levels: entry.levels, defaultReasoning: entry.defaultReasoning, at: Number(now()) });
+      }
+    } catch (writeError) {
+      return { ok: false, status: "failed", error: { code: "not_saved", message: "not_saved: " + writeError } };
+    }
+    var next = entry !== null ? entry.id : server.model;
+    var reasoning = carryNoCodeUserReasoning(options, server, catalog, previous, next);
+    var running = entry !== null ? entry : noCodeCatalogModel(catalog, server.model);
+    return { ok: true, model: entry !== null ? entry.id : "", reasoning: reasoning, levels: running !== null ? running.levels : [] };
   }
 
   // agentSettingsForOptions reads the request parameters again: the server's values stay.
@@ -3324,8 +3524,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       state: publicState(state) };
   }
 
-  // The settings the Bridge answers for a No Code user: the server's agent, model and effort are the defaults and the
-  // only preference (the user's own saved choice is ignored).
+  // The settings the Bridge answers for a No Code user: the server's agent, model and effort are the defaults; the
+  // preference is the model and the effort the user runs on (their own saved choices of the Bridge are ignored).
   function applyNoCodeServerDefaults(options, settings) {
     var server = noCodeServerSettings(options);
     if (server === null || !settings || typeof settings !== "object") {
@@ -3336,14 +3536,22 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     if (options && options.noCodeServerSaved && options.noCodeServerSaved.ok === false) {
       server.saveError = options.noCodeServerSaved.error;
     }
-    // the caller's own effort for the server's model ("" when they follow the server's default); the screen of an
-    // administrator shows the server's default, their composer their own effort
-    server.userReasoning = noCodeUserReasoning(options, server);
+    // the caller's own model (userModel, "" when they follow the administrators' model; one the gateway no longer offers
+    // is userModelUnavailable and does not apply) and their own effort for the model they run on ("" when they follow the
+    // default); the screen of an administrator shows the server's values, their composer their own
+    var own = noCodeUserModel(options, server);
+    var applies = own !== null && own.offered;
+    server.userModelAllowed = noCodeUserModelChoice(server);
+    server.userModel = applies ? own.model : "";
+    server.userModelUnavailable = own !== null && !applies ? own.model : "";
+    var model = applies ? own.model : server.model;
+    server.userReasoning = noCodeUserReasoning(options, server, model);
     server.userReasoningAllowed = true;
     var defaults = { provider: server.provider, model: server.model, reasoning: server.reasoning };
     settings.defaults = defaults;
-    settings.preferences = { provider: server.provider, model: server.model,
-      reasoning: server.administrator === true ? server.reasoning : (server.userReasoning || server.reasoning), confirmed: true, source: "server" };
+    settings.preferences = server.administrator === true
+      ? { provider: server.provider, model: server.model, reasoning: server.reasoning, confirmed: true, source: "server" }
+      : { provider: server.provider, model: model, reasoning: server.userReasoning || noCodeDefaultReasoning(server, applies ? own : null), confirmed: true, source: "server" };
     settings.serverSettings = server;
     return settings;
   }
@@ -3467,29 +3675,40 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     }
   }
 
-  // AgentServerSettings action reasoning: the effort of the user of the session for the server's model (settings
-  // {reasoning}; empty goes back to the server's default). A No Code user with the Tigo right, on a server whose C8Oforms
-  // administers Tigo; an administrator sets their own effort here too (the server's default is saved with save).
-  function saveCallerReasoning(options) {
+  // The user of the session and the server's settings, for a save of their own choice (what: "effort" or "model"):
+  // {caller, server, values}, or {refused}. A No Code user with the Tigo right, on a server whose C8Oforms administers
+  // Tigo; an administrator sets their own choice here too (the server's values are saved with save).
+  function noCodeCallerChoice(options, what) {
     if (isLocalStudio() || !agentAccessSequenceAvailable()) {
-      return { ok: false, status: "failed", error: { code: "not_managed",
-        message: "not_managed: the effort of each user exists where the administrators of the No Code Studio set Tigo." } };
+      return { refused: { ok: false, status: "failed", error: { code: "not_managed",
+        message: "not_managed: the " + what + " of each user exists where the administrators of the No Code Studio set Tigo." } } };
     }
     var refused = noCodeAgentRefusal();
     if (refused !== null) {
-      return refused;
+      return { refused: refused };
     }
     var caller = withCallerUserId({ userId: "", agentProfile: "nocode", skillProfile: "nocode" });
     var server = trim(caller.userId).length ? noCodeServerSettings(caller) : null;
     if (server === null) {
-      return { ok: false, status: "failed", error: { code: "authentication_required",
-        message: "authentication_required: sign in to the No Code Studio to choose your effort." } };
+      return { refused: { ok: false, status: "failed", error: { code: "authentication_required",
+        message: "authentication_required: sign in to the No Code Studio to choose your " + what + "." } } };
     }
     var values = settingsObjectOf(options.settings);
     if (values === null) {
-      return { ok: false, status: "failed", error: { code: "invalid_value", message: "invalid_value: settings is not a JSON object" } };
+      return { refused: { ok: false, status: "failed", error: { code: "invalid_value", message: "invalid_value: settings is not a JSON object" } } };
     }
-    var saved = saveNoCodeUserReasoning(caller, server, values.reasoning);
+    return { caller: caller, server: server, values: values };
+  }
+
+  // AgentServerSettings action reasoning: the effort of the user of the session for the model they run on (settings
+  // {reasoning}; empty goes back to the default).
+  function saveCallerReasoning(options) {
+    var choice = noCodeCallerChoice(options, "effort");
+    if (choice.refused) {
+      return choice.refused;
+    }
+    var server = choice.server;
+    var saved = saveNoCodeUserReasoning(choice.caller, server, choice.values.reasoning);
     if (saved.ok === false) {
       return saved;
     }
@@ -3498,8 +3717,27 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       settings: { provider: server.provider, model: server.model, reasoning: server.reasoning } };
   }
 
+  // AgentServerSettings action model: the model of the user of the session among those of the server's agent (settings
+  // {model}; empty goes back to the administrators' model). Answers their effort on it (userReasoning: carried over from
+  // the previous model only when both offer the same levels) and its levels.
+  function saveCallerModel(options) {
+    var choice = noCodeCallerChoice(options, "model");
+    if (choice.refused) {
+      return choice.refused;
+    }
+    var server = choice.server;
+    var saved = saveNoCodeUserModel(choice.caller, server, choice.values.model);
+    if (saved.ok === false) {
+      return saved;
+    }
+    try { log.info("(lib_ConvertigoAssistant) No Code model of a user saved: " + (saved.model || "server default")); } catch (_ignoreNoLog) {}
+    return { ok: true, status: "ok", userModel: saved.model, userReasoning: saved.reasoning, levels: saved.levels || [],
+      settings: { provider: server.provider, model: server.model, reasoning: server.reasoning } };
+  }
+
   // AgentServerSettings: read (any caller of the agent) or save (an administrator of the No Code Studio, a WEB_ADMIN
-  // session, or the Studio) the server settings of the No Code agent; reasoning saves the caller's own effort.
+  // session, or the Studio) the server settings of the No Code agent; reasoning and model save the caller's own effort
+  // and model.
   C8O.assistantAgentBridge.serverSettings = function (options) {
     var refused = bridgeCallerRefusal();
     if (refused !== null) {
@@ -3509,6 +3747,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     var action = trim(options.action).toLowerCase() || "get";
     if (action === "reasoning") {
       return saveCallerReasoning(options);
+    }
+    if (action === "model") {
+      return saveCallerModel(options);
     }
     var administrator = isNoCodeAdministrator();
     if (action === "save") {

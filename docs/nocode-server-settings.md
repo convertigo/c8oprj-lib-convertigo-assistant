@@ -19,18 +19,44 @@ administrator who had once opened the console in that browser was refused with
 model chosen in the Agent tab never reached the server. A refused save now keeps
 the settings screen open and says why.
 
-## The effort of each user
+## The model and the effort of each user
 
-The administrators set the agent, the model and the default effort. Each user
-sees the agent and the model (composer and settings, read only) and chooses their
-own effort among the levels of that model: `AgentServerSettings` with
-`action=reasoning` and `settings={"reasoning":"low"}` (empty goes back to the
-server default), with the same POST and request checks, for the user of the
-session with the Tigo right. The level is checked against the model's levels as
-the Bridge offers them (its cached catalog). It is kept in
+The administrators set the agent, the model and the default effort. The agent
+stays theirs: users never change it.
+
+**The model.** When the server's agent is the Convertigo one, each user with the
+Tigo right may run any model the server's gateway key sees: the list of the
+administrators' picker, the Bridge's gateway model catalog. The administrators'
+model stays the default of every user who did not choose. A user picks it in the
+model select of the composer or in the « Your model » block of the Preferences
+tab, whose first entry, « Default (<model>) », goes back to the administrators'
+model. The page calls `AgentServerSettings` with `action=model` and
+`settings={"model":"glm-5-3"}` (empty goes back to the default), with the same
+POST and request checks as the server settings, for the user of the session. The
+model must be listed by the Bridge's catalog of the server's agent (the names the
+Bridge gives the gateway models, `mistral/zai-glm-5-3` is `glm-5-3`); anything else
+is refused, and so is any choice when the agent is not the Convertigo one
+(`model_locked`). It is kept in `agents/nocode/users/<userKey>/model.json` with the
+agent, the levels and the default effort of that model.
+
+At every request the user's model applies while the server runs that agent and
+the gateway still offers that model, as the Bridge last read its catalog
+(`agents/convertigo/gateway-models.json`, a file read, no gateway call); otherwise
+the request runs on the administrators' model. The file stays: the model applies
+again if it comes back, and the settings say it is no longer offered
+(`serverSettings.userModelUnavailable`).
+
+**The effort.** Each user chooses their own effort among the levels of the model
+they run on: `action=reasoning` and `settings={"reasoning":"low"}` (empty goes back
+to the default), with the same checks. The level is checked against that model's
+levels as the Bridge offers them (its cached catalog). It is kept in
 `agents/nocode/users/<userKey>/reasoning.json` with the agent and the model it was
-chosen for, and applies while the server runs them: after the administrators
-change either, the user is back on the server default until they choose again.
+chosen for (the files written before the model choice existed keep applying), and
+applies while the user runs them. A user who moves to another model keeps their
+effort only when both models offer the same levels; otherwise that model runs on
+its default. The default effort is the administrators' on their model; on a model
+the user chose, the administrators' default when that model offers it, else the
+model's own default.
 
 ## Public endpoint behind an ingress
 
