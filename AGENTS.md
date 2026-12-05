@@ -1047,7 +1047,10 @@ rediscovering the same context.
   or a 401 forgets it.
 - A turn the gateway stopped (`budget_exceeded`, or a gateway rate limit while the quota reads zero) ends with
   `budgetErrorAnswer`: the quota is read again for the level and the reset date, or the generic sentence if that read
-  fails. `AgentQuota` serves No Code through `noCodeTigoQuota`, in the shape of the Studio's TigoAccess quota. The
+  fails. `AgentQuota` serves No Code through `noCodeTigoQuota`, in the shape of the Studio's TigoAccess quota. On a
+  server whose C8Oforms has no `APIV2_TigoUserQuota` (its users share the server's gateway key, as on test-nocode in
+  2.4.0-beta9), it answers `serverManaged`: a neutral arc that says « Tigo credit managed by the server administrator »,
+  and no TigoAccess portal link (that portal is the Studio's; a No Code user has no account there). The
   team figure is `team.allocatableUsd`, else spent + balance, never `team.envelopeUsd`: TigoAccess counts the team
   balance against the envelope minus its safety margin. The gate reads `effective.balanceUsd` only.
 - Run `node --test tests/tigo_budget_gate.test.cjs`.

@@ -2976,11 +2976,18 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return "";
   }
 
-  // The user's quota of a No Code server as the panel's quota arc reads the Studio's TigoAccess quota, or null where
-  // C8Oforms has none (the arc stays neutral). No key, email or id of TigoAccess or LiteLLM in it.
+  // The user's quota of a No Code server as the panel's quota arc reads the Studio's TigoAccess quota, or null in the
+  // Studio (TigoAccessStatus). No key, email or id of TigoAccess or LiteLLM in it.
+  // A server whose C8Oforms has no per-user quota (no APIV2_TigoUserQuota: its users share the gateway key of the
+  // server) answers serverManaged: the arc stays neutral and says that the server's administrator manages the credit,
+  // and AgentQuota sends no portal link (the TigoAccess portal is the Studio's, a No Code user has no account there).
   C8O.assistantAgentBridge.noCodeTigoQuota = function (options) {
-    if (Engine.isStudioMode() || !c8oformsSequenceAvailable(USER_QUOTA_SEQUENCE)) {
+    if (Engine.isStudioMode()) {
       return null;
+    }
+    if (!c8oformsSequenceAvailable(USER_QUOTA_SEQUENCE)) {
+      return { status: "ok", quota: { provider: "convertigo", source: "server", kind: "credit", available: false,
+        serverManaged: true, windows: [], updatedAt: null } };
     }
     var unavailable = { provider: "convertigo", source: "tigoaccess", kind: "credit", available: false, windows: [], updatedAt: null };
     var read = userTigoQuota(options || {});

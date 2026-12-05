@@ -440,7 +440,14 @@ test('the No Code quota arc reads the user\'s C8Oforms quota as the Studio arc r
   assert.equal(load({ quota: unknownSpend }).sandbox.C8O.assistantAgentBridge.noCodeTigoQuota({}).quota.team.budgetUsd, null, 'unknown spend: no figure rather than the envelope');
   assert.doesNotMatch(JSON.stringify(answer), /sk-|ann@example|generation/, 'no key, email or key generation');
   assert.equal(load({ studio: true }).sandbox.C8O.assistantAgentBridge.noCodeTigoQuota({}), null, 'the Studio keeps TigoAccessStatus');
-  assert.equal(load({ sequences: ['APIV2_TigoUserKey'] }).sandbox.C8O.assistantAgentBridge.noCodeTigoQuota({}), null, 'a C8Oforms without the quota');
+  // a C8Oforms without the per-user quota (test-nocode 2.4.0-beta9): the users share the server's gateway key, the
+  // arc says the server's administrator manages the credit, and AgentQuota sends no TigoAccess portal link
+  const shared = load({ sequences: ['APIV2_TigoUserKey'] });
+  const sharedAnswer = JSON.parse(JSON.stringify(shared.sandbox.C8O.assistantAgentBridge.noCodeTigoQuota({ userId: 'ann@example.com' })));
+  assert.equal(sharedAnswer.status, 'ok');
+  assert.deepEqual(sharedAnswer.quota, { provider: 'convertigo', source: 'server', kind: 'credit', available: false, serverManaged: true, windows: [], updatedAt: null });
+  assert.equal(shared.calls.length, 0, 'nothing to read without the quota sequence');
+  assert.equal(load({ sequences: [] }).sandbox.C8O.assistantAgentBridge.noCodeTigoQuota({}).quota.serverManaged, true, 'no C8Oforms sequence at all');
   const down = JSON.parse(JSON.stringify(load({ quota: new Error('down') }).sandbox.C8O.assistantAgentBridge.noCodeTigoQuota({})));
   assert.equal(down.status, 'error');
   assert.equal(down.quota.available, false, 'the arc stays neutral');
@@ -456,6 +463,27 @@ test('the No Code quota arc reads the user\'s C8Oforms quota as the Studio arc r
   assert.equal(view.percent, 100);
   assert.equal(view.color, '#ef4444');
   assert.match(view.summary, /Crédit épuisé/);
+  // the server's credit: a neutral arc that names who manages it, no extension link, in the four languages
+  page.events = { publish() {} }; page.tick = () => {};
+  page.local = { Conversation: 'c', AgentQuotaPortalUrl: 'https://backend-apps.convertigo.net/old' };
+  page.agentUiLanguage = () => page.translate.currentLang;
+  page.applyAgentQuotaSnapshot(sharedAnswer.quota, 'convertigo', '');
+  assert.equal(page.local.AgentQuotaMessage, 'Crédit Tigo géré par l’administrateur du serveur');
+  assert.equal(page.local.AgentQuotaPortalUrl, '', 'no TigoAccess portal for a No Code user');
+  const serverView = page.getAgentQuotaView();
+  assert.equal(serverView.percent, null);
+  assert.equal(serverView.color, '#94a3b8');
+  assert.equal(serverView.summary, 'Crédit Tigo géré par l’administrateur du serveur');
+  assert.match(serverView.label, /Crédit Tigo géré par l’administrateur du serveur$/);
+  assert.equal(serverView.portalUrl, '');
+  for (const [language, text] of [['en', 'Tigo credit managed by the server administrator'], ['it', 'Credito Tigo gestito dall’amministratore del server'],
+    ['es', 'Crédito Tigo gestionado por el administrador del servidor']]) {
+    page.translate.currentLang = language;
+    assert.equal(page.getAgentQuotaView().summary, text, language);
+  }
+  page.translate.currentLang = 'fr';
+  page.applyAgentQuotaSnapshot(sharedAnswer.quota, 'convertigo', '', true);
+  assert.equal(page.local.AgentQuotaMessage, 'Quota indisponible', 'a failed read stays a failure');
 });
 
 test('every place keeps its guard: before the turn is written, on the error events, on a refused start, in the arc and the page', () => {
@@ -467,7 +495,8 @@ test('every place keeps its guard: before the turn is written, on the error even
   assert.match(src, /state\.error = bridgeRefusalAnswer\(state, String\(e\)\) \|\| String\(e\);/);
   assert.match(src, /attachMcpTokenHandle\(payload, options\);\n    \}\n    attachGatewayKeyHandle\(payload, options, sequence\);/);
   const quota = fs.readFileSync(path.resolve(__dirname, '../_c8oProject/sequences/AgentQuota.yaml'), 'utf8');
-  assert.match(quota, /if\(provider==="convertigo"&&!studio\)\{include\("js\/agent_bridge_client\.js"\);var noCodeQuota=C8O\.assistantAgentBridge\.noCodeTigoQuota\(\{userId:trustedUserId\}\);/);
+  assert.match(quota, /if\(provider==="convertigo"&&!studio\)\{include\("js\/agent_bridge_client\.js"\);var noCodeQuota=C8O\.assistantAgentBridge\.noCodeTigoQuota\(\{userId:trustedUserId\}\);if\(noCodeQuota!==null\)\{response\.status=noCodeQuota\.status;response\.quota=noCodeQuota\.quota;response\.portalUrl="";/,
+    'on a server the answer of noCodeTigoQuota (never null there) replaces the Studio portal link');
   const page = fs.readFileSync(path.resolve(__dirname, '../_c8oProject/mobilePages/Page.yaml'), 'utf8');
   assert.match(page, /if \(vars\.error && vars\.error\.code === "budget_exceeded" && typeof page\.requestAgentQuota === "function"\) \{\n\s+page\.requestAgentQuota\(true\);/);
   for (const language of ['fr', 'en']) {
