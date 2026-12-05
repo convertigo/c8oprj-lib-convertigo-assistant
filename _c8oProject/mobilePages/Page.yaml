@@ -262,7 +262,9 @@ scriptContent:
         				Agent_Provider_Claude_Copy: "Reason deeply and build carefully",
         				Agent_Provider_Convertigo_Copy: "No setup, uses your Convertigo account",
         				Agent_Auth_Convertigo_Required: "Convertigo agent key missing. It will be provisioned automatically at activation.",
-        				Agent_Auth_Convertigo_Rejected: "The Convertigo gateway refused the agent key. Replace it in the agents/convertigo/llm-api-key file of the workspace.",
+        				Agent_Auth_Convertigo_Rejected: "The Convertigo gateway refused the agent key. Replace it in the agents/convertigo/llm-api-key file of the workspace or in the global symbol agentbridge.gateway.apikey.secret (Convertigo console, Symbols page).",
+        				Agent_Auth_Convertigo_Required_Server: "No Convertigo agent key on this server. Ask your administrator to set it in the global symbol agentbridge.gateway.apikey.secret (Convertigo console, Symbols page) or in the agents/convertigo/llm-api-key file.",
+        				Agent_Auth_Convertigo_Rejected_Server: "The Convertigo gateway refused the agent key of this server. Ask your administrator to replace it in the global symbol agentbridge.gateway.apikey.secret (Convertigo console, Symbols page) or in the agents/convertigo/llm-api-key file.",
         				Agent_Auth_Convertigo_Check: "Check the key",
         				Agent_Runtime_Updating_Convertigo: "Preparing the Convertigo agent...",
         				Agent_Auth_Claude_Required: "Claude authentication is required. Use the sign-in button to authenticate in your browser.",
@@ -413,7 +415,9 @@ scriptContent:
         				Agent_Provider_Claude_Copy: "Raisonner en profondeur et construire avec soin",
         				Agent_Provider_Convertigo_Copy: "Sans configuration, avec votre compte Convertigo",
         				Agent_Auth_Convertigo_Required: "Clé d''agent Convertigo absente. Elle sera fournie automatiquement à l''activation.",
-        				Agent_Auth_Convertigo_Rejected: "La passerelle Convertigo a refusé la clé d''agent. Remplacez-la dans le fichier agents/convertigo/llm-api-key du workspace.",
+        				Agent_Auth_Convertigo_Rejected: "La passerelle Convertigo a refusé la clé d’agent. Remplacez-la dans le fichier agents/convertigo/llm-api-key du workspace ou dans le symbole global agentbridge.gateway.apikey.secret (console Convertigo, page Symbols).",
+        				Agent_Auth_Convertigo_Required_Server: "Aucune clé d’agent Convertigo sur ce serveur. Demandez à votre administrateur de la définir dans le symbole global agentbridge.gateway.apikey.secret (console Convertigo, page Symbols) ou dans le fichier agents/convertigo/llm-api-key.",
+        				Agent_Auth_Convertigo_Rejected_Server: "La passerelle Convertigo a refusé la clé d’agent de ce serveur. Demandez à votre administrateur de la remplacer dans le symbole global agentbridge.gateway.apikey.secret (console Convertigo, page Symbols) ou dans le fichier agents/convertigo/llm-api-key.",
         				Agent_Auth_Convertigo_Check: "Vérifier la clé",
         				Agent_Runtime_Updating_Convertigo: "Préparation de l''agent Convertigo...",
         				Agent_Auth_Claude_Required: "Authentification Claude requise. Utilisez le bouton de connexion pour vous authentifier dans votre navigateur.",
@@ -573,7 +577,9 @@ scriptContent:
         				Agent_Provider_Claude_Copy: "Ragiona a fondo e costruisci con cura",
         				Agent_Provider_Convertigo_Copy: "Nessuna configurazione, con il tuo account Convertigo",
         				Agent_Auth_Convertigo_Required: "Chiave agente Convertigo assente. Verrà fornita automaticamente all''attivazione.",
-        				Agent_Auth_Convertigo_Rejected: "Il gateway Convertigo ha rifiutato la chiave dell''agente. Sostituiscila nel file agents/convertigo/llm-api-key del workspace.",
+        				Agent_Auth_Convertigo_Rejected: "Il gateway Convertigo ha rifiutato la chiave dell’agente. Sostituiscila nel file agents/convertigo/llm-api-key del workspace o nel simbolo globale agentbridge.gateway.apikey.secret (console Convertigo, pagina Symbols).",
+        				Agent_Auth_Convertigo_Required_Server: "Nessuna chiave agente Convertigo su questo server. Chiedi al tuo amministratore di impostarla nel simbolo globale agentbridge.gateway.apikey.secret (console Convertigo, pagina Symbols) o nel file agents/convertigo/llm-api-key.",
+        				Agent_Auth_Convertigo_Rejected_Server: "Il gateway Convertigo ha rifiutato la chiave dell’agente di questo server. Chiedi al tuo amministratore di sostituirla nel simbolo globale agentbridge.gateway.apikey.secret (console Convertigo, pagina Symbols) o nel file agents/convertigo/llm-api-key.",
         				Agent_Auth_Convertigo_Check: "Verifica la chiave",
         				Agent_Runtime_Updating_Convertigo: "Preparazione dell''agente Convertigo...",
         				Agent_Auth_Claude_Required: "Autenticazione Claude richiesta. Usa il pulsante di accesso per autenticarti nel browser.",
@@ -733,7 +739,9 @@ scriptContent:
         				Agent_Provider_Claude_Copy: "Razona en profundidad y construye con cuidado",
         				Agent_Provider_Convertigo_Copy: "Sin configuración, con su cuenta Convertigo",
         				Agent_Auth_Convertigo_Required: "Falta la clave del agente Convertigo. Se proporcionará automáticamente al activar.",
-        				Agent_Auth_Convertigo_Rejected: "La pasarela Convertigo rechazó la clave del agente. Reemplázala en el archivo agents/convertigo/llm-api-key del workspace.",
+        				Agent_Auth_Convertigo_Rejected: "La pasarela Convertigo rechazó la clave del agente. Reemplázala en el archivo agents/convertigo/llm-api-key del workspace o en el símbolo global agentbridge.gateway.apikey.secret (consola de Convertigo, página Symbols).",
+        				Agent_Auth_Convertigo_Required_Server: "No hay clave del agente Convertigo en este servidor. Pide a tu administrador que la defina en el símbolo global agentbridge.gateway.apikey.secret (consola de Convertigo, página Symbols) o en el archivo agents/convertigo/llm-api-key.",
+        				Agent_Auth_Convertigo_Rejected_Server: "La pasarela Convertigo rechazó la clave del agente de este servidor. Pide a tu administrador que la reemplace en el símbolo global agentbridge.gateway.apikey.secret (consola de Convertigo, página Symbols) o en el archivo agents/convertigo/llm-api-key.",
         				Agent_Auth_Convertigo_Check: "Comprobar la clave",
         				Agent_Runtime_Updating_Convertigo: "Preparando el agente Convertigo...",
         				Agent_Auth_Claude_Required: "Se requiere autenticación de Claude. Use el botón de inicio de sesión para autenticarse en el navegador.",
@@ -1836,7 +1844,7 @@ scriptContent:
         						var authenticationFallback = provider === ''codex'' ? ''Authentification Codex requise. Utilisez le bouton de connexion.'' : (provider === ''claude'' ? ''Authentification Claude requise. Utilisez le bouton de connexion.'' : (provider === ''convertigo'' ? ''Clé d\''agent Convertigo absente.'' : ''Authentification Mistral requise. Utilisez le bouton de connexion.''));
         						this.local.AgentRuntimeVersionText = installed.length ? (tr(''Agent_Runtime_Installed_Prefix'', ''Version installée '') + installed + (latest.length ? tr(''Agent_Runtime_Latest_Infix'', '' · dernière '') + latest : '''')) : tr(''Agent_Runtime_Not_Installed'', ''Runtime non installé'');
         						var accessRefusalText = provider === ''convertigo'' && this.getConvertigoAccessRefusalText ? this.getConvertigoAccessRefusalText() : '''';
-        						this.local.AgentRuntimeStatusText = accessRefusalText ? accessRefusalText : authenticationRequired ? tr(authenticationKey, authenticationFallback) : (runtime.error ? (tr(''Agent_Runtime_Check_Failed'', ''Vérification impossible : '') + runtime.error) : (runtime.updateAvailable === true ? tr(''Agent_Runtime_Update_Available'', ''Une mise à jour est disponible.'') : (runtime.checked === true && runtime.installed === true ? tr(''Agent_Runtime_Up_To_Date'', ''Le runtime est à jour.'') : (runtime.installed === true ? tr(''Agent_Runtime_Ready'', ''Runtime prêt.'') : tr(''Agent_Runtime_Must_Install'', ''Le runtime doit être installé.'')))));
+        						this.local.AgentRuntimeStatusText = accessRefusalText ? accessRefusalText : authenticationRequired ? (provider === ''convertigo'' && this.getConvertigoKeyText ? this.getConvertigoKeyText(authentication) : tr(authenticationKey, authenticationFallback)) : (runtime.error ? (tr(''Agent_Runtime_Check_Failed'', ''Vérification impossible : '') + runtime.error) : (runtime.updateAvailable === true ? tr(''Agent_Runtime_Update_Available'', ''Une mise à jour est disponible.'') : (runtime.checked === true && runtime.installed === true ? tr(''Agent_Runtime_Up_To_Date'', ''Le runtime est à jour.'') : (runtime.installed === true ? tr(''Agent_Runtime_Ready'', ''Runtime prêt.'') : tr(''Agent_Runtime_Must_Install'', ''Le runtime doit être installé.'')))));
         						this.local.AgentRuntimeActionText = authenticationRequired ? tr(provider === ''codex'' ? ''Agent_Auth_Codex_Connect'' : (provider === ''claude'' ? ''Agent_Auth_Claude_Connect'' : (provider === ''convertigo'' ? ''Agent_Auth_Convertigo_Check'' : ''Agent_Auth_Vibe_Connect'')), provider === ''codex'' ? ''Se connecter à Codex'' : (provider === ''claude'' ? ''Se connecter à Claude'' : (provider === ''convertigo'' ? ''Vérifier la clé'' : ''Se connecter à Mistral''))) : (runtime.installed !== true ? tr(''Agent_Runtime_Install'', ''Installer le runtime'') : (runtime.updateAvailable === true ? (tr(''Agent_Runtime_Update'', ''Mettre à jour'') + (latest.length ? tr(''Agent_Runtime_Update_To'', '' vers '') + latest : '''')) : tr(''Agent_Runtime_Reinstall'', ''Réinstaller le runtime'')));
         						// Zero-configuration Convertigo mode: install the harness automatically instead of asking for a click.
         						if (provider === ''convertigo'' && runtime.installed !== true && !runtime.error && this.local.AgentRuntimeLoading !== true && this.local.AgentConvertigoAutoInstall !== ''started'') {
@@ -5659,6 +5667,21 @@ scriptContent:
         			"service_unavailable", "local_installation_failed"];
         		var key = known.indexOf(code) >= 0 ? "Tigo_Refusal_" + code : "Tigo_Refusal_Other";
         		return ("" + this.t(key, "Tigo is not activated: Convertigo refused the access ({code}). Contact Convertigo.")).split("{code}").join(code);
+        	}
+        	// The status of a Convertigo agent without a usable gateway key, for the three places that show it: refused by the
+        	// gateway (authentication.status "rejected" from the Bridge) or missing. The Studio keeps its wording (the key comes
+        	// with the activation); on a server or in No Code Studio, the user asks their administrator, who sets the global
+        	// symbol agentbridge.gateway.apikey.secret (Convertigo console) or the key file. Never a key: the Bridge sends none.
+        	public getConvertigoKeyText(authentication: any) {
+        		var rejected = !!(authentication && authentication.status === "rejected");
+        		var server = !!(this.isServerAgentSurface && this.isServerAgentSurface());
+        		var key = "Agent_Auth_Convertigo_" + (rejected ? "Rejected" : "Required") + (server ? "_Server" : "");
+        		var fallback = rejected
+        			? (server ? "La passerelle Convertigo a refusé la clé d’agent de ce serveur. Demandez à votre administrateur de la remplacer dans le symbole global agentbridge.gateway.apikey.secret."
+        				: "La passerelle Convertigo a refusé la clé d’agent. Remplacez-la dans le fichier agents/convertigo/llm-api-key du workspace ou dans le symbole global agentbridge.gateway.apikey.secret.")
+        			: (server ? "Aucune clé d’agent Convertigo sur ce serveur. Demandez à votre administrateur de la définir dans le symbole global agentbridge.gateway.apikey.secret."
+        				: "Clé d’agent Convertigo absente. Elle sera fournie automatiquement à l’activation.");
+        		return "" + this.t(key, fallback);
         	}
         	// A failed Convertigo setup answers the refusal TigoAccess just gave (or none): the panel shows it at once, the
         	// next read of the settings takes it from the file of the Studio.
@@ -12293,7 +12316,7 @@ title: Tigo
                                                 page.local.AgentRuntimeVersionText = installed.length ? (tr(''Agent_Runtime_Installed_Prefix'', ''Version installée '') + installed + (latest.length ? tr(''Agent_Runtime_Latest_Infix'', '' · dernière '') + latest : '''')) : tr(''Agent_Runtime_Not_Installed'', ''Runtime non installé'');
                                                 // a Convertigo agent refused by TigoAccess: its reason and what to do, whatever the state of the runtime
                                                 var accessRefusalText = page.getConvertigoAccessRefusalText ? page.getConvertigoAccessRefusalText() : '''';
-                                                page.local.AgentRuntimeStatusText = accessRefusalText ? accessRefusalText : authenticationRequired ? tr(''Agent_Auth_Convertigo_Required'', ''Clé d\''agent Convertigo absente. Elle sera fournie automatiquement à l\''activation.'') : (runtime.error ? (tr(''Agent_Runtime_Check_Failed'', ''Vérification impossible : '') + runtime.error) : (runtime.updateAvailable === true ? tr(''Agent_Runtime_Update_Available'', ''Une mise à jour est disponible.'') : (runtime.checked === true && runtime.installed === true ? tr(''Agent_Runtime_Up_To_Date'', ''Le runtime est à jour.'') : (runtime.installed === true ? tr(''Agent_Runtime_Ready'', ''Runtime prêt.'') : tr(''Agent_Runtime_Must_Install'', ''Le runtime doit être installé.'')))));
+                                                page.local.AgentRuntimeStatusText = accessRefusalText ? accessRefusalText : authenticationRequired ? (page.getConvertigoKeyText ? page.getConvertigoKeyText(authentication) : tr(''Agent_Auth_Convertigo_Required'', ''Clé d\''agent Convertigo absente. Elle sera fournie automatiquement à l\''activation.'')) : (runtime.error ? (tr(''Agent_Runtime_Check_Failed'', ''Vérification impossible : '') + runtime.error) : (runtime.updateAvailable === true ? tr(''Agent_Runtime_Update_Available'', ''Une mise à jour est disponible.'') : (runtime.checked === true && runtime.installed === true ? tr(''Agent_Runtime_Up_To_Date'', ''Le runtime est à jour.'') : (runtime.installed === true ? tr(''Agent_Runtime_Ready'', ''Runtime prêt.'') : tr(''Agent_Runtime_Must_Install'', ''Le runtime doit être installé.'')))));
                                                 page.local.AgentRuntimeActionText = authenticationRequired ? tr(''Agent_Auth_Convertigo_Check'', ''Vérifier la clé'') : (runtime.installed !== true ? tr(''Agent_Runtime_Install'', ''Installer le runtime'') : (runtime.updateAvailable === true ? (tr(''Agent_Runtime_Update'', ''Mettre à jour'') + (latest.length ? tr(''Agent_Runtime_Update_To'', '' vers '') + latest : '''')) : tr(''Agent_Runtime_Reinstall'', ''Réinstaller le runtime'')));
                                                 page.tick();
                                                 resolve();'
@@ -14684,7 +14707,7 @@ title: Tigo
                                                       var installedNow = clean(installedRuntime.installedVersion);
                                                       page.local.AgentRuntimeVersionText = installedNow.length ? (tr(''Agent_Runtime_Installed_Prefix'', ''Version installée '') + installedNow) : tr(''Agent_Runtime_Not_Installed'', ''Runtime non installé'');
                                                       page.local.AgentRuntimeStatusText = provider === ''codex'' ? tr(''Agent_Auth_Codex_Required'', ''Authentification Codex requise. Utilisez le bouton de connexion.'') : (provider === ''claude'' ? tr(''Agent_Auth_Claude_Required'', ''Authentification Claude requise. Utilisez le bouton de connexion.'') : (provider === ''convertigo'' ? tr(''Agent_Auth_Convertigo_Required'', ''Clé d\''agent Convertigo absente. Elle sera fournie automatiquement à l\''activation.'') : tr(''Agent_Auth_Vibe_Required'', ''Authentification Mistral requise. Utilisez le bouton de connexion.'')));
-                                                      if (provider === ''convertigo'' && installedAuthentication.status === ''rejected'') { page.local.AgentRuntimeStatusText = tr(''Agent_Auth_Convertigo_Rejected'', ''La passerelle Convertigo a refusé la clé d\''agent. Remplacez-la dans le fichier agents/convertigo/llm-api-key du workspace.''); }
+                                                      if (provider === ''convertigo'' && page.getConvertigoKeyText) { page.local.AgentRuntimeStatusText = page.getConvertigoKeyText(installedAuthentication); }
                                                       page.local.AgentRuntimeActionText = provider === ''codex'' ? tr(''Agent_Auth_Codex_Connect'', ''Se connecter à Codex'') : (provider === ''claude'' ? tr(''Agent_Auth_Claude_Connect'', ''Se connecter à Claude'') : (provider === ''convertigo'' ? tr(''Agent_Auth_Convertigo_Check'', ''Vérifier la clé'') : tr(''Agent_Auth_Vibe_Connect'', ''Se connecter à Mistral'')));
                                                       page.local.AgentRuntimeLoading = false;
                                                       page.local.AgentRuntimeInstallProvider = '''';

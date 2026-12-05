@@ -132,7 +132,7 @@ test('the panel tells the reason and what to do for every refusal code, a generi
   assert.match(page, /MobileSmartSourceType: 'script:this\.getConvertigoAccessRefusalText\(\) \|\| this\.t\(''Agent_Provider_Convertigo_Copy''/);
   // whatever the state of the runtime: not installed yet, a failed setup, after a restart of the Studio
   assert.match(page, /var accessRefusalText = provider === ''convertigo'' && this\.getConvertigoAccessRefusalText \? this\.getConvertigoAccessRefusalText\(\) : '''';\n\s+this\.local\.AgentRuntimeStatusText = accessRefusalText \? accessRefusalText :/);
-  assert.match(page, /var accessRefusalText = page\.getConvertigoAccessRefusalText \? page\.getConvertigoAccessRefusalText\(\) : '''';\n\s+page\.local\.AgentRuntimeStatusText = accessRefusalText \? accessRefusalText : authenticationRequired \? tr\(''Agent_Auth_Convertigo_Required''/);
+  assert.match(page, /var accessRefusalText = page\.getConvertigoAccessRefusalText \? page\.getConvertigoAccessRefusalText\(\) : '''';\n\s+page\.local\.AgentRuntimeStatusText = accessRefusalText \? accessRefusalText : authenticationRequired \? \(page\.getConvertigoKeyText \? page\.getConvertigoKeyText\(authentication\)/);
   assert.doesNotMatch(page, /accessRefusalText = [^\n]*authenticationRequired &&/);
 });
 

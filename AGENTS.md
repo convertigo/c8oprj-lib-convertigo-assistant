@@ -1011,6 +1011,15 @@ rediscovering the same context.
 - Cover with `tests/nocode-tigo-right.test.cjs`, `tests/nocode-server-settings.test.cjs`,
   `tests/nocode-server-settings-ui.test.cjs`, `tests/nocode-user-reasoning.test.cjs` and
   `tests/nocode-user-model.test.cjs` (the server side runs in `tests/helpers/nocode-server-fixture.cjs`).
+- A Convertigo agent without a usable gateway key: the three places that say so (the
+  settings read, the Convertigo check of the agent settings, the answer of a runtime
+  install) all go through `getConvertigoKeyText(authentication)`. A refused key
+  (`authentication.status === "rejected"` from the Bridge) shows the refused text, else
+  the missing one. On a server or in No Code Studio (`isServerAgentSurface`) the
+  `_Server` texts tell the user to ask their administrator, who sets the global symbol
+  `agentbridge.gateway.apikey.secret` (Convertigo console, Symbols page) or the key file;
+  the Studio keeps its wording. Never show a key or the Bridge's message. Run
+  `node --test tests/convertigo_key_text.test.cjs`.
 
 
 
