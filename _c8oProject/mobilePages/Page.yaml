@@ -6306,10 +6306,80 @@ scriptContent:
         		} else if (!writing && item && item.progressTitle) {
         			parts.push(item.progressTitle);
         		}
-        		if (count) {
+        		// A finished turn folds under this line: it counts what the fold hides (the agent''s messages and its tool calls),
+        		// as Vibe''s "Worked for 1m 12s · 2 messages · 3 tool calls"; a running turn keeps its steps.
+        		var counts = writing ? null : this.agentTurnCounts(item);
+        		if (counts && (counts.messages || counts.calls)) {
+        			if (counts.messages) {
+        				parts.push(this.conversationText(counts.messages > 1 ? "messages" : "oneMessage", { count: counts.messages }));
+        			}
+        			if (counts.calls) {
+        				parts.push(this.conversationText(counts.calls > 1 ? "calls" : "oneCall", { count: counts.calls }));
+        			}
+        		} else if (count) {
         			parts.push(count > 1 ? this.agentLayoutText("steps").replace("{count}", "" + count) : this.agentLayoutText("oneStep"));
         		}
         		return parts.length ? parts.join(" · ") : this.getProgressTitle(item);
+        	}
+        	public agentTurnCounts(item) {
+        		// What a turn''s work log holds: the agent''s own messages (its narration) and its tool calls, a batch counting each call.
+        		var steps = item && item.progressItems ? item.progressItems : [];
+        		var messages = 0, calls = 0;
+        		for (var i = 0; i < steps.length; i++) {
+        			var step = steps[i];
+        			if (!step || typeof step !== "object") {
+        				continue;
+        			}
+        			if (step.type === "tool") {
+        				var list = this.getProgressToolCalls(step);
+        				calls += list && list.length ? list.length : 1;
+        			} else if (step.type === "subagent") {
+        				calls += 1;
+        			} else if (!step.type || step.type === "narrative") {
+        				messages += 1;
+        			}
+        		}
+        		return { messages: messages, calls: calls };
+        	}
+        	public isWorklogOpen(item) {
+        		// The work log is open while its turn runs and folds once the answer is written, so the answer reads right under the
+        		// question (Vibe''s "Worked for" fold). [open] is set only when this value changes: a log the user opens again stays
+        		// open, and a conversation opened from the history shows its turns folded.
+        		return !!item && item.writing === true;
+        	}
+        	public answerErrorLabel(item) {
+        		// The line above an answer that ends a failed (red) or stopped (amber) turn.
+        		return this.conversationText(item && item.errorKind === "stopped" ? "answerStopped" : "answerFailed");
+        	}
+        	public conversationText(key, values?) {
+        		// The words of the conversation''s formatting (turn counts, error lines, tool verbs, diffs), in the panel''s four
+        		// languages; {name} placeholders take the values given.
+        		var texts = {
+        			fr: {
+        				messages: "{count} messages", oneMessage: "1 message", calls: "{count} appels", oneCall: "1 appel",
+        				answerFailed: "La demande n''a pas abouti", answerStopped: "Tour arrêté avant la fin"
+        			},
+        			en: {
+        				messages: "{count} messages", oneMessage: "1 message", calls: "{count} tool calls", oneCall: "1 tool call",
+        				answerFailed: "The request did not complete", answerStopped: "Turn stopped before the end"
+        			},
+        			it: {
+        				messages: "{count} messaggi", oneMessage: "1 messaggio", calls: "{count} chiamate", oneCall: "1 chiamata",
+        				answerFailed: "La richiesta non è andata a buon fine", answerStopped: "Turno interrotto prima della fine"
+        			},
+        			es: {
+        				messages: "{count} mensajes", oneMessage: "1 mensaje", calls: "{count} llamadas", oneCall: "1 llamada",
+        				answerFailed: "La solicitud no se completó", answerStopped: "Turno detenido antes del final"
+        			}
+        		};
+        		var table = texts[this.agentUiLanguage()] || texts.en;
+        		var text = table[key] != null ? table[key] : (texts.en[key] != null ? texts.en[key] : key);
+        		if (values) {
+        			for (var name in values) {
+        				text = text.split("{" + name + "}").join(values[name] == null ? "" : "" + values[name]);
+        			}
+        		}
+        		return text;
         	}
         	public progressCallTarget(call) {
         		// The short name of what a call worked on: the object of a Convertigo call, the file of an edit, the command run.
@@ -18140,6 +18210,48 @@ title: Tigo
                   - xmlizable: 
                     - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
                     - MobileSmartSourceType: script:item.time || ''
+            ↓UserAttachmentsIf [ngx.components.UIControlDirective-1797000000021]: 
+              directiveName: If
+              directiveSource: 
+                - xmlizable: 
+                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                  - MobileSmartSourceType: script:item && item.attachments && item.attachments.length
+              ↓UserAttachments [ngx.components.UIDynamicElement-1797000000023]: 
+                beanData: '{"ionBean":"DivTag"}'
+                comment: The files attached to the user's message, as chips under its bubble.
+                tagName: div
+                ↓Class [ngx.components.UIAttribute-1797000000025]: 
+                  attrName: class
+                  attrValue: 
+                    - xmlizable: 
+                      - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                      - MobileSmartSourceType: plain:agent-user-attachments
+                ↓AttachmentLoop [ngx.components.UIControlDirective-1797000000027]: 
+                  directiveItemName: attachment
+                  directiveSource: 
+                    - xmlizable: 
+                      - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                      - MobileSmartSourceType: script:item.attachments
+                  ↓Chip [ngx.components.UIDynamicElement-1797000000029]: 
+                    beanData: '{"ionBean":"DivTag"}'
+                    tagName: span
+                    ↓Class [ngx.components.UIAttribute-1797000000031]: 
+                      attrName: class
+                      attrValue: 
+                        - xmlizable: 
+                          - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                          - MobileSmartSourceType: plain:agent-user-attachment
+                    ↓Title [ngx.components.UIAttribute-1797000000033]: 
+                      attrName: '[title]'
+                      attrValue: 
+                        - xmlizable: 
+                          - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                          - MobileSmartSourceType: script:attachment
+                    ↓Text [ngx.components.UIText-1797000000035]: 
+                      textValue: 
+                        - xmlizable: 
+                          - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                          - MobileSmartSourceType: script:attachment
             ↓CopyUserMessage [ngx.components.UIDynamicElement-1793020000101]: 
               beanData: '{"ionBean":"DivTag"}'
               tagName: button
@@ -18340,7 +18452,7 @@ title: Tigo
                 attrValue: 
                   - xmlizable: 
                     - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                    - MobileSmartSourceType: script:true
+                    - MobileSmartSourceType: script:this.isWorklogOpen(item)
               ↓Flow [ngx.components.UIDynamicElement-1782146116475]: 
                 beanData: '{"ionBean":"DivTag"}'
                 tagName: div
@@ -19453,6 +19565,29 @@ title: Tigo
                                   - xmlizable: 
                                     - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
                                     - MobileSmartSourceType: script:this.getProgressGroupView(step).duration
+              ↓LiveAnswerIf [ngx.components.UIControlDirective-1797000000001]: 
+                directiveName: If
+                directiveSource: 
+                  - xmlizable: 
+                    - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                    - MobileSmartSourceType: script:item && item.writing === true && !!item.liveAnswer
+                ↓LiveAnswer [ngx.components.UIDynamicElement-1797000000003]: 
+                  beanData: '{"ionBean":"DivTag"}'
+                  comment: The message the agent is writing, shown as it comes - a narration moves into the work log when a tool call follows, the last one becomes the answer when the turn ends.
+                  tagName: div
+                  ↓Class [ngx.components.UIAttribute-1797000000005]: 
+                    attrName: class
+                    attrValue: 
+                      - xmlizable: 
+                        - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                        - MobileSmartSourceType: plain:agent-live-answer
+                  ↓LiveAnswerMd [ngx.components.UIUseShared-1797000000007]: 
+                    sharedcomponent: lib_ConvertigoAssistant.Application.NgxApp.MdReader
+                    ↓data [ngx.components.UIUseVariable-1797000000009]: 
+                      varValue: 
+                        - xmlizable: 
+                          - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                          - MobileSmartSourceType: script:item.liveAnswer
               ↓LiveIf [ngx.components.UIControlDirective-1792254383271]: 
                 directiveName: If
                 directiveSource: 
@@ -19730,6 +19865,33 @@ title: Tigo
               - xmlizable: 
                 - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
                 - MobileSmartSourceType: script:item && ((item.type == 'assistant' || item.type == 'image') && item.writing !== true && !item.progressDetails)
+            ↓AnswerErrorIf [ngx.components.UIControlDirective-1797000000011]: 
+              directiveName: If
+              directiveSource: 
+                - xmlizable: 
+                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                  - MobileSmartSourceType: script:item && !!item.errorKind
+              ↓AnswerError [ngx.components.UIDynamicElement-1797000000013]: 
+                beanData: '{"ionBean":"DivTag"}'
+                comment: Above an answer that ends a failed or stopped turn - a red (failed) or amber (stopped) line, so it does not read as a normal answer.
+                tagName: div
+                ↓Class [ngx.components.UIAttribute-1797000000015]: 
+                  attrName: class
+                  attrValue: 
+                    - xmlizable: 
+                      - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                      - MobileSmartSourceType: 'script:''agent-answer-error is-'' + item.errorKind'
+                ↓Role [ngx.components.UIAttribute-1797000000017]: 
+                  attrName: role
+                  attrValue: 
+                    - xmlizable: 
+                      - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                      - MobileSmartSourceType: plain:status
+                ↓Text [ngx.components.UIText-1797000000019]: 
+                  textValue: 
+                    - xmlizable: 
+                      - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                      - MobileSmartSourceType: script:this.answerErrorLabel(item)
             ↓AssistantMessage [ngx.components.UIUseShared-1773100000008]: 
               sharedcomponent: lib_ConvertigoAssistant.Application.NgxApp.AssistantMessageComponent
               ↓message [ngx.components.UIUseVariable-1773100000009]: 
@@ -23552,6 +23714,9 @@ title: Tigo
             			active.target.progressTitle = progressTitle(false);
             			active.target.progressNow = progressNow;
             			active.target.reasoningLive = state.reasoningLive || aiData.reasoningLive || null;
+            			// The message the agent is writing, shown as it comes (Vibe streams it): a narration leaves it for the work log
+            			// when a tool call follows, and the last one becomes the answer when the turn ends.
+            			active.target.liveAnswer = aiData && aiData.explanation != null ? trimText(aiData.explanation) : "";
             			if (page.getAgentPlanView) {
             				active.target.planView = page.getAgentPlanView(state.plan, progressRunKey, true);
             				// The run shows its plan in its own work log: the reopened conversation''s last plan is no longer needed.
@@ -23656,6 +23821,7 @@ title: Tigo
                         target.tag3 = "Progression";
                         target.status = "";
                         target.writing = false;
+                        target.liveAnswer = "";
                         page.local.LastProgressSummaryRunId = key;
                         page.local.StreamingIndex = null;
                     };
@@ -23772,6 +23938,8 @@ title: Tigo
             			target.tag2 = "Run";
             			target.tag3 = status.length ? status : "failed";
             		}
+            		// A failed turn''s answer gets a red line above it, a stopped one an amber line: it does not read as a normal answer.
+            		target.errorKind = isFailed ? (status === "cancelled" ? "stopped" : "failed") : "";
             		page.local.StreamingIndex = null;
             		page.local.IsProcessing = false;
             		page.local.AgentProgressHistory = [];
@@ -24943,10 +25111,8 @@ title: Tigo
                         				attachmentNames.push(("" + file.name).trim());
                         			}
                         		}
+                        		// The attached files show as chips under the user''s bubble (attachments), not as a list added to the text.
                         		var messageForDisplay = message;
-                        		if (attachmentNames.length) {
-                        			messageForDisplay = message + "\n\nAttached files:\n- " + attachmentNames.join("\n- ");
-                        		}
                         		if (!this.local) {
                         			this.local = {};
                         		}
@@ -24983,7 +25149,8 @@ title: Tigo
                         			msg: messageForDisplay,
                         			type: "user",
                         			author: "You",
-                        			time: hh + ":" + mm
+                        			time: hh + ":" + mm,
+                        			attachments: attachmentNames
                         		});
                         		this.local.Messages.push({
                         			msg: "",
@@ -30513,3 +30680,65 @@ title: Tigo
             color: var(--ion-color-primary, #0e7490);
           }
           '
+↓TigoConversationFormatStyle [ngx.components.UIStyle-1797000000101]: 
+  styleContent: 
+    - xmlizable: 
+      - ↑classname: com.twinsoft.convertigo.beans.common.FormatedContent
+      - com.twinsoft.convertigo.beans.common.FormatedContent: 
+        →: |
+          '/* Conversation formatting after Mistral Vibe''s terminal UI (its rules, Apache-2.0, rewritten here as CSS):
+             the answer streams in the work log, a finished turn folds under one line, a failed or stopped turn says so. */
+          .agent-live-answer {
+            border-left: 2px solid color-mix(in srgb, var(--modern-accent, #06b6d4) 55%, transparent);
+            font-size: 15px;
+            line-height: 1.6;
+            margin: 6px 0 10px;
+            padding: 2px 0 2px 12px;
+          }
+          .agent-answer-error {
+            align-items: center;
+            border: 1px solid color-mix(in srgb, #dc2626 35%, transparent);
+            border-radius: 10px;
+            color: #b42318;
+            display: flex;
+            font-size: 13px;
+            font-weight: 600;
+            gap: 8px;
+            margin: 4px 0 6px;
+            padding: 6px 10px;
+            background: color-mix(in srgb, #dc2626 9%, transparent);
+          }
+          .agent-answer-error::before { content: "✕"; font-weight: 700; }
+          .agent-answer-error.is-stopped {
+            border-color: color-mix(in srgb, #f59e0b 45%, transparent);
+            color: #92400e;
+            background: color-mix(in srgb, #f59e0b 12%, transparent);
+          }
+          .agent-answer-error.is-stopped::before { content: "■"; font-size: 11px; }
+          @media (prefers-color-scheme: dark) {
+          :host-context(html:not(.force-light)) .agent-answer-error { color: #f87171; }
+          :host-context(html:not(.force-light)) .agent-answer-error.is-stopped { color: #fbbf24; }
+          }
+          :host-context(.force-dark) .agent-answer-error { color: #f87171; }
+          :host-context(.force-dark) .agent-answer-error.is-stopped { color: #fbbf24; }
+          /* The files attached to a user message: chips under its bubble, right-aligned like it. */
+          .agent-user-attachments {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            justify-content: flex-end;
+            margin: 6px 0 2px;
+          }
+          .agent-user-attachment {
+            border: 1px solid var(--modern-border, rgba(148, 163, 184, 0.45));
+            border-radius: 999px;
+            color: var(--modern-muted, #64748b);
+            font-size: 12px;
+            line-height: 20px;
+            max-width: 240px;
+            overflow: hidden;
+            padding: 1px 10px;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+          }
+          .agent-user-attachment::before { content: "📎 "; }'
