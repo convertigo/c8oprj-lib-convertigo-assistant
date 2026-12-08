@@ -81,3 +81,29 @@ The same public URL is also the base used by `defaultBridgeUrl` and
 address therefore also changes the Assistant-to-Bridge calls and the agents' MCP
 endpoint. Check routing, reachability and proxy settings from both the engine and
 its agent processes when changing it.
+
+## The Tigo quota of the server
+
+Two global symbols, set by the operator in the Convertigo console (Symbols page), choose which Tigo quota the
+usage gauge of the Tigo panel shows on a No Code server. Without them the server keeps its behavior.
+
+| Symbol | Values | Default |
+| --- | --- | --- |
+| `assistant.nocode.quota` | `auto`, `user`, `server` | `auto` |
+| `assistant.nocode.quota.visibility` | `admins`, `all` | `admins` |
+
+- `auto` (also no symbol, an empty or unknown value): each user's own quota where the server's C8Oforms gives one
+  (`APIV2_TigoUserQuota`, the per-user keys of TigoAccess); else the gauge stays neutral and says « Tigo credit
+  managed by the server administrator ».
+- `user`: each user's own quota only. A C8Oforms without `APIV2_TigoUserQuota` makes the gauge say that the quota is
+  unavailable (`user_quota_unavailable`), never the shared credit.
+- `server`: the credit all users share, the one of the server's gateway key (the global symbol
+  `agentbridge.gateway.apikey.secret`, else the `agents/convertigo/llm-api-key` file), as TigoAccess reports it
+  for that key (the private sequence `TigoServerQuota`). The gauge shows « Shared server credit », its budget, spent
+  amount, balance and state; never the account, team, email or key TigoAccess knows it by. A key that TigoAccess did
+  not issue makes the gauge say that the quota is unavailable.
+- `assistant.nocode.quota.visibility` (with `server` only): `admins` shows the shared credit to the administrators of
+  the No Code Studio; the other users see « Tigo credit managed by the server administrator ». `all` shows it to
+  every user with the Tigo right.
+
+The gateway still stops a turn when the budget of the key is used up, whatever these symbols say.

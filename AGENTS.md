@@ -1053,6 +1053,12 @@ rediscovering the same context.
   and no TigoAccess portal link (that portal is the Studio's; a No Code user has no account there). The
   team figure is `team.allocatableUsd`, else spent + balance, never `team.envelopeUsd`: TigoAccess counts the team
   balance against the envelope minus its safety margin. The gate reads `effective.balanceUsd` only.
+- The quota a No Code server shows is chosen by `assistant.nocode.quota` (`auto` by default: the per-user quota where
+  C8Oforms has it, else serverManaged, as before; `user`: per-user only, `user_quota_unavailable` without it;
+  `server`: the shared credit of the server's gateway key through the private sequence `TigoServerQuota`, figures only)
+  and `assistant.nocode.quota.visibility` (`admins` by default, or `all`). The server key resolver of the Assistant is
+  `C8O.tigoServerGatewayKey` in `js/agent_storage.js`, the same as lib_ConvertigoMCP's. See
+  `docs/nocode-server-settings.md`.
 - Run `node --test tests/tigo_budget_gate.test.cjs`.
 
 ## Server settings request contract

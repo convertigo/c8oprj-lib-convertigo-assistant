@@ -1,0 +1,59 @@
+accessibility: Private
+comment: 'Internal only (AgentQuota, assistant.nocode.quota=server): the Tigo credit of the server''s own gateway key, as TigoAccess reports it. The key is the global symbol agentbridge.gateway.apikey.secret, else the agents/convertigo/llm-api-key file (C8O.tigoServerGatewayKey). Answers the figures and the state only, never the key, the account, the team or its email.'
+includeResponseElement: false
+responseTimeout: 120
+↓ReadServerKey [steps.SimpleStep-1796800000101]: 
+  expression: |
+    'var __nolog = "true";
+    Packages.org.apache.log4j.MDC.put("nolog", true);
+    include("js/agent_storage.js");
+    var apiKey=C8O.tigoServerGatewayKey(String(com.twinsoft.convertigo.engine.Engine.USER_WORKSPACE_PATH));
+    var canRead=apiKey.length>0;
+    var response={status:"error",code:"no_gateway_key"};
+    '
+↓Connected [steps.IfStep-1796800000103]: 
+  condition: canRead
+  ↓ReadStatus [steps.TransactionStep-1796800000105]: 
+    sourceTransaction: lib_ConvertigoAssistant.TigoAccess.Status
+    ↓apiKey [variables.StepVariable-1796800000107]: 
+      value: 
+        - ↑ciphered: true
+        - ↑traceable: false
+        - →→: xd8e180806a1c1d83a6255212121ab827
+      visibility: 15
+    ↓__nolog [variables.StepVariable-1796800000109]: 
+  ↓StatusResult [steps.JsonSourceStep-1796800000111]: 
+    sourceDefinition: 
+      - xmlizable: 
+        - ↑classname: com.twinsoft.convertigo.beans.common.XMLVector
+        - com.twinsoft.convertigo.beans.common.XMLVector: 
+          - java.lang.String: 
+            - ↑value: 1796800000105
+          - java.lang.String: 
+            - ↑value: ./document
+    variableName: remoteStatus
+  ↓PublicServerQuota [steps.SimpleStep-1796800000113]: 
+    expression: |
+      'remoteStatus=remoteStatus&&(remoteStatus.document||remoteStatus);
+      var s=remoteStatus&&remoteStatus.HttpInfo&&remoteStatus.HttpInfo.status;var httpCode=Number(s&&((s.attr&&s.attr.code)||s.code));var remote=remoteStatus&&remoteStatus.object&&remoteStatus.object.response;
+      if(httpCode===200&&remote&&remote.status==="ok"&&remote.quota){
+       var q=remote.quota;
+       response={status:"ok",quota:{budgetUsd:q.budgetUsd,spentUsd:q.spentUsd,balanceUsd:q.balanceUsd,keyState:q.keyState}};
+      }else{response={status:"error",code:String(remote&&remote.code||"service_unavailable")};}
+      apiKey=null;remoteStatus=null;
+      '
+↓Forget [steps.SimpleStep-1796800000115]: 
+  expression: apiKey=null;
+↓Response [steps.JsonToXmlStep-1796800000117]: 
+  jsonObject: 
+    - xmlizable: 
+      - ↑classname: com.twinsoft.convertigo.beans.steps.SmartType
+      - SmartType: 
+        - ↑mode: JS
+        - →→: response
+  key: 
+    - xmlizable: 
+      - ↑classname: com.twinsoft.convertigo.beans.steps.SmartType
+      - SmartType: 
+        - ↑mode: PLAIN
+        - →→: response

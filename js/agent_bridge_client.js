@@ -2976,20 +2976,83 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return "";
   }
 
-  // The user's quota of a No Code server as the panel's quota arc reads the Studio's TigoAccess quota, or null in the
-  // Studio (TigoAccessStatus). No key, email or id of TigoAccess or LiteLLM in it.
-  // A server whose C8Oforms has no per-user quota (no APIV2_TigoUserQuota: its users share the gateway key of the
-  // server) answers serverManaged: the arc stays neutral and says that the server's administrator manages the credit,
-  // and AgentQuota sends no portal link (the TigoAccess portal is the Studio's, a No Code user has no account there).
+  // The Tigo quota of a No Code server, chosen per server by the global symbol assistant.nocode.quota:
+  // - auto (the default, and any other value): the user's own quota where the server's C8Oforms gives one
+  //   (APIV2_TigoUserQuota, per-user keys), else none, as before;
+  // - user: the user's own quota only; a C8Oforms without APIV2_TigoUserQuota answers user_quota_unavailable;
+  // - server: the credit the users share, the one of the server's gateway key (agentbridge.gateway.apikey.secret, else the
+  //   key file) as TigoAccess reports it (TigoServerQuota), shown to whom assistant.nocode.quota.visibility names: admins
+  //   (the default: the administrators of the No Code Studio) or all.
+  // Without a quota to show, the answer is serverManaged: the arc stays neutral and says that the server's administrator
+  // manages the credit, and AgentQuota sends no portal link (the TigoAccess portal is the Studio's, a No Code user has no
+  // account there). Null in the Studio (TigoAccessStatus). No key, email, name or id of TigoAccess or LiteLLM in it.
+  var NOCODE_QUOTA_SYMBOL = "assistant.nocode.quota";
+  var NOCODE_QUOTA_VISIBILITY_SYMBOL = "assistant.nocode.quota.visibility";
+  var NOCODE_QUOTA_MODES = ["auto", "user", "server"];
+  var SERVER_QUOTA_SEQUENCE = "TigoServerQuota";
+
+  function noCodeQuotaMode() {
+    var mode = serverSymbolValue(NOCODE_QUOTA_SYMBOL).toLowerCase();
+    return NOCODE_QUOTA_MODES.indexOf(mode) >= 0 ? mode : "auto";
+  }
+
+  function noCodeQuotaVisibleToAll() {
+    return serverSymbolValue(NOCODE_QUOTA_VISIBILITY_SYMBOL).toLowerCase() === "all";
+  }
+
+  function serverManagedQuota() {
+    return { status: "ok", quota: { provider: "convertigo", source: "server", kind: "credit", available: false,
+      serverManaged: true, windows: [], updatedAt: null } };
+  }
+
+  // The shared credit of the server's gateway key: its figures (budget, spent, balance, state), never the account, team,
+  // email or key TigoAccess knows it by.
+  function serverSharedTigoQuota() {
+    if (!noCodeQuotaVisibleToAll() && !isNoCodeAdministrator()) {
+      return serverManagedQuota();
+    }
+    var unavailable = { provider: "convertigo", source: "server", kind: "credit", available: false, serverShared: true,
+      windows: [], updatedAt: null };
+    var answer = null;
+    try {
+      var result = callLocalSequenceQuietly("lib_ConvertigoAssistant", SERVER_QUOTA_SEQUENCE, {});
+      result = result && (result.document || result.doc || result);
+      result = result && (result.document || result);
+      answer = result && result.response;
+    } catch (_ignoreServerQuota) {
+      answer = null;
+    }
+    if (!answer || trim(answer.status) !== "ok" || !answer.quota || typeof answer.quota !== "object") {
+      return { status: "error", code: trim(answer && answer.code) || "service_unavailable", quota: unavailable };
+    }
+    var q = answer.quota;
+    var budget = usdValue(q.budgetUsd), spent = usdValue(q.spentUsd), balance = usdValue(q.balanceUsd);
+    var keyState = trim(q.keyState).toLowerCase();
+    var state = ["revoked", "blocked", "expired"].indexOf(keyState) >= 0 ? keyState
+      : (balance !== null && balance <= 0 ? "exhausted" : "active");
+    return {
+      status: "ok",
+      quota: {
+        provider: "convertigo", source: "server", kind: "credit", available: true, serverShared: true, activeScope: "",
+        personal: null, team: null, offerAmountUsd: null,
+        budgetUsd: budget, spentUsd: spent, balanceUsd: balance,
+        keyState: state, expiresAt: null, extensionMode: "manual", updatedAt: Number(now()), windows: []
+      }
+    };
+  }
+
   C8O.assistantAgentBridge.noCodeTigoQuota = function (options) {
     if (Engine.isStudioMode()) {
       return null;
     }
-    if (!c8oformsSequenceAvailable(USER_QUOTA_SEQUENCE)) {
-      return { status: "ok", quota: { provider: "convertigo", source: "server", kind: "credit", available: false,
-        serverManaged: true, windows: [], updatedAt: null } };
+    var mode = noCodeQuotaMode();
+    if (mode === "server") {
+      return serverSharedTigoQuota();
     }
     var unavailable = { provider: "convertigo", source: "tigoaccess", kind: "credit", available: false, windows: [], updatedAt: null };
+    if (!c8oformsSequenceAvailable(USER_QUOTA_SEQUENCE)) {
+      return mode === "user" ? { status: "error", code: "user_quota_unavailable", quota: unavailable } : serverManagedQuota();
+    }
     var read = userTigoQuota(options || {});
     if (read === null || !read.ok) {
       return { status: "error", code: read ? trim(read.code) || "service_unavailable" : "service_unavailable", quota: unavailable };

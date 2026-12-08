@@ -8985,6 +8985,7 @@ scriptContent:
                     reset:pick(''Réinitialisation'', ''Resets'', ''Azzeramento'', ''Restablecimiento''),
                     unknown:pick(''Quota du compte non communiqué'', ''Account quota not reported'', ''Quota dell’account non comunicata'', ''Cuota de la cuenta no comunicada''),
                     error:pick(''Quota indisponible'', ''Quota unavailable'', ''Quota non disponibile'', ''Cuota no disponible''),
+                    serverCredit:pick(''Crédit partagé du serveur'', ''Shared server credit'', ''Credito condiviso del server'', ''Crédito compartido del servidor''),
                     serverManaged:pick(''Crédit Tigo géré par l’administrateur du serveur'', ''Tigo credit managed by the server administrator'', ''Credito Tigo gestito dall’amministratore del server'', ''Crédito Tigo gestionado por el administrador del servidor''),
                     refresh:pick(''Actualiser le quota'', ''Refresh quota'', ''Aggiorna la quota'', ''Actualizar la cuota''),
                     extend:pick(''Demander une extension'', ''Request an extension'', ''Chiedi un’estensione'', ''Solicitar una ampliación''),
@@ -9014,7 +9015,7 @@ scriptContent:
                 this.local.AgentQuotaMessage = failed ? this.quotaLabel(''error'') : this.quotaLabel(''unknown'');
                 if (quota && quota.available && quota.kind === ''credit'') {
                     const known = value => value != null && value !== '''' && isFinite(Number(value));
-                    const scope = quota.activeScope === ''team'' ? this.quotaLabel(''team'') + '' · '' + String(quota.team?.name || '''') : quota.activeScope === ''personal'' ? this.quotaLabel(''personal'') : '''';
+                    const scope = quota.serverShared === true ? this.quotaLabel(''serverCredit'') : quota.activeScope === ''team'' ? this.quotaLabel(''team'') + '' · '' + String(quota.team?.name || '''') : quota.activeScope === ''personal'' ? this.quotaLabel(''personal'') : '''';
                     this.local.AgentQuotaMessage = (scope ? scope + '' · '' : '''') + (known(quota.balanceUsd) ? Number(quota.balanceUsd).toFixed(2) + '' $ '' + this.quotaLabel(''remaining'') : this.quotaLabel(''noLimit'')) + (known(quota.budgetUsd) ? '' / '' + Number(quota.budgetUsd).toFixed(2) + '' $'' : '''') + '' · '' + this.quotaLabel(quota.keyState || ''active'');
                 } else if (quota && quota.available && quota.kind === ''limits'') {
                     this.local.AgentQuotaMessage = this.getAgentProviderLabel(provider);
@@ -9092,7 +9093,7 @@ scriptContent:
                     };
                     const active = q.activeScope === ''team'' && q.team ? q.team : q.personal || q;
                     state = String(q.keyState || active.keyState || ''active'');
-                    const scopeTitle = q.activeScope === ''team'' ? this.quotaLabel(''team'') + '' · '' + String(q.team?.name || '''') : this.quotaLabel(''personal'');
+                    const scopeTitle = q.serverShared === true ? this.quotaLabel(''serverCredit'') : q.activeScope === ''team'' ? this.quotaLabel(''team'') + '' · '' + String(q.team?.name || '''') : this.quotaLabel(''personal'');
                     summary = scopeTitle + '' · '' + this.quotaLabel(''activeAccess'') + '' · '';
                     summary += finiteAmount(q.balanceUsd) ? Number(q.balanceUsd).toFixed(2) + '' $ '' + this.quotaLabel(''remaining'') : this.quotaLabel(''noLimit'');
                     summary += finiteAmount(q.budgetUsd) ? '' / '' + Number(q.budgetUsd).toFixed(2) + '' $'' : '''';
@@ -9107,7 +9108,7 @@ scriptContent:
                         if(memberPercent != null && (percent == null || memberPercent > percent)) { percent = memberPercent; }
                         if(q.personal) { creditRow(q.personal, this.quotaLabel(''personal'') + '' · '' + this.quotaLabel(''preserved'')); }
                     } else {
-                        percent = creditRow(active, q.activeScope ? this.quotaLabel(''personal'') + '' · '' + this.quotaLabel(''activeAccess'') : this.quotaLabel(''credit''));
+                        percent = creditRow(active, q.serverShared === true ? this.quotaLabel(''serverCredit'') : q.activeScope ? this.quotaLabel(''personal'') + '' · '' + this.quotaLabel(''activeAccess'') : this.quotaLabel(''credit''));
                     }
                     if(q.expiresAt && isFinite(Date.parse(String(q.expiresAt)))) { expiry = this.quotaLabel(''expires'') + '' · '' + new Date(q.expiresAt).toLocaleString(); }
                 } else if(q && q.kind === ''limits'' && Array.isArray(q.windows)) {
