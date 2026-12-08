@@ -499,6 +499,23 @@ C8O.tigoResources = (function () {
       }
       return out.concat(skillsOf(source("workspace")));
     }
+    // How the agent names a skill to the user: by its title. A skill made in the panel has the id custom-<time> in its
+    // key, its directory and the name of its SKILL.md, and Tigo told users "custom-mw0fsptm" instead of the skill's title
+    // (Toulouse, 01/12, feedback group 70a49e2a). Nothing when the title is the id (a skill folder of a project).
+    function skillNaming(title, id) {
+      var shown = text(title).trim(),
+        internal = text(id).trim();
+      if (!shown.length || !internal.length || shown === internal) {
+        return "";
+      }
+      return (
+        "\nName it to the user by its title, \"" +
+        shown +
+        "\": " +
+        internal +
+        " (in its key, its directory and the name in its SKILL.md) is an internal id, never to be shown."
+      );
+    }
     // Skills that apply to a conversation: the ones turned on, then the ones on by default that were not turned off.
     function activeSkills(s, project) {
       var notDefault = prefs().notDefault,
@@ -1050,6 +1067,7 @@ C8O.tigoResources = (function () {
             full
               ? "Custom skill: " +
                   t.title +
+                  skillNaming(t.title, item.id) +
                   "\nSource: " +
                   item.key +
                   "\nDirectory: " +
@@ -1060,6 +1078,7 @@ C8O.tigoResources = (function () {
                   t.body
               : "Skill, not included here: " +
                   t.title +
+                  skillNaming(t.title, item.id) +
                   "\nSource: " +
                   item.key +
                   "\nWhen it applies: " +
