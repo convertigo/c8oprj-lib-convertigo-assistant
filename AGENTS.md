@@ -1053,6 +1053,12 @@ rediscovering the same context.
   and no TigoAccess portal link (that portal is the Studio's; a No Code user has no account there). The
   team figure is `team.allocatableUsd`, else spent + balance, never `team.envelopeUsd`: TigoAccess counts the team
   balance against the envelope minus its safety margin. The gate reads `effective.balanceUsd` only.
+- The Convertigo agent on a Claude model of the gateway (`anthropic/claude-*`, listed by the Bridge's catalog for the
+  key) runs with the Claude harness: `convertigoClaudeRoute` (at the end of `withNoCodeServerSettings` for a turn, in the
+  Studio too, never for the settings read) makes the request Claude Code on the model's gateway name, and
+  `attachConvertigoAgent` (first step of `attachGatewayKeyHandle`) tells the Bridge's `agent_claude_start`
+  (`convertigoAgent`) that it runs the Convertigo agent of a No Code session, which the Bridge confines. Another harness's conversation answers `model_harness_changed`. Run
+  `node --test tests/convertigo-claude-route.test.cjs`.
 - The quota a No Code server shows is chosen by `assistant.nocode.quota` (`auto` by default: the per-user quota where
   C8Oforms has it, else serverManaged, as before; `user`: per-user only, `user_quota_unavailable` without it;
   `server`: the shared credit of the server's gateway key through the private sequence `TigoServerQuota`, figures only)

@@ -57,6 +57,7 @@ function fixture({ studio = false, webAdmin = false, admin = false, user = 'alic
     isWebAdminSession: () => webAdmin,
     agentAccessSequenceAvailable: () => c8oformsRight,
     publicState: state => ({ threadid: state.threadid, provider: state.provider }),
+    normalizeSkillProfile: options => (options && options.skillProfile === 'nocode' ? 'nocode' : 'generalist'),
     agentAccessOfSession: () => ({ admin }),
     bridgeCallerRefusal: () => null,
     noCodeAgentRefusal: () => (tigoRight ? null : { ok: false, status: 'failed', error: { code: 'agent_not_allowed', message: 'agent_not_allowed' } }),
@@ -85,7 +86,9 @@ function fixture({ studio = false, webAdmin = false, admin = false, user = 'alic
       // the model of each user (AgentServerSettings action model)
       'noCodeDefaultReasoning', 'noCodeUserModelFile', 'noCodeUserModelChoice', 'noCodeGatewayModelAlias', 'noCodeGatewayModelAliases',
       'noCodeLevelList', 'noCodeUserModel', 'noCodeServerCatalog', 'noCodeCatalogModel', 'noCodeRunModel', 'carryNoCodeUserReasoning',
-      'saveNoCodeUserModel', 'noCodeCallerChoice', 'saveCallerModel']
+      'saveNoCodeUserModel', 'noCodeCallerChoice', 'saveCallerModel',
+      // the Convertigo agent on a Claude model of the gateway (convertigoClaudeRoute)
+      'isClaudeGatewayModelName', 'convertigoClaudeGatewayModel', 'convertigoClaudeRoute', 'runsConvertigoAgent', 'attachConvertigoAgent']
       .filter(name => read('js/agent_bridge_client.js').includes('function ' + name + '('))],
   ['NOCODE_SERVER_SYMBOLS', 'NOCODE_SERVER_PROVIDERS', 'NOCODE_SERVER_REASONING', 'NOCODE_SERVER_CHOICES',
     ...['NOCODE_USER_MODEL_PROVIDERS'].filter(name => read('js/agent_bridge_client.js').includes('var ' + name + ' '))]), sandbox);

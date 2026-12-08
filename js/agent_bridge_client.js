@@ -1211,6 +1211,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   // Per-user gateway keys: the handle of the user's key goes with every call that starts, sets up, prompts or reads an
   // agent; a start or setup asks C8Oforms for the key when memory has none (a prewarm), the others use memory only.
   function attachGatewayKeyHandle(payload, options, sequence) {
+    // the start of Claude Code running the Convertigo agent of a No Code session says so (the Bridge confines it)
+    attachConvertigoAgent(payload, options, sequence);
     // only the handle of this session's own key, never one that came with the request
     delete payload.gatewayKeyHandle;
     // a prewarm (the panel opening) never waits for C8Oforms and TigoAccess (up to ~45 s): memory only
@@ -3221,7 +3223,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     options = options || {};
     var server = noCodeServerSettings(options);
     if (server === null) {
-      return options;
+      // the Studio: its Convertigo agent on a Claude model of the gateway runs Claude Code too (not for the settings read)
+      return forSettings === true ? options : convertigoClaudeRoute(options);
     }
     if (forSettings === true && isNoCodeAdministrator()) {
       options.noCodeServerAdministrator = true;
@@ -3258,7 +3261,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     // the agent of a No Code user is not theirs to save; not empty, so no request parameter fills it again
     options.savePreferences = "false";
     options.noCodeServerValues = { provider: server.provider, model: model, reasoning: reasoning };
-    return options;
+    // a turn of the Convertigo agent on a Claude model of the gateway runs Claude Code (the settings read keeps the agent)
+    return forSettings === true ? options : convertigoClaudeRoute(options);
   }
 
   // The default effort of the model a user runs on: the server's own default on the administrators' model; on a model the
@@ -3583,11 +3587,85 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return options;
   }
 
+  // ---- The Convertigo agent on a Claude model of the gateway ----
+  // A model of Anthropic the gateway offers the key (anthropic/claude-sonnet-5-5: its name without the upstream path starts
+  // with claude-) runs with the Claude harness, never Vibe: Claude Code through the Bridge, on the gateway's /v1/messages,
+  // with the same key (the Bridge's claudeGatewayModel; the user's own key where the server gives one). The gateway decides
+  // which keys see such a model, key by key: nothing here opens or closes one, and a key without one changes nothing.
+  // The Bridge's catalog names the gateway model of each alias; in a No Code session the Bridge confines Claude Code to the
+  // engine's policy (claudeConvertigoToolPolicy, the convertigoAgent of its start).
+  function isClaudeGatewayModelName(name) {
+    var text = trim(name);
+    return text.indexOf("/") > 0 && /^claude-/i.test(noCodeGatewayModelAlias(text));
+  }
+
+  // the gateway name of the Claude model the Bridge's catalog lists under this name or alias, else ""
+  function convertigoClaudeGatewayModel(options, model) {
+    var wanted = trim(model);
+    if (!wanted.length || !/^claude-/i.test(noCodeGatewayModelAlias(wanted))) {
+      return "";
+    }
+    try {
+      var cached = readJsonFile(new File(new File(agentsDirectory(resolveWorkspaceRoot(options || {})), "convertigo"), "gateway-models.json"));
+      var names = cached && typeof cached === "object" && cached.models && typeof cached.models.length === "number" ? cached.models : [];
+      for (var i = 0; i < names.length; i++) {
+        if (isClaudeGatewayModelName(names[i]) && (trim(names[i]) === wanted || noCodeGatewayModelAlias(names[i]) === noCodeGatewayModelAlias(wanted))) {
+          return trim(names[i]);
+        }
+      }
+    } catch (_ignoreNoGatewayModels) {}
+    return "";
+  }
+
+  // Claude Code running the Convertigo agent of a No Code session (convertigoClaudeRoute): its start tells the Bridge, which
+  // confines it to the engine's policy. Never taken from the request: computed here from the session and the model.
+  function attachConvertigoAgent(payload, options, sequence) {
+    delete payload.convertigoAgent;
+    if (sequence === "agent_claude_start" && normalizeSkillProfile(options || {}) === "nocode"
+        && isClaudeGatewayModelName(trim(payload.model) || trim(options && (options.model || options.agentModel)))) {
+      payload.convertigoAgent = "true";
+    }
+  }
+
+  // The Convertigo agent asked to run a Claude model of the gateway: the request goes on as Claude Code on that model.
+  function convertigoClaudeRoute(options) {
+    if (!options || normalizeProvider(options.provider || options.agentProvider) !== "convertigo") {
+      return options;
+    }
+    var gatewayModel = convertigoClaudeGatewayModel(options, options.model || options.agentModel);
+    if (!gatewayModel.length) {
+      return options;
+    }
+    options.provider = "claude";
+    options.agentProvider = "claude";
+    options.model = gatewayModel;
+    options.agentModel = gatewayModel;
+    if (options.noCodeServerValues) {
+      options.noCodeServerValues.agent = "convertigo";
+      options.noCodeServerValues.provider = "claude";
+      options.noCodeServerValues.model = gatewayModel;
+    }
+    return options;
+  }
+
+  // the conversation runs the Convertigo agent: Vibe, or Claude Code on a Claude model of the gateway
+  function runsConvertigoAgent(provider, model) {
+    var normalized = normalizeProvider(provider);
+    return normalized === "convertigo" || (normalized === "claude" && isClaudeGatewayModelName(model));
+  }
+
   // A conversation of another agent than the server's (its administrators changed it) is not continued.
   function noCodeAgentChanged(options, state) {
     if (!options || !options.noCodeServerValues || !state || !trim(state.provider).length
         || normalizeProvider(state.provider) === normalizeProvider(options.noCodeServerValues.provider)) {
       return null;
+    }
+    // the same Convertigo agent, on a model of the other harness (a Claude model, or back to Vibe's)
+    if (normalizeProvider(options.noCodeServerValues.agent || options.noCodeServerValues.provider) === "convertigo"
+        && runsConvertigoAgent(state.provider, state.model)) {
+      return { ok: false, status: "failed", error: { code: "model_harness_changed",
+        message: "model_harness_changed: The model you chose runs with another engine than this conversation. Start a new conversation to use it." },
+        state: publicState(state) };
     }
     return { ok: false, status: "failed", error: { code: "agent_changed",
       message: "agent_changed: The administrators of the No Code Studio changed the agent of Tigo. Start a new conversation." },
