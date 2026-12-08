@@ -84,13 +84,14 @@ test('a sub-agent at work takes the live card: its title, what it says it checks
   assert.equal(over.liveTitle, "Tigo réfléchit à l'étape suivante");
 });
 
-test('the page wires the sub-agent into the live card, the bubble six lines high, the title in four languages', () => {
+test('the page wires the sub-agent into the live card, its bubble five lines high (the model\'s two), the title in four languages', () => {
   const yaml = read('_c8oProject/mobilePages/Page.yaml');
   assert.match(yaml, /'' is-subagent'' : ''''\)'/);
   assert.match(yaml, /↓HasSubagent \[[^\]]+\]: \n[^\n]*\n {20}directiveName: If\n[\s\S]{0,260}script:this\.getAgentRunView\(\)\.subagent\n/);
   assert.match(yaml, /attrName: '\[innerText\]'\n[\s\S]{0,300}script:this\.getAgentRunView\(\)\.subagent\.thought\n/);
   assert.match(yaml, /directiveItemName: subStepText\n[\s\S]{0,300}script:this\.getAgentRunView\(\)\.subagent\.steps\n/);
-  assert.match(yaml, /\.agent-live-thought \{[^}]*max-height: 114px;/);
+  assert.match(yaml, /\.agent-live-thought \{[^}]*max-height: 38px;/);
+  assert.match(yaml, /\.agent-live-thought\.is-subagent \{ margin-top: 0; max-height: 95px; \}/);
   assert.match(yaml, /\.agent-live-subagent-step \{[^}]*white-space: nowrap;/);
   const languages = yaml.match(/\t\t\t(fr|en|it|es): \{ turn: [^\n]+/g);
   assert.equal(languages.length, 4);

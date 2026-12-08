@@ -318,16 +318,15 @@ rediscovering the same context.
 - Model reasoning (Vibe/Convertigo `agent_thought_chunk`, Claude `thinking_delta`;
   Codex reasoning summaries stay comments) is shown in two places only. While it
   streams, the live card at the end of the work log becomes a thinking bubble
-  (`.agent-live.is-thinking`): the last lines of `reasoningLive.text` (700
-  characters from the client), italic, newest at the bottom, with a light sweeping
+  (`.agent-live.is-thinking`): the last two lines of `reasoningLive.text` (700
+  characters from the client, 38 px high: models such as DeepSeek reason in long
+  English paragraphs), italic, newest at the bottom, with a light sweeping
   its accent border, no animation under `prefers-reduced-motion`. The dock and the
   side column keep the plan line, never the reasoning. Once settled, the reasoning
   folds into its work log step: a bulb, "Réflexion · duration — first sentence"
   in the accent colour (size in the tooltip), the text in the normal colour.
-  While the turn runs its latest block is open and the older ones fold; once the
-  turn ends every block folds, the latest one included, and so does a
-  conversation opened again from the history (`isReasoningOpenByDefault`). A
-  block the user opened or closed keeps that state. A block over 8,000
+  Every block is folded, while the turn runs too and in the history: there is
+  no `[open]` binding, only the user opens one. A block over 8,000
   characters keeps its head and tail with an "omitted" marker, and the client
   also writes it whole to `runs/<runid>.reasoning/r<n>.txt` (`full` refs), which
   "show all" reads through `AgentReasoningText` (caller's own conversation only).
@@ -1114,8 +1113,19 @@ The thread follows the rules of Vibe's terminal UI (Apache-2.0; rules rewritten,
   - A Codex item with a non-zero exit or a failed status reads failed. A plan-mode text no longer empties the plan.
 - Rows read "<verb> <target>": "Ran npm test", "Edited a.ts · +2 −1" (`describeToolView`, `toolVerb`, four
   languages). Groups count by kind with distinct files ("Ran 2 commands, read 2 files": `toolGroupTitle`).
-  A lone call is one light line (`is-single`) that opens on its body. Convertigo calls name their object from their
-  arguments. No Code tools read as words (`toolMcpTitle`).
+  Convertigo calls name their object from their arguments. No Code tools read as words (`toolMcpTitle`). Tools that
+  come with only their agent's English title read in the user's language: Vibe's tool lookup
+  (`search_tool_functions`, Claude `ToolSearch`), agent questions, and outside English any other tool as
+  "Outil <name>" (`describeToolView`; `describeProgressToolCall` for calls saved before their view).
+- Calls are lines without a card. A group of two calls or more has a header line (kind badge, counts by kind, ✓/✕,
+  time), then one line per call under a thin guide line: "<verb> <target> · time", the status in colour, why a call
+  failed on its line (`toolFailureReason`: its error, else the `message` of an MCP error result as Codex gives it,
+  else the first line of stderr/output), each line opening on its arguments and result. A lone call is only its own line (`is-single`).
+  A long group lists its latest five calls under one "N appels précédents" line (`visibleToolCalls`,
+  `olderToolCallCount`, `toggleOlderToolCalls`; six calls or less all show). Lists never scroll on their own.
+- An upload adds no "<file> successfully uploaded" bubble: attached files are chips under the user's bubble, images
+  included unless their card already shows them (the card reads the file input, which the send empties, so it can
+  miss); a failed upload still says why.
 - Bodies come from the view (`toolViewMarkdown`): the command and its output, stderr, a non-zero exit code; a file
   read in its language; matches; web sources as links; Convertigo arguments and JSON. Edits show a Vibe-style diff
   (`toolViewDiffHtml`, `toolDiffRows`: two context lines, gap rows, line numbers from the start line).

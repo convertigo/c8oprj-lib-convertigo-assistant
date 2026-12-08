@@ -81,6 +81,24 @@ test('attached files show as chips under the user bubble, not as an English list
   assert.match(send, /time: hh \+ ":" \+ mm,\n\s+attachments: attachmentNames\n/);
 });
 
+test('an upload adds no "<file> successfully uploaded" bubble: the image card or the chip shows the file; errors still show', () => {
+  const yaml = read('_c8oProject/mobilePages/Page.yaml');
+  assert.doesNotMatch(yaml, /successfully uploaded/);
+  const loop = yaml.indexOf('↓Loop_Handler [ngx.components.UIActionLoopEvent-1751354620854]: ');
+  const handler = yaml.substring(loop, yaml.indexOf('↓If [ngx.components.UIDynamicAction-1751354620878]: ', loop));
+  assert.match(handler, /↓AddImageMessage \[/, 'an image keeps its card in the thread');
+  assert.match(handler, /condition":"script:item\.error"[\s\S]*vars\.file\.error\.message/, 'a failed upload still says why');
+  // The image card reads the file input, which the send empties: an image it has not shown yet keeps a chip.
+  assert.match(yaml, /↓attachments \[ngx\.components\.UIControlVariable-1777701000003\]: \n[\s\S]{0,500}getAttachFiles\(\)[^\n]*getImageFiles\(\)[^\n]*isImage: true/);
+  const send = formattedEntries('_c8oProject/mobilePages/Page.yaml').map(e => e.code).find(c => c.includes('var messageForDisplay = message;'));
+  const names = new Function('vars', 'messages', send.substring(send.indexOf('var attachmentNames = [];'), send.indexOf('// The attached files show as chips')).replace(/this\.local/g, 'local') + 'return attachmentNames;');
+  const run = (messages, attachments) => { globalThis.local = { Messages: messages }; try { return names({ attachments }, messages); } finally { delete globalThis.local; } };
+  const picked = [{ name: 'notes.pdf' }, { name: 'formes-test.png', isImage: true }];
+  assert.deepEqual(run([], picked), ['notes.pdf', 'formes-test.png'], 'no card yet: the image is a chip');
+  assert.deepEqual(run([{ type: 'user' }, { type: 'image', file: { name: 'formes-test.png' } }], picked), ['notes.pdf'], 'its card shows it: no chip');
+  assert.deepEqual(run([{ type: 'image', file: { name: 'formes-test.png' } }, { type: 'user' }], picked), ['notes.pdf', 'formes-test.png'], 'a card of an earlier message does not count');
+});
+
 test('answers highlight the usual languages and style their headings and tables', () => {
   const md = read('_c8oProject/mobileSharedComponents/MdReader.yaml');
   // The build's global scripts do not keep their order: a language listed there ran before Prism and broke scripts.js.
@@ -222,8 +240,8 @@ test('past the budget, the oldest views go without their output and diffs', () =
 // ----- Lot 3: one line per call, Vibe's wording; groups count their calls by kind -----
 const LINE_METHODS = ['describeToolView', 'toolViewRunning', 'toolVerb', 'toolDiffRows', 'toolViewDiffStat', 'toolMcpTitle', 'toolViewTarget',
   'conversationText', 'agentUiLanguage', 'shortenAgentPath', 'worklogTrim', 'toolGroupPhrase', 'toolGroupTitle', 'toolCallLine',
-  'getProgressGroupView', 'getProgressToolCalls', 'progressCallTarget', 'progressToolKeyArgument', 'formatToolDuration', 'formatAgentDuration',
-  'describeProgressToolCall', 'compactToolTitle'];
+  'getProgressGroupView', 'getProgressToolCalls', 'progressToolKeyArgument', 'formatToolDuration', 'formatAgentDuration',
+  'describeProgressToolCall', 'compactToolTitle', 'toolFailureReason', 'olderToolCallCount', 'visibleToolCalls', 'olderToolCallsLabel', 'toggleOlderToolCalls'];
 const lineMembers = pageAst.statements[0].members.filter(m => m.name && LINE_METHODS.includes(m.name.getText(pageAst)));
 assert.deepEqual(lineMembers.map(m => m.name.getText(pageAst)).sort(), [...LINE_METHODS].sort());
 const lineBox = {};
@@ -263,7 +281,22 @@ test('Convertigo calls name their object from the arguments; No Code tools read 
   assert.equal(lines('en').toolMcpTitle('convertigo', 'nocode-baserow-rows-list'), 'Baserow rows · list');
   assert.equal(lines('en').toolMcpTitle('convertigo', 'nocode-unknown-thing'), 'nocode-unknown-thing');
   assert.equal(fr.describeToolView({ kind: 'browser', server: 'playwright', tool: 'browser_navigate', args: { url: 'http://x' } }, {}).label, 'playwright · browser-navigate · http://x');
-  assert.equal(fr.progressCallTarget({ kind: 'convertigo', view: { kind: 'mcp', args: { target: 'Prets.Application.NgxApp.pg:Home' } } }), 'Home');
+});
+
+test('tools that came with only their English title read in the user language', () => {
+  const done = { status: 'completed' };
+  const lookup = { kind: 'other', tool: 'search_tool_functions', args: { mode: 'details' } };
+  assert.deepEqual({ ...lines('fr').describeToolView(lookup, done) }, { kind: 'search', label: 'Outils utiles cherchés', verb: 'Outils utiles cherchés', target: '', suffix: '' });
+  assert.equal(lines('fr').describeToolView(lookup, { status: 'running' }).label, 'Cherche les outils utiles');
+  assert.equal(lines('en').describeToolView(lookup, done).label, 'Searched for relevant tools');
+  assert.equal(lines('it').describeToolView(lookup, done).label, 'Strumenti utili cercati');
+  assert.equal(lines('es').describeToolView({ kind: 'other', tool: 'ToolSearch' }, done).label, 'Herramientas útiles buscadas', 'the same lookup in Claude');
+  assert.equal(lines('fr').describeToolView({ kind: 'question', args: { questions: [{ question: 'Quel formulaire ?' }] } }, done).label, 'Question posée Quel formulaire ?');
+  assert.equal(lines('fr').describeToolView({ kind: 'other', tool: 'exit_plan_mode' }, done).label, 'Outil exit_plan_mode', 'another tool: its name, not its English title');
+  assert.equal(lines('fr').describeToolView({ kind: 'other', tool: 'Doing something else' }, done).label, 'Outil', 'a title is not a name');
+  assert.equal(lines('en').describeToolView({ kind: 'other', tool: 'exit_plan_mode' }, done), null, 'English keeps the agent\'s own title');
+  // A call saved before its view: the same words from its title.
+  assert.deepEqual({ ...lines('fr').describeProgressToolCall({ title: 'Searching for relevant tools', status: 'completed' }) }, { kind: 'search', label: 'Outils utiles cherchés' });
 });
 
 test('a diff keeps two lines of context, numbers its lines from the start line, and marks the gaps', () => {
@@ -287,8 +320,39 @@ test('a group counts its calls in Vibe words, reads and edits by distinct file; 
   const single = en.getProgressGroupView({ calls: [{ kind: 'command', label: 'Ran npm test', status: 'failed', view: { error: 'Command failed\nat line 2' } }] });
   assert.equal(single.single, true);
   assert.equal(single.title, 'Ran npm test — Command failed');
-  assert.equal(single.sub, '');
+  // A failed MCP call (Codex) has no error text: its line reads the message of its JSON result, even cut.
+  const mcp = { kind: 'convertigo', label: 'Convertigo · databaseobject-tree-get · X.agent_none', status: 'failed',
+    view: { kind: 'mcp', error: '', output: '{\n  "code": "-1",\n  "message": "target: Database object not found: X.agent_none. QName shape: <Pro' } };
+  assert.equal(en.toolCallLine(mcp), 'Convertigo · databaseobject-tree-get · X.agent_none — target: Database object not found: X.agent_none. QName shape: <Pro');
+  assert.equal(en.toolFailureReason({ output: '{\n[\nsed: no such file\n' }), 'sed: no such file', 'else the first line that is not only brackets');
+  assert.equal(en.toolFailureReason({ stderr: 'boom', output: 'ok' }), 'boom', 'stderr before the output');
+  assert.equal(en.toolCallLine({ ...mcp, status: 'completed' }), mcp.label, 'a successful call has no reason');
+  assert.equal(single.sub, undefined, 'no line of targets under a group: its calls are listed below it');
   assert.equal(en.getProgressGroupView({ calls }).single, false);
+});
+
+test('a long group lists its latest five calls under one "N earlier calls" line that shows the others', () => {
+  const fr = lines('fr');
+  const make = n => ({ type: 'tool', calls: Array.from({ length: n }, (_, i) => ({ callId: 'c' + i, kind: 'convertigo', label: 'call ' + i })) });
+  const six = make(6);
+  assert.equal(fr.olderToolCallCount(six), 0, 'six calls or less all show: never "1 earlier call"');
+  assert.equal(fr.visibleToolCalls(six).length, 6);
+  const step = make(13);
+  assert.equal(fr.olderToolCallCount(step), 8);
+  assert.equal(fr.olderToolCallsLabel(step), '8 appels précédents');
+  assert.equal(lines('en').olderToolCallsLabel(step), '8 earlier calls');
+  assert.equal(lines('it').olderToolCallsLabel(step), '8 chiamate precedenti');
+  assert.equal(lines('es').olderToolCallsLabel(step), '8 llamadas anteriores');
+  const shown = fr.visibleToolCalls(step);
+  assert.deepEqual([...shown].map(c => c.label), ['call 8', 'call 9', 'call 10', 'call 11', 'call 12']);
+  assert.equal(fr.visibleToolCalls(step), shown, 'the same list while nothing changes (no new array per check)');
+  fr.toggleOlderToolCalls(step);
+  assert.equal(fr.visibleToolCalls(step).length, 13, 'opened: every call');
+  step.calls = step.calls.concat([{ callId: 'c13', kind: 'convertigo', label: 'call 13' }]);
+  assert.equal(fr.visibleToolCalls(step).length, 14, 'a new call while open shows at once');
+  fr.toggleOlderToolCalls(step);
+  assert.deepEqual([...fr.visibleToolCalls(step)].map(c => c.label), ['call 9', 'call 10', 'call 11', 'call 12', 'call 13'], 'closed again: the latest five');
+  assert.deepEqual([...fr.visibleToolCalls(null)], []);
 });
 
 // ----- Lots 4 and 5: readable call bodies, and the diffs of edits -----
@@ -343,9 +407,18 @@ test('an edit shows its diff rows; a Codex patch keeps its hunk line numbers; th
   assert.equal(p.callHasBody({ detail: '', view: { kind: 'shell' } }), false);
 });
 
-test('the call template opens a lone call, shows the diff above its text, and asks callHasBody', () => {
+test('calls are lines without a card: a header line, the latest calls, each opening on its body; the diff above its text', () => {
   const yaml = read('_c8oProject/mobilePages/Page.yaml');
-  assert.match(yaml, /↓OpenSingle \[[^\n]+\n\s+attrName: '\[open\]'[\s\S]{0,300}script:this\.getProgressGroupView\(step\)\.single/);
+  assert.match(yaml, /MobileSmartSourceType: script:step && step\.type == 'tool'\n\s+↓ToolDetails \[/, 'every tool step lists its calls');
+  assert.match(yaml, /↓ToolDetails \[[^\n]+\n\s+beanData: [^\n]+\n\s+comment: [^\n]+\n\s+tagName: div\n/, 'the group is no folding card');
+  assert.match(yaml, /↓Summary \[ngx\.components\.UIDynamicElement-1782245569900\]: \n\s+beanData: [^\n]+\n\s+tagName: div\n/, 'its header is a plain line');
+  assert.match(yaml, /↓OlderCallsIf \[[\s\S]{0,800}script:this\.olderToolCallCount\(step\)[\s\S]{0,4000}page\.toggleOlderToolCalls\(props\.stack\.root\.scope\.step\);\n[^\n]+\n\s+↓Calls \[/);
+  assert.match(yaml, /↓Calls \[[^\n]+\n(?:\s+[^\n]+\n){5}\s+- MobileSmartSourceType: script:this\.visibleToolCalls\(step\)\n/);
+  for (const gone of ['↓OpenSingle [', '↓LatestCalls [', '↓HasPeek [', '↓IsToolNoDetail [', '↓HasSub [', 'scrollToolListBottom', 'followToolList', 'agent-media-peek', 'agent-tool-latest']) {
+    assert.ok(!yaml.includes(gone), gone);
+  }
+  assert.match(yaml, /\.agent-worklog-tool \{ margin: 6px 0 2px; \}/, 'no card background or border');
+  assert.match(yaml, /\.agent-worklog-tool\.is-single > \.agent-worklog-tool-summary \{ display: none !important; \}/, 'a lone call is only its line');
   assert.match(yaml, /↓DiffIf [\s\S]{0,4000}attrName: '\[innerHTML\]'[\s\S]{0,600}script:this\.toolViewDiffHtml\(call\)\n\s+↓CallMd \[/);
   assert.match(yaml, /MobileSmartSourceType: script:this\.callHasBody\(call\)\n\s+↓CallDetails \[/);
   assert.match(yaml, /MobileSmartSourceType: script:!this\.callHasBody\(call\)\n\s+↓CallLine \[/);
