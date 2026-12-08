@@ -6424,6 +6424,171 @@ scriptContent:
         		};
         		setTimeout(() => next(0), 0);
         	}
+        	public panelInteractionsOf(item) {
+        		// The agent''s questions and permission requests waiting for the user while the turn runs (AIData.interactions), one
+        		// card each. A card keeps its object from a read to the next (keyed by its request), so the user''s choices stay.
+        		var raw = item && item.writing === true && item.interactions ? item.interactions : [];
+        		var list = Array.isArray(raw) ? raw : [raw];
+        		var self: any = this;
+        		self.interactionCards = self.interactionCards || {};
+        		var cards: any[] = [];
+        		list.forEach((entry: any) => {
+        			if (!entry || !entry.requestId) {
+        				return;
+        			}
+        			var card = self.interactionCards[entry.requestId];
+        			if (!card) {
+        				card = { requestId: entry.requestId, kind: entry.kind === "permission" ? "permission" : "question", answers: {}, busy: false, error: "", answered: "" };
+        				self.interactionCards[entry.requestId] = card;
+        			}
+        			card.raw = entry;
+        			cards.push(card);
+        		});
+        		return cards;
+        	}
+        	public interactionTitle(card) {
+        		if (!card) {
+        			return "";
+        		}
+        		if (card.kind === "permission") {
+        			var title = this.worklogTrim(card.raw && card.raw.title);
+        			return this.conversationText(title.length ? "permissionTitle" : "permissionTitleShort", { title: title.length > 120 ? title.substring(0, 119) + "…" : title });
+        		}
+        		var message = this.worklogTrim(card.raw && card.raw.message);
+        		var schema = card.raw && card.raw.schema;
+        		var description = this.worklogTrim(schema && schema.description);
+        		// Vibe''s message is a generic "User input required": the question itself is in the form.
+        		return description.length ? description : (message.length && !/^user input required$/i.test(message) ? message : this.conversationText("questionTitle"));
+        	}
+        	public interactionQuestions(card) {
+        		// The questions of an elicitation schema: one per property (q0, q1...), a single choice (oneOf) or several (an array
+        		// with items.anyOf), each with a free answer.
+        		if (!card || card.kind !== "question") {
+        			return [];
+        		}
+        		if (card.questions) {
+        			return card.questions;
+        		}
+        		var schema = card.raw && card.raw.schema ? card.raw.schema : {};
+        		var properties = schema.properties && typeof schema.properties === "object" ? schema.properties : {};
+        		var asList = (value: any) => Array.isArray(value) ? value : (value == null ? [] : [value]);
+        		card.questions = Object.keys(properties).map((key: string) => {
+        			var property = properties[key] || {};
+        			var multi = property.type === "array";
+        			var choices = multi ? asList(property.items && (property.items.anyOf || property.items.oneOf || property.items.enum)) : asList(property.oneOf || property.anyOf || property.enum);
+        			var options = choices.map((choice: any) => typeof choice === "object" && choice ? { value: "" + (choice.const != null ? choice.const : choice.title), title: "" + (choice.title || choice.const) } : { value: "" + choice, title: "" + choice });
+        			var title = this.worklogTrim(property.title);
+        			var description = this.worklogTrim(property.description);
+        			card.answers[key] = card.answers[key] || { chosen: [], other: "" };
+        			return { key: key, multi: multi, options: options, label: description.length ? description : title, help: description.length && title.length ? title : "" };
+        		});
+        		return card.questions;
+        	}
+        	public interactionChosen(card, question, option) {
+        		var answer = card && question && card.answers[question.key];
+        		return !!answer && answer.chosen.indexOf(option.value) !== -1;
+        	}
+        	public chooseInteractionOption(card, question, option) {
+        		if (!card || card.answered || card.busy) {
+        			return;
+        		}
+        		var answer = card.answers[question.key] = card.answers[question.key] || { chosen: [], other: "" };
+        		var index = answer.chosen.indexOf(option.value);
+        		if (question.multi) {
+        			if (index === -1) {
+        				answer.chosen.push(option.value);
+        			} else {
+        				answer.chosen.splice(index, 1);
+        			}
+        		} else {
+        			answer.chosen = index === -1 ? [option.value] : [];
+        			answer.other = "";
+        		}
+        	}
+        	public setInteractionOther(card, question, event) {
+        		if (!card || !question) {
+        			return;
+        		}
+        		var answer = card.answers[question.key] = card.answers[question.key] || { chosen: [], other: "" };
+        		answer.other = event && event.target ? "" + event.target.value : "";
+        		if (!question.multi && answer.other.trim().length) {
+        			answer.chosen = [];
+        		}
+        	}
+        	public interactionContent(card) {
+        		// The answers keyed like the schema: a single choice gives its value or the free answer, several give a list.
+        		var content: any = {};
+        		this.interactionQuestions(card).forEach((question: any) => {
+        			var answer = card.answers[question.key] || { chosen: [], other: "" };
+        			var other = ("" + (answer.other || "")).trim();
+        			content[question.key] = question.multi ? answer.chosen.concat(other.length ? [other] : []) : (other.length ? other : (answer.chosen[0] || ""));
+        		});
+        		return content;
+        	}
+        	public interactionActions(card) {
+        		if (!card) {
+        			return [];
+        		}
+        		if (card.kind === "permission") {
+        			var labels: any = { allow_once: "allowOnce", allow_always: "allowSession", allow_always_permanent: "allowAlways", reject_once: "deny" };
+        			var options = card.raw && card.raw.options ? (Array.isArray(card.raw.options) ? card.raw.options : [card.raw.options]) : [];
+        			return options.filter((option: any) => option && option.optionId).map((option: any, index: number) => ({
+        				id: option.optionId,
+        				label: labels[option.optionId] ? this.conversationText(labels[option.optionId]) : (option.name || option.optionId),
+        				primary: index === 0,
+        				danger: /reject|deny/i.test(option.optionId + " " + option.kind)
+        			}));
+        		}
+        		var content = this.interactionContent(card);
+        		var complete = Object.keys(content).every((key: string) => Array.isArray(content[key]) ? content[key].length > 0 : ("" + content[key]).trim().length > 0);
+        		return [
+        			{ id: "accept", label: this.conversationText("sendAnswer"), primary: true, disabled: !complete },
+        			{ id: "decline", label: this.conversationText("skipQuestion") }
+        		];
+        	}
+        	public runInteractionAction(card, action) {
+        		// The answer goes to the agent through AgentInteractionAnswer; the card says what was sent, or that it failed.
+        		var self: any = this;
+        		if (!card || !action || card.busy || card.answered || action.disabled) {
+        			return;
+        		}
+        		card.busy = true;
+        		card.error = "";
+        		var params: any = { threadid: self.local && self.local.Conversation ? self.local.Conversation : "", requestId: card.requestId };
+        		if (card.kind === "question") {
+        			params.action = action.id;
+        			if (action.id === "accept") {
+        				params.content = JSON.stringify(this.interactionContent(card));
+        			}
+        		} else {
+        			params.optionId = action.id;
+        		}
+        		self.c8o.callJsonObject("lib_ConvertigoAssistant.AgentInteractionAnswer", params).async().then((response: any) => {
+        			var result = response && response.response ? response.response : response;
+        			card.busy = false;
+        			if (result && result.ok === false && result.status !== "not_pending") {
+        				card.error = this.conversationText("answerError");
+        			} else {
+        				card.answered = action.id === "decline" ? this.conversationText("questionSkipped") : this.conversationText("answerSent", { label: action.label });
+        			}
+        			if (self.tick) {
+        				self.tick();
+        			}
+        		}).catch(() => {
+        			card.busy = false;
+        			card.error = this.conversationText("answerError");
+        			if (self.tick) {
+        				self.tick();
+        			}
+        		});
+        	}
+        	public interactionDetailMarkdown(card) {
+        		// What a permission is asked for, as the work log shows calls: the command, the arguments, the file.
+        		return card && card.kind === "permission" && card.raw && card.raw.view ? this.toolViewMarkdown(this.normalizeToolView(card.raw.view), "pending") : "";
+        	}
+        	public interactionDiffHtml(card) {
+        		return card && card.kind === "permission" && card.raw && card.raw.view ? this.toolViewDiffHtml({ view: this.normalizeToolView(card.raw.view) }) : "";
+        	}
         	public isWorklogOpen(item) {
         		// The work log is open while its turn runs and folds once the answer is written, so the answer reads right under the
         		// question (Vibe''s "Worked for" fold). [open] is set only when this value changes: a log the user opens again stays
@@ -6442,25 +6607,29 @@ scriptContent:
         				messages: "{count} messages", oneMessage: "1 message", calls: "{count} appels", oneCall: "1 appel",
         				answerFailed: "La demande n''a pas abouti", answerStopped: "Tour arrêté avant la fin",
         				lines: "{count} lignes", oneLine: "1 ligne", files: "{count} fichiers", inPath: "dans {path}", matches: "{count} résultats", oneMatch: "1 résultat",
-        				omittedLines: "… {count} lignes masquées …", noOutput: "(aucune sortie)", exitCode: "code de sortie {code}", chars: "{count} caractères", arguments: "Arguments"
+        				omittedLines: "… {count} lignes masquées …", noOutput: "(aucune sortie)", exitCode: "code de sortie {code}", chars: "{count} caractères", arguments: "Arguments",
+        				questionTitle: "L''agent vous pose une question", permissionTitle: "L''agent demande l''autorisation : {title}", permissionTitleShort: "L''agent demande une autorisation", otherAnswer: "Autre réponse…", sendAnswer: "Envoyer", skipQuestion: "Ignorer", allowOnce: "Autoriser une fois", allowSession: "Autoriser pour la session", allowAlways: "Toujours autoriser", deny: "Refuser", answerSent: "Envoyé : {label}", questionSkipped: "Question ignorée", answerError: "La réponse n''a pas pu être envoyée. Réessayez."
         			},
         			en: {
         				messages: "{count} messages", oneMessage: "1 message", calls: "{count} tool calls", oneCall: "1 tool call",
         				answerFailed: "The request did not complete", answerStopped: "Turn stopped before the end",
         				lines: "{count} lines", oneLine: "1 line", files: "{count} files", inPath: "in {path}", matches: "{count} matches", oneMatch: "1 match",
-        				omittedLines: "… {count} lines left out …", noOutput: "(no output)", exitCode: "exit code {code}", chars: "{count} characters", arguments: "Arguments"
+        				omittedLines: "… {count} lines left out …", noOutput: "(no output)", exitCode: "exit code {code}", chars: "{count} characters", arguments: "Arguments",
+        				questionTitle: "The agent has a question", permissionTitle: "The agent asks for permission: {title}", permissionTitleShort: "The agent asks for permission", otherAnswer: "Other answer…", sendAnswer: "Send", skipQuestion: "Skip", allowOnce: "Allow once", allowSession: "Allow for this session", allowAlways: "Always allow", deny: "Deny", answerSent: "Sent: {label}", questionSkipped: "Question skipped", answerError: "The answer could not be sent. Try again."
         			},
         			it: {
         				messages: "{count} messaggi", oneMessage: "1 messaggio", calls: "{count} chiamate", oneCall: "1 chiamata",
         				answerFailed: "La richiesta non è andata a buon fine", answerStopped: "Turno interrotto prima della fine",
         				lines: "{count} righe", oneLine: "1 riga", files: "{count} file", inPath: "in {path}", matches: "{count} risultati", oneMatch: "1 risultato",
-        				omittedLines: "… {count} righe omesse …", noOutput: "(nessun output)", exitCode: "codice di uscita {code}", chars: "{count} caratteri", arguments: "Argomenti"
+        				omittedLines: "… {count} righe omesse …", noOutput: "(nessun output)", exitCode: "codice di uscita {code}", chars: "{count} caratteri", arguments: "Argomenti",
+        				questionTitle: "L''agente ha una domanda", permissionTitle: "L''agente chiede l''autorizzazione: {title}", permissionTitleShort: "L''agente chiede un''autorizzazione", otherAnswer: "Altra risposta…", sendAnswer: "Invia", skipQuestion: "Ignora", allowOnce: "Consenti una volta", allowSession: "Consenti per la sessione", allowAlways: "Consenti sempre", deny: "Rifiuta", answerSent: "Inviato: {label}", questionSkipped: "Domanda ignorata", answerError: "Impossibile inviare la risposta. Riprova."
         			},
         			es: {
         				messages: "{count} mensajes", oneMessage: "1 mensaje", calls: "{count} llamadas", oneCall: "1 llamada",
         				answerFailed: "La solicitud no se completó", answerStopped: "Turno detenido antes del final",
         				lines: "{count} líneas", oneLine: "1 línea", files: "{count} archivos", inPath: "en {path}", matches: "{count} resultados", oneMatch: "1 resultado",
-        				omittedLines: "… {count} líneas omitidas …", noOutput: "(sin salida)", exitCode: "código de salida {code}", chars: "{count} caracteres", arguments: "Argumentos"
+        				omittedLines: "… {count} líneas omitidas …", noOutput: "(sin salida)", exitCode: "código de salida {code}", chars: "{count} caracteres", arguments: "Argumentos",
+        				questionTitle: "El agente tiene una pregunta", permissionTitle: "El agente pide permiso: {title}", permissionTitleShort: "El agente pide un permiso", otherAnswer: "Otra respuesta…", sendAnswer: "Enviar", skipQuestion: "Omitir", allowOnce: "Permitir una vez", allowSession: "Permitir en esta sesión", allowAlways: "Permitir siempre", deny: "Rechazar", answerSent: "Enviado: {label}", questionSkipped: "Pregunta omitida", answerError: "No se pudo enviar la respuesta. Inténtalo de nuevo."
         			}
         		};
         		var table = texts[this.agentUiLanguage()] || texts.en;
@@ -20171,6 +20340,278 @@ title: Tigo
                         - xmlizable: 
                           - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
                           - MobileSmartSourceType: script:item.liveAnswer
+              ↓InteractionLoop [ngx.components.UIControlDirective-1797000000301]: 
+                directiveItemName: interaction
+                directiveSource: 
+                  - xmlizable: 
+                    - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                    - MobileSmartSourceType: script:this.panelInteractionsOf(item)
+                ↓InteractionCard [ngx.components.UIDynamicElement-1797000000303]: 
+                  beanData: '{"ionBean":"DivTag"}'
+                  comment: A question of the agent (its options and a free answer) or a permission it asks for (the command or the change, and its options), waiting for the user while the turn runs.
+                  tagName: div
+                  ↓Class [ngx.components.UIAttribute-1797000000305]: 
+                    attrName: class
+                    attrValue: 
+                      - xmlizable: 
+                        - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                        - MobileSmartSourceType: 'script:''agent-interaction is-'' + interaction.kind + (interaction.answered ? '' is-answered'' : '''')'
+                  ↓Role [ngx.components.UIAttribute-1797000000307]: 
+                    attrName: role
+                    attrValue: 
+                      - xmlizable: 
+                        - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                        - MobileSmartSourceType: plain:group
+                  ↓Title [ngx.components.UIDynamicElement-1797000000309]: 
+                    beanData: '{"ionBean":"DivTag"}'
+                    tagName: div
+                    ↓Class [ngx.components.UIAttribute-1797000000311]: 
+                      attrName: class
+                      attrValue: 
+                        - xmlizable: 
+                          - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                          - MobileSmartSourceType: plain:agent-interaction-title
+                    ↓Text [ngx.components.UIText-1797000000313]: 
+                      textValue: 
+                        - xmlizable: 
+                          - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                          - MobileSmartSourceType: script:this.interactionTitle(interaction)
+                  ↓DetailIf [ngx.components.UIControlDirective-1797000000315]: 
+                    directiveName: If
+                    directiveSource: 
+                      - xmlizable: 
+                        - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                        - MobileSmartSourceType: script:this.interactionDetailMarkdown(interaction)
+                    ↓DetailMd [ngx.components.UIUseShared-1797000000317]: 
+                      sharedcomponent: lib_ConvertigoAssistant.Application.NgxApp.MdReader
+                      ↓data [ngx.components.UIUseVariable-1797000000319]: 
+                        varValue: 
+                          - xmlizable: 
+                            - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                            - MobileSmartSourceType: script:this.interactionDetailMarkdown(interaction)
+                  ↓DiffIf [ngx.components.UIControlDirective-1797000000321]: 
+                    directiveName: If
+                    directiveSource: 
+                      - xmlizable: 
+                        - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                        - MobileSmartSourceType: script:this.interactionDiffHtml(interaction)
+                    ↓Diff [ngx.components.UIDynamicElement-1797000000323]: 
+                      beanData: '{"ionBean":"DivTag"}'
+                      tagName: div
+                      ↓Class [ngx.components.UIAttribute-1797000000325]: 
+                        attrName: class
+                        attrValue: 
+                          - xmlizable: 
+                            - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                            - MobileSmartSourceType: plain:agent-diff
+                      ↓Html [ngx.components.UIAttribute-1797000000327]: 
+                        attrName: '[innerHTML]'
+                        attrValue: 
+                          - xmlizable: 
+                            - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                            - MobileSmartSourceType: script:this.interactionDiffHtml(interaction)
+                  ↓QuestionLoop [ngx.components.UIControlDirective-1797000000329]: 
+                    directiveItemName: question
+                    directiveSource: 
+                      - xmlizable: 
+                        - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                        - MobileSmartSourceType: script:this.interactionQuestions(interaction)
+                    ↓Question [ngx.components.UIDynamicElement-1797000000331]: 
+                      beanData: '{"ionBean":"DivTag"}'
+                      tagName: div
+                      ↓Class [ngx.components.UIAttribute-1797000000333]: 
+                        attrName: class
+                        attrValue: 
+                          - xmlizable: 
+                            - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                            - MobileSmartSourceType: plain:agent-interaction-question
+                      ↓Label [ngx.components.UIDynamicElement-1797000000335]: 
+                        beanData: '{"ionBean":"DivTag"}'
+                        tagName: div
+                        ↓Class [ngx.components.UIAttribute-1797000000337]: 
+                          attrName: class
+                          attrValue: 
+                            - xmlizable: 
+                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                              - MobileSmartSourceType: plain:agent-interaction-label
+                        ↓Text [ngx.components.UIText-1797000000339]: 
+                          textValue: 
+                            - xmlizable: 
+                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                              - MobileSmartSourceType: script:question.label
+                      ↓HelpIf [ngx.components.UIControlDirective-1797000000341]: 
+                        directiveName: If
+                        directiveSource: 
+                          - xmlizable: 
+                            - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                            - MobileSmartSourceType: script:question.help
+                        ↓Help [ngx.components.UIDynamicElement-1797000000343]: 
+                          beanData: '{"ionBean":"DivTag"}'
+                          tagName: div
+                          ↓Class [ngx.components.UIAttribute-1797000000345]: 
+                            attrName: class
+                            attrValue: 
+                              - xmlizable: 
+                                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                - MobileSmartSourceType: plain:agent-interaction-help
+                          ↓Text [ngx.components.UIText-1797000000347]: 
+                            textValue: 
+                              - xmlizable: 
+                                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                - MobileSmartSourceType: script:question.help
+                      ↓Options [ngx.components.UIDynamicElement-1797000000349]: 
+                        beanData: '{"ionBean":"DivTag"}'
+                        tagName: div
+                        ↓Class [ngx.components.UIAttribute-1797000000351]: 
+                          attrName: class
+                          attrValue: 
+                            - xmlizable: 
+                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                              - MobileSmartSourceType: plain:agent-interaction-options
+                        ↓OptionLoop [ngx.components.UIControlDirective-1797000000353]: 
+                          directiveItemName: option
+                          directiveSource: 
+                            - xmlizable: 
+                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                              - MobileSmartSourceType: script:question.options
+                          ↓Option [ngx.components.UIDynamicElement-1797000000355]: 
+                            beanData: '{"ionBean":"DivTag"}'
+                            tagName: button
+                            ↓Class [ngx.components.UIAttribute-1797000000357]: 
+                              attrName: class
+                              attrValue: 
+                                - xmlizable: 
+                                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                  - MobileSmartSourceType: 'script:''agent-interaction-option'' + (this.interactionChosen(interaction, question, option) ? '' is-chosen'' : '''')'
+                            ↓Type [ngx.components.UIAttribute-1797000000359]: 
+                              attrName: type
+                              attrValue: 
+                                - xmlizable: 
+                                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                  - MobileSmartSourceType: plain:button
+                            ↓Disabled [ngx.components.UIAttribute-1797000000361]: 
+                              attrName: '[disabled]'
+                              attrValue: 
+                                - xmlizable: 
+                                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                  - MobileSmartSourceType: script:!!interaction.answered || interaction.busy
+                            ↓Click [ngx.components.UIAttribute-1797000000363]: 
+                              attrName: (click)
+                              attrValue: 
+                                - xmlizable: 
+                                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                  - MobileSmartSourceType: script:this.chooseInteractionOption(interaction, question, option)
+                            ↓Text [ngx.components.UIText-1797000000365]: 
+                              textValue: 
+                                - xmlizable: 
+                                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                  - MobileSmartSourceType: script:option.title
+                      ↓Other [ngx.components.UIDynamicElement-1797000000367]: 
+                        beanData: '{"ionBean":"DivTag"}'
+                        tagName: textarea
+                        ↓Class [ngx.components.UIAttribute-1797000000369]: 
+                          attrName: class
+                          attrValue: 
+                            - xmlizable: 
+                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                              - MobileSmartSourceType: plain:agent-interaction-other
+                        ↓Rows [ngx.components.UIAttribute-1797000000371]: 
+                          attrName: rows
+                          attrValue: 
+                            - xmlizable: 
+                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                              - MobileSmartSourceType: plain:1
+                        ↓Placeholder [ngx.components.UIAttribute-1797000000373]: 
+                          attrName: '[placeholder]'
+                          attrValue: 
+                            - xmlizable: 
+                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                              - MobileSmartSourceType: script:this.conversationText('otherAnswer')
+                        ↓Disabled [ngx.components.UIAttribute-1797000000375]: 
+                          attrName: '[disabled]'
+                          attrValue: 
+                            - xmlizable: 
+                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                              - MobileSmartSourceType: script:!!interaction.answered || interaction.busy
+                        ↓Input [ngx.components.UIAttribute-1797000000377]: 
+                          attrName: (input)
+                          attrValue: 
+                            - xmlizable: 
+                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                              - MobileSmartSourceType: script:this.setInteractionOther(interaction, question, $event)
+                  ↓StatusIf [ngx.components.UIControlDirective-1797000000379]: 
+                    directiveName: If
+                    directiveSource: 
+                      - xmlizable: 
+                        - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                        - MobileSmartSourceType: script:interaction.answered || interaction.error
+                    ↓Status [ngx.components.UIDynamicElement-1797000000381]: 
+                      beanData: '{"ionBean":"DivTag"}'
+                      tagName: div
+                      ↓Class [ngx.components.UIAttribute-1797000000383]: 
+                        attrName: class
+                        attrValue: 
+                          - xmlizable: 
+                            - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                            - MobileSmartSourceType: 'script:''agent-interaction-status'' + (interaction.error ? '' is-error'' : '''')'
+                      ↓Text [ngx.components.UIText-1797000000385]: 
+                        textValue: 
+                          - xmlizable: 
+                            - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                            - MobileSmartSourceType: script:interaction.error || interaction.answered
+                  ↓ActionsIf [ngx.components.UIControlDirective-1797000000387]: 
+                    directiveName: If
+                    directiveSource: 
+                      - xmlizable: 
+                        - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                        - MobileSmartSourceType: script:!interaction.answered
+                    ↓Actions [ngx.components.UIDynamicElement-1797000000389]: 
+                      beanData: '{"ionBean":"DivTag"}'
+                      tagName: div
+                      ↓Class [ngx.components.UIAttribute-1797000000391]: 
+                        attrName: class
+                        attrValue: 
+                          - xmlizable: 
+                            - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                            - MobileSmartSourceType: plain:agent-interaction-actions
+                      ↓ActionLoop [ngx.components.UIControlDirective-1797000000393]: 
+                        directiveItemName: action
+                        directiveSource: 
+                          - xmlizable: 
+                            - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                            - MobileSmartSourceType: script:this.interactionActions(interaction)
+                        ↓Action [ngx.components.UIDynamicElement-1797000000395]: 
+                          beanData: '{"ionBean":"DivTag"}'
+                          tagName: button
+                          ↓Class [ngx.components.UIAttribute-1797000000397]: 
+                            attrName: class
+                            attrValue: 
+                              - xmlizable: 
+                                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                - MobileSmartSourceType: 'script:''agent-interaction-action'' + (action.primary ? '' is-primary'' : '''') + (action.danger ? '' is-danger'' : '''')'
+                          ↓Type [ngx.components.UIAttribute-1797000000399]: 
+                            attrName: type
+                            attrValue: 
+                              - xmlizable: 
+                                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                - MobileSmartSourceType: plain:button
+                          ↓Disabled [ngx.components.UIAttribute-1797000000401]: 
+                            attrName: '[disabled]'
+                            attrValue: 
+                              - xmlizable: 
+                                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                - MobileSmartSourceType: script:action.disabled || interaction.busy
+                          ↓Click [ngx.components.UIAttribute-1797000000403]: 
+                            attrName: (click)
+                            attrValue: 
+                              - xmlizable: 
+                                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                - MobileSmartSourceType: script:this.runInteractionAction(interaction, action)
+                          ↓Text [ngx.components.UIText-1797000000405]: 
+                            textValue: 
+                              - xmlizable: 
+                                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                - MobileSmartSourceType: script:action.label
               ↓LiveIf [ngx.components.UIControlDirective-1792254383271]: 
                 directiveName: If
                 directiveSource: 
@@ -24308,6 +24749,8 @@ title: Tigo
             			// The message the agent is writing, shown as it comes (Vibe streams it): a narration leaves it for the work log
             			// when a tool call follows, and the last one becomes the answer when the turn ends.
             			active.target.liveAnswer = aiData && aiData.explanation != null ? trimText(aiData.explanation) : "";
+            			// The agent''s questions and permission requests waiting for the user: cards in the work log (panelInteractionsOf).
+            			active.target.interactions = aiData && aiData.interactions ? asArray(aiData.interactions) : [];
             			if (page.getAgentPlanView) {
             				active.target.planView = page.getAgentPlanView(state.plan, progressRunKey, true);
             				// The run shows its plan in its own work log: the reopened conversation''s last plan is no longer needed.
@@ -31398,4 +31841,58 @@ title: Tigo
           /* An opened lone call shows its body at once: its own row would repeat the line above, and "✓ 1" says nothing. */
           .agent-worklog-tool.is-single .agent-worklog-call-details > summary { display: none; }
           .agent-worklog-tool.is-single .agent-group-ok,
-          .agent-group-line.is-single .agent-group-ok { display: none; }'
+          .agent-group-line.is-single .agent-group-ok { display: none; }
+          /* A question of the agent or a permission it asks for, waiting for the user in the work log: options as chips, a free
+             answer, then the actions (Vibe''s question and approval boxes, as cards). */
+          .agent-interaction {
+            background: color-mix(in srgb, var(--modern-accent, #06b6d4) 7%, var(--modern-surface, #ffffff));
+            border: 1px solid color-mix(in srgb, var(--modern-accent, #06b6d4) 45%, transparent);
+            border-radius: 12px;
+            margin: 10px 0;
+            padding: 12px 14px;
+          }
+          .agent-interaction.is-permission { border-color: color-mix(in srgb, #f59e0b 55%, transparent); background: color-mix(in srgb, #f59e0b 7%, var(--modern-surface, #ffffff)); }
+          .agent-interaction.is-answered { opacity: 0.75; }
+          .agent-interaction-title { color: var(--modern-text, #0f172a); font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+          .agent-interaction-question { margin: 8px 0 10px; }
+          .agent-interaction-label { color: var(--modern-text, #0f172a); font-size: 14px; margin-bottom: 6px; }
+          .agent-interaction-help { color: var(--modern-muted, #64748b); font-size: 12px; margin: -2px 0 6px; }
+          .agent-interaction-options { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+          .agent-interaction-option,
+          .agent-interaction-action {
+            background: transparent;
+            border: 1px solid var(--modern-border, #cbd5e1);
+            border-radius: 999px;
+            color: var(--modern-text, #0f172a);
+            cursor: pointer;
+            font: inherit;
+            font-size: 13px;
+            padding: 4px 12px;
+          }
+          .agent-interaction-option.is-chosen { background: var(--modern-accent, #06b6d4); border-color: var(--modern-accent, #06b6d4); color: #ffffff; }
+          .agent-interaction-option:disabled,
+          .agent-interaction-action:disabled { cursor: default; opacity: 0.55; }
+          .agent-interaction-other {
+            background: var(--modern-surface, #ffffff);
+            border: 1px solid var(--modern-border, #cbd5e1);
+            border-radius: 8px;
+            box-sizing: border-box;
+            color: var(--modern-text, #0f172a);
+            font: inherit;
+            font-size: 13px;
+            padding: 6px 10px;
+            width: 100%;
+          }
+          .agent-interaction-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+          .agent-interaction-action.is-primary { background: var(--modern-accent, #06b6d4); border-color: var(--modern-accent, #06b6d4); color: #ffffff; font-weight: 600; }
+          .agent-interaction-action.is-danger { border-color: color-mix(in srgb, #dc2626 55%, transparent); color: #b42318; }
+          .agent-interaction-status { color: var(--modern-muted, #64748b); font-size: 13px; margin-top: 8px; }
+          .agent-interaction-status.is-error { color: #b42318; }
+          @media (prefers-color-scheme: dark) {
+          :host-context(html:not(.force-light)) .agent-interaction-action.is-danger,
+          :host-context(html:not(.force-light)) .agent-interaction-status.is-error { color: #f87171; }
+          }
+          :host-context(.force-dark) .agent-interaction-action.is-danger,
+          :host-context(.force-dark) .agent-interaction-status.is-error { color: #f87171; }
+          textarea.agent-interaction-other { min-height: 32px; resize: vertical; }
+          .agent-interaction-other::placeholder { color: var(--modern-muted, #94a3b8); }'

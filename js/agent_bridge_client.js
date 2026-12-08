@@ -4237,6 +4237,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       credentialsPolicy: trim(options.credentialsPolicy || options.envPolicy) || "vibe-home",
       agentRevealMode: revealModeOption(options),
       mcpCatalogKey: mcpCatalogKey(state),
+      // the panel shows the agent's questions and, in the ask mode, its permission requests (question/request,
+      // permission/request); an older Bridge ignores it
+      panelInteractions: "questions,permissions",
       requestTimeoutMs: "60000"
     };
   }
@@ -8480,6 +8483,108 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return eventKeyForText("tool", title || "tool");
   }
 
+  // The agent's questions (Vibe's ask_user_question, ACP elicitation) and, in the Studio's "Confirmer avant de modifier",
+  // its permission requests wait for the user: the Bridge holds them (question/request, permission/request) until the
+  // panel answers through AgentInteractionAnswer, or until they expire or the turn stops.
+  function rememberInteraction(state, kind, data) {
+    var requestId = trim(data && data.requestId);
+    if (!requestId.length) {
+      return;
+    }
+    if (!state.interactions || typeof state.interactions.length === "undefined") {
+      state.interactions = [];
+    }
+    for (var i = 0; i < state.interactions.length; i++) {
+      if (state.interactions[i] && state.interactions[i].requestId === requestId) {
+        return;
+      }
+    }
+    var item = { kind: kind, requestId: requestId, runid: String(state.runid || ""), at: now(), expiresAt: now() + Number(data.expiresInMs || 0) };
+    if (kind === "question") {
+      item.message = trim(data.message);
+      item.schema = data.schema && typeof data.schema === "object" ? data.schema : null;
+    } else {
+      item.title = trim(data.title || (data.toolCall && data.toolCall.title));
+      item.options = data.options && data.options.length != null ? data.options : [];
+      // the call it asks for, as the work log shows calls (command, diff)
+      item.view = data.toolCall && typeof data.toolCall === "object" ? toolCallView(state, { update: data.toolCall }, null, "pending") : null;
+    }
+    state.interactions.push(item);
+  }
+
+  function forgetInteraction(state, requestId) {
+    var id = trim(requestId);
+    if (!state || !state.interactions || !id.length) {
+      return false;
+    }
+    var kept = [];
+    var removed = false;
+    for (var i = 0; i < state.interactions.length; i++) {
+      if (state.interactions[i] && state.interactions[i].requestId === id) {
+        removed = true;
+      } else {
+        kept.push(state.interactions[i]);
+      }
+    }
+    state.interactions = kept;
+    return removed;
+  }
+
+  function panelInteractions(state) {
+    var list = state && state.interactions && state.interactions.length ? state.interactions : [];
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      if (!item || (item.runid && state.runid && item.runid !== String(state.runid)) || isTerminalStatus(state.status)) {
+        continue;
+      }
+      var copy = JSON.parse(JSON.stringify(item));
+      maskSecretsDeep(state, copy, 0);
+      out.push(copy);
+    }
+    return out;
+  }
+
+  // The user's answer from the panel: a question (accept with its answers, decline) or a permission (one of its options).
+  // Only a request this conversation is waiting for goes to the Bridge.
+  C8O.assistantAgentBridge.answerInteraction = function (options) {
+    var refused = bridgeCallerRefusal();
+    if (refused !== null) {
+      return refused;
+    }
+    options = withCallerUserId(options);
+    var threadid = normalizeThreadId(options.threadid);
+    var state = threadid.length ? readState(threadid) : null;
+    var requestId = trim(options.requestId);
+    if (state === null || !requestId.length) {
+      return { ok: false, status: "not_found", error: { message: "Unknown agent conversation or request" } };
+    }
+    var waiting = null;
+    for (var i = 0; state.interactions && i < state.interactions.length; i++) {
+      if (state.interactions[i] && state.interactions[i].requestId === requestId) {
+        waiting = state.interactions[i];
+      }
+    }
+    if (!waiting) {
+      return { ok: false, status: "not_pending", requestId: requestId };
+    }
+    var params = { handle: state.handle, requestId: requestId };
+    if (waiting.kind === "question") {
+      params.action = trim(options.action).toLowerCase() || "decline";
+      params.content = typeof options.content === "string" ? options.content : JSON.stringify(options.content || null);
+    } else {
+      params.optionId = trim(options.optionId);
+    }
+    var result = bridgeCall(state, "agent_interaction_answer", params, 20000) || {};
+    if (result.ok !== false || trim(result.status) === "not_pending") {
+      state = latestSavedState(state);
+      forgetInteraction(state, requestId);
+      saveState(state);
+      setStateBuffer(state);
+    }
+    return { ok: result.ok !== false, status: trim(result.status) || "answered", requestId: requestId };
+  };
+
   // The structured view of a tool call: what a Vibe-style row ("Ran npm test", "Edited pca.js +12 −3") and its folded
   // body need (kind, command, files, arguments, output with its lines, diffs, exit code), read from the agent's own
   // event (the Vibe ACP update, the Codex item, the Claude input) and bounded, so the panel no longer guesses the kind
@@ -10351,7 +10456,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         warnings: panelWarnings(state, state.warnings || []),
         // The changes of this turn left unproven after their last change (Bridge turn/proof): the line under the answer.
         unverified: turnUnverifiedChanges(state),
-        messages: responseMessages(state)
+        messages: responseMessages(state),
+        // the agent's questions and permission requests waiting for the user (answered through AgentInteractionAnswer)
+        interactions: typeof panelInteractions === "function" ? panelInteractions(state) : []
       },
       state: publicState(state)
     };
@@ -12267,6 +12374,13 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       });
       var prompt = null;
       if (customResources) { promptPayload.tigoResourcesHandle = state.resourceHandle; }
+      // The Studio's "Confirmer avant de modifier" (or "Lecture seule") also holds the agent's own permission requests
+      // (a command, a file change) for the user: the Bridge asks the panel (permission/request) instead of allowing them.
+      if (provider !== "codex" && provider !== "claude") {
+        var confirmMode = trim(options.userId).toLowerCase() === "studio" && normalizeSkillProfile(state) !== "nocode" ? studioWriteConfirmMode(options) : "off";
+        promptPayload.permissionMode = confirmMode === "confirm" || confirmMode === "readonly" ? "ask" : "auto";
+      }
+      state.interactions = [];
       if (isResidentProvider(provider) && trim(state.externalSessionId).length) {
         var ensureStarted = bridgeCall(state, startSequence, startPayload, 90000);
         if (ensureStarted.ok === false) {
@@ -12822,6 +12936,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
           }
         } else if (type === "plan/update") {
           rememberAgentPlan(state, data);
+        } else if (type === "question/request" || type === "permission/request") {
+          rememberInteraction(state, type === "question/request" ? "question" : "permission", data);
+        } else if ((type === "question/resolved" || type === "question/expired" || type === "permission/selected" || type === "permission/expired" || type === "permission/cancelled") && data && data.requestId) {
+          forgetInteraction(state, data.requestId);
         } else if (type === "claude/event" && data.params && data.params.subtype === "status" && data.params.compact_result) {
           state.compactError = data.params.compact_result === "failed" ? trim(data.params.compact_error) || "failed" : "";
         } else if (type === "usage/update") {

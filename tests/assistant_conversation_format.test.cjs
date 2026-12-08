@@ -65,7 +65,7 @@ test('the template folds the log, streams the answer and marks failed answers', 
   const yaml = read('_c8oProject/mobilePages/Page.yaml');
   assert.match(yaml, /MobileSmartSourceType: script:this\.isWorklogOpen\(item\)\n\s+↓Flow \[ngx\.components\.UIDynamicElement-1782146116475\]/);
   assert.match(yaml, /↓LiveAnswerIf \[[^\n]+\n[\s\S]{0,400}script:item && item\.writing === true && !!item\.liveAnswer/);
-  assert.match(yaml, /↓LiveAnswerIf [\s\S]{0,2000}MobileSmartSourceType: script:item\.liveAnswer\n\s+↓LiveIf \[/, 'the streamed answer sits above the live card');
+  assert.match(yaml, /↓LiveAnswerIf [\s\S]{0,2000}MobileSmartSourceType: script:item\.liveAnswer\n\s+↓(InteractionLoop|LiveIf) \[/, 'the streamed answer sits above the live card');
   assert.match(yaml, /↓AnswerErrorIf [\s\S]{0,2500}script:this\.answerErrorLabel\(item\)\n\s+↓AssistantMessage \[/);
   const action = formattedEntries('_c8oProject/mobilePages/Page.yaml').map(e => e.code).find(c => c.includes('batchToolItems'));
   assert.match(action, /active\.target\.liveAnswer = aiData && aiData\.explanation != null \? trimText\(aiData\.explanation\) : "";/);
@@ -338,4 +338,96 @@ test('the call template opens a lone call, shows the diff above its text, and as
   assert.match(yaml, /↓DiffIf [\s\S]{0,4000}attrName: '\[innerHTML\]'[\s\S]{0,600}script:this\.toolViewDiffHtml\(call\)\n\s+↓CallMd \[/);
   assert.match(yaml, /MobileSmartSourceType: script:this\.callHasBody\(call\)\n\s+↓CallDetails \[/);
   assert.match(yaml, /MobileSmartSourceType: script:!this\.callHasBody\(call\)\n\s+↓CallLine \[/);
+});
+
+// ----- Lot 6: the agent's questions and permission requests, answered from the panel -----
+function interactionsClient() {
+  const box = { trim: v => String(v ?? '').trim(), now: () => 5000, isTerminalStatus: s => /^(completed|failed|cancelled|closed|deleted)$/.test(String(s)),
+    maskSecretsDeep: (_state, value) => value };
+  vm.runInNewContext(backendParts([...VIEW_PARTS, 'rememberInteraction', 'forgetInteraction', 'panelInteractions'], VIEW_CONSTANTS), box);
+  return box;
+}
+
+test('the client keeps the questions and permissions waiting for the user, and drops them once answered', () => {
+  const c = interactionsClient();
+  const state = { runid: 'r1', status: 'in_progress' };
+  c.rememberInteraction(state, 'question', { requestId: 'q-1', message: 'User input required', schema: { properties: { q0: { type: 'string' } } }, expiresInMs: 600000 });
+  c.rememberInteraction(state, 'question', { requestId: 'q-1', message: 'twice' });
+  c.rememberInteraction(state, 'permission', { requestId: 'p-1', title: 'bash: rm -rf build', options: [{ optionId: 'allow_once' }],
+    toolCall: { toolCallId: 'e1', title: 'bash: rm -rf build', rawInput: { command: 'rm -rf build' }, _meta: { tool_name: 'bash', effect_kind: 'shell' } } });
+  const shown = plain(c.panelInteractions(state));
+  assert.deepEqual(shown.map(i => [i.kind, i.requestId]), [['question', 'q-1'], ['permission', 'p-1']]);
+  assert.equal(shown[0].expiresAt, 605000);
+  assert.equal(shown[1].view.command, 'rm -rf build', 'the command it asks to run, as the work log shows it');
+  assert.equal(c.forgetInteraction(state, 'q-1'), true);
+  assert.deepEqual(plain(c.panelInteractions(state)).map(i => i.requestId), ['p-1']);
+  assert.deepEqual(c.panelInteractions({ ...state, status: 'completed' }).length, 0, 'an ended turn waits for nothing');
+});
+
+test('the client sends the interactions it shows at start, the ask mode with a Studio prompt in confirm mode, and answers through the Bridge', () => {
+  const client = read('js/agent_bridge_client.js');
+  assert.match(client, /panelInteractions: "questions,permissions",\n\s+requestTimeoutMs: "60000"/);
+  assert.match(client, /promptPayload\.permissionMode = confirmMode === "confirm" \|\| confirmMode === "readonly" \? "ask" : "auto";/);
+  assert.match(client, /bridgeCall\(state, "agent_interaction_answer", params, 20000\)/);
+  assert.match(client, /interactions: typeof panelInteractions === "function" \? panelInteractions\(state\) : \[\]\n/);
+  const project = read('c8oProject.yaml');
+  assert.match(project, /↓AgentInteractionAnswer \[sequences\.GenericSequence\]: 🗏 sequences\/AgentInteractionAnswer\.yaml/);
+  assert.match(read('_c8oProject/sequences/AgentInteractionAnswer.yaml'), /C8O\.assistantAgentBridge\.answerInteraction\(\{/);
+});
+
+const CARD_METHODS = [...BODY_METHODS, 'panelInteractionsOf', 'interactionTitle', 'interactionQuestions', 'interactionChosen', 'chooseInteractionOption',
+  'setInteractionOther', 'interactionContent', 'interactionActions', 'interactionDetailMarkdown', 'interactionDiffHtml', 'normalizeToolView'];
+const cardMembers = pageAst.statements[0].members.filter(m => m.name && CARD_METHODS.includes(m.name.getText(pageAst)));
+assert.deepEqual(cardMembers.map(m => m.name.getText(pageAst)).sort(), [...CARD_METHODS].sort());
+const cardBox = {};
+vm.runInNewContext(ts.transpileModule('class Cards { ' + cardMembers.map(m => m.getText(pageAst)).join('\n') + ' }; this.Cards = Cards;',
+  { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText, cardBox);
+function cards(language) {
+  const p = new cardBox.Cards();
+  p.global = { currentLanguage: () => language };
+  p.local = { AgentWorkspaceDir: '/w' };
+  p.t = (_key, fallback) => fallback;
+  return p;
+}
+
+test('a question card offers its choices and a free answer, and sends the answers keyed like the schema', () => {
+  const p = cards('fr');
+  const item = { writing: true, interactions: { requestId: 'q-1', kind: 'question', message: 'User input required', schema: { description: 'Avant de continuer', properties: {
+    q0: { type: 'string', title: 'Base', description: 'Quelle base ?', oneOf: [{ const: 'Prod', title: 'Prod' }, { const: 'Test', title: 'Test' }] },
+    q1: { type: 'array', title: 'Tables', items: { anyOf: [{ const: 'Clients', title: 'Clients' }, { const: 'Factures', title: 'Factures' }] } } } } } };
+  const [card] = p.panelInteractionsOf(item);
+  assert.equal(p.panelInteractionsOf(item)[0], card, 'the same card from a read to the next');
+  assert.equal(p.interactionTitle(card), 'Avant de continuer');
+  const [base, tables] = p.interactionQuestions(card);
+  assert.deepEqual([base.label, base.help, base.multi, tables.multi], ['Quelle base ?', 'Base', false, true]);
+  assert.equal(p.interactionActions(card)[0].disabled, true, 'not before every question has an answer');
+  p.chooseInteractionOption(card, base, base.options[1]);
+  p.chooseInteractionOption(card, tables, tables.options[0]);
+  p.setInteractionOther(card, tables, { target: { value: 'Contrats' } });
+  assert.equal(p.interactionChosen(card, base, base.options[1]), true);
+  assert.deepEqual(plain(p.interactionContent(card)), { q0: 'Test', q1: ['Clients', 'Contrats'] });
+  assert.deepEqual(plain(p.interactionActions(card)).map(a => [a.id, a.label, !!a.disabled]), [['accept', 'Envoyer', false], ['decline', 'Ignorer', false]]);
+  p.setInteractionOther(card, base, { target: { value: 'Recette' } });
+  assert.equal(p.interactionContent(card).q0, 'Recette', 'a free answer replaces the choice');
+  assert.equal(p.panelInteractionsOf({ ...item, writing: false }).length, 0, 'nothing once the turn has ended');
+});
+
+test('a permission card shows what is asked and its options, the deny one marked', () => {
+  const p = cards('en');
+  const [card] = p.panelInteractionsOf({ writing: true, interactions: [{ requestId: 'p-1', kind: 'permission', title: 'bash: rm -rf build',
+    options: [{ optionId: 'allow_once', kind: 'allow_once' }, { optionId: 'allow_always', kind: 'allow_always' }, { optionId: 'reject_once', kind: 'reject_once' }],
+    view: { kind: 'shell', command: 'rm -rf build' } }] });
+  assert.equal(p.interactionTitle(card), 'The agent asks for permission: bash: rm -rf build');
+  assert.deepEqual(plain(p.interactionActions(card)).map(a => [a.id, a.label, !!a.primary, !!a.danger]),
+    [['allow_once', 'Allow once', true, false], ['allow_always', 'Allow for this session', false, false], ['reject_once', 'Deny', false, true]]);
+  assert.equal(p.interactionDetailMarkdown(card), '\x60\x60\x60bash\nrm -rf build\n\x60\x60\x60');
+  assert.equal(p.interactionDiffHtml(card), '');
+});
+
+test('the interaction cards sit in the work log above the live card, with a textarea for the free answer', () => {
+  const yaml = read('_c8oProject/mobilePages/Page.yaml');
+  assert.match(yaml, /↓InteractionLoop \[[^\n]+\n\s+directiveItemName: interaction[\s\S]{0,300}script:this\.panelInteractionsOf\(item\)/);
+  assert.ok(yaml.indexOf('↓InteractionLoop [') < yaml.indexOf('↓LiveIf [ngx.components.UIControlDirective-1792254383271]'));
+  assert.match(yaml, /↓Other \[[^\n]+\n\s+beanData: '\{"ionBean":"DivTag"\}'\n\s+tagName: textarea/, 'Convertigo closes an input, which Angular refuses');
+  assert.match(yaml, /attrName: \(click\)[\s\S]{0,300}script:this\.runInteractionAction\(interaction, action\)/);
 });
