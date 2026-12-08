@@ -1080,3 +1080,42 @@ rediscovering the same context.
   refresh. Without a loaded catalogue, show its missing state and offer reload
   or sign-in. Run `node --test tests/settings-wait.test.cjs tests/nocode-panel-start-cost.test.cjs`.
 - Run tests/assistant_settings_home.test.cjs with setup and panel-start tests.
+
+## Conversation formatting (after Mistral Vibe)
+
+The thread follows the rules of Vibe's terminal UI (Apache-2.0; rules rewritten, no code copied). The study is in
+`~/dev/test-assistant/tigo-format-conversations-vibe.md`. Cover changes with
+`node --test tests/assistant_conversation_format.test.cjs`.
+
+- A finished turn folds its work log (`isWorklogOpen`) under "Tour de 18:03 · 1 min 12 s · 2 messages · 5 appels"
+  (`agentTurnCounts`), so the answer reads right under the question. While the turn runs, the message the agent is
+  writing streams above the live card (`liveAnswer`, from `AIData.explanation`). A failed or stopped turn gets a red
+  or amber line above its answer (`errorKind`). Attached files are chips under the user's bubble.
+- The client keeps a bounded, structured `view` for each tool call (`toolCallView`). It is read from the Vibe ACP
+  update (`_meta.effect_kind`, `rawInput`, `rawOutput`, diff blocks), the Codex item or the Claude input.
+  - Outputs keep their lines (first 40 and last 80, 6,000 characters).
+  - Views are masked like previews and saved in `runs/*.ndjson` once settled.
+  - Past 300 KB per read, the oldest go light; the page keeps them per call.
+  - A Codex item with a non-zero exit or a failed status reads failed. A plan-mode text no longer empties the plan.
+- Rows read "<verb> <target>": "Ran npm test", "Edited a.ts · +2 −1" (`describeToolView`, `toolVerb`, four
+  languages). Groups count by kind with distinct files ("Ran 2 commands, read 2 files": `toolGroupTitle`).
+  A lone call is one light line (`is-single`) that opens on its body. Convertigo calls name their object from their
+  arguments. No Code tools read as words (`toolMcpTitle`).
+- Bodies come from the view (`toolViewMarkdown`): the command and its output, stderr, a non-zero exit code; a file
+  read in its language; matches; web sources as links; Convertigo arguments and JSON. Edits show a Vibe-style diff
+  (`toolViewDiffHtml`, `toolDiffRows`: two context lines, gap rows, line numbers from the start line).
+- Prism languages (bash, JSON, YAML, TypeScript, Java, Python, SQL, diff) are loaded by the page once Prism is there
+  (`loadPrismLanguages`). Never list them as component `build_scripts`: Convertigo does not keep their order, and a
+  language running before Prism stops `scripts.js`.
+- Agent questions and held permissions (Bridge contract "Panel interactions"):
+  - The client sends `panelInteractions=questions,permissions` at Vibe start.
+  - A Studio prompt in "Confirmer avant de modifier" or "Lecture seule" sends `permissionMode=ask`.
+  - Waiting requests reach the page in `AIData.interactions` and show as cards in the work log
+    (`panelInteractionsOf`).
+  - The answer goes through `AgentInteractionAnswer` (Bridge `agent_interaction_answer`).
+  - A template free-text field is a `textarea`: Convertigo writes a closing tag for `input`, which Angular refuses.
+- Template and style changes in `Page.yaml` are text patches in the 8.4 format, checked by reloading the project in a
+  Studio (`projects.Reload`, then `projects.List`: a YAML error unloads the project, and the reload still answers
+  success). An MCP save from a Studio or engine rewrites the whole project in its own format: an 8.5 engine bumps the
+  version, and even an 8.4 Studio dropped `accessibility: Private` from transactions. Lines that open nested content
+  end with `: ` (key, colon, space), and the loader refuses a node line without that trailing space.
