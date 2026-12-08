@@ -81,3 +81,47 @@ The same public URL is also the base used by `defaultBridgeUrl` and
 address therefore also changes the Assistant-to-Bridge calls and the agents' MCP
 endpoint. Check routing, reachability and proxy settings from both the engine and
 its agent processes when changing it.
+
+## The Tigo quota of the server
+
+Two global symbols, set by the operator in the Convertigo console (Symbols page), choose which Tigo quota the
+usage gauge of the Tigo panel shows on a No Code server. Without them the server keeps its behavior.
+
+| Symbol | Values | Default |
+| --- | --- | --- |
+| `assistant.nocode.quota` | `auto`, `user`, `server` | `auto` |
+| `assistant.nocode.quota.visibility` | `admins`, `all` | `admins` |
+
+- `auto` (also no symbol, an empty or unknown value): each user's own quota where the server's C8Oforms gives one
+  (`APIV2_TigoUserQuota`, the per-user keys of TigoAccess); else the gauge stays neutral and says « Tigo credit
+  managed by the server administrator ».
+- `user`: each user's own quota only. A C8Oforms without `APIV2_TigoUserQuota` makes the gauge say that the quota is
+  unavailable (`user_quota_unavailable`), never the shared credit.
+- `server`: the credit all users share, the one of the server's gateway key (the global symbol
+  `agentbridge.gateway.apikey.secret`, else the `agents/convertigo/llm-api-key` file), as TigoAccess reports it
+  for that key (the private sequence `TigoServerQuota`). The gauge shows « Shared server credit », its budget, spent
+  amount, balance and state; never the account, team, email or key TigoAccess knows it by. A key that TigoAccess did
+  not issue makes the gauge say that the quota is unavailable.
+- `assistant.nocode.quota.visibility` (with `server` only): `admins` shows the shared credit to the administrators of
+  the No Code Studio; the other users see « Tigo credit managed by the server administrator ». `all` shows it to
+  every user with the Tigo right.
+
+The gateway still stops a turn when the budget of the key is used up, whatever these symbols say.
+
+## Claude models of the gateway
+
+The models of the Convertigo agent are those the gateway offers the server's key. Which keys see a model of
+Anthropic (for example `anthropic/claude-sonnet-5-5`) is decided at the gateway, key by key or team by team; nothing
+in Tigo opens or closes one, and a key without one changes nothing.
+
+When the Convertigo agent runs such a model (the administrators' model, or the one a user chose), Tigo runs it with
+the Claude harness, not Vibe: the Assistant starts Claude Code through the Bridge on the model's gateway name
+(`convertigoClaudeRoute`), and Claude Code calls the gateway's `/v1/messages` with the same key (the user's own key
+where the server issues one). The usage gauge stays the Convertigo agent's (its credit). The server needs the Claude
+Code runtime of the Bridge installed.
+
+In a No Code session the Bridge confines that Claude Code to the engine's No Code policy (`agents.tool_policy`):
+under every policy but `full` it gets the Convertigo MCP, its skills, a to-do list and the reading of its skill files,
+and nothing else (no shell, file writer, web or sub-agent). A conversation is not continued on a model of the other
+harness (`model_harness_changed`): the user starts a new one. Servers whose administrators chose the Claude Code
+agent itself keep its tools.

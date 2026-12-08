@@ -1047,9 +1047,24 @@ rediscovering the same context.
   or a 401 forgets it.
 - A turn the gateway stopped (`budget_exceeded`, or a gateway rate limit while the quota reads zero) ends with
   `budgetErrorAnswer`: the quota is read again for the level and the reset date, or the generic sentence if that read
-  fails. `AgentQuota` serves No Code through `noCodeTigoQuota`, in the shape of the Studio's TigoAccess quota. The
+  fails. `AgentQuota` serves No Code through `noCodeTigoQuota`, in the shape of the Studio's TigoAccess quota. On a
+  server whose C8Oforms has no `APIV2_TigoUserQuota` (its users share the server's gateway key, as on test-nocode in
+  2.4.0-beta9), it answers `serverManaged`: a neutral arc that says « Tigo credit managed by the server administrator »,
+  and no TigoAccess portal link (that portal is the Studio's; a No Code user has no account there). The
   team figure is `team.allocatableUsd`, else spent + balance, never `team.envelopeUsd`: TigoAccess counts the team
   balance against the envelope minus its safety margin. The gate reads `effective.balanceUsd` only.
+- The Convertigo agent on a Claude model of the gateway (`anthropic/claude-*`, listed by the Bridge's catalog for the
+  key) runs with the Claude harness: `convertigoClaudeRoute` (at the end of `withNoCodeServerSettings` for a turn, in the
+  Studio too, never for the settings read) makes the request Claude Code on the model's gateway name, and
+  `attachConvertigoAgent` (first step of `attachGatewayKeyHandle`) tells the Bridge's `agent_claude_start`
+  (`convertigoAgent`) that it runs the Convertigo agent of a No Code session, which the Bridge confines. Another harness's conversation answers `model_harness_changed`. Run
+  `node --test tests/convertigo-claude-route.test.cjs`.
+- The quota a No Code server shows is chosen by `assistant.nocode.quota` (`auto` by default: the per-user quota where
+  C8Oforms has it, else serverManaged, as before; `user`: per-user only, `user_quota_unavailable` without it;
+  `server`: the shared credit of the server's gateway key through the private sequence `TigoServerQuota`, figures only)
+  and `assistant.nocode.quota.visibility` (`admins` by default, or `all`). The server key resolver of the Assistant is
+  `C8O.tigoServerGatewayKey` in `js/agent_storage.js`, the same as lib_ConvertigoMCP's. See
+  `docs/nocode-server-settings.md`.
 - Run `node --test tests/tigo_budget_gate.test.cjs`.
 
 ## Server settings request contract

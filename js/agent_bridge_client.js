@@ -1211,6 +1211,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   // Per-user gateway keys: the handle of the user's key goes with every call that starts, sets up, prompts or reads an
   // agent; a start or setup asks C8Oforms for the key when memory has none (a prewarm), the others use memory only.
   function attachGatewayKeyHandle(payload, options, sequence) {
+    // the start of Claude Code running the Convertigo agent of a No Code session says so (the Bridge confines it)
+    attachConvertigoAgent(payload, options, sequence);
     // only the handle of this session's own key, never one that came with the request
     delete payload.gatewayKeyHandle;
     // a prewarm (the panel opening) never waits for C8Oforms and TigoAccess (up to ~45 s): memory only
@@ -2976,13 +2978,83 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return "";
   }
 
-  // The user's quota of a No Code server as the panel's quota arc reads the Studio's TigoAccess quota, or null where
-  // C8Oforms has none (the arc stays neutral). No key, email or id of TigoAccess or LiteLLM in it.
+  // The Tigo quota of a No Code server, chosen per server by the global symbol assistant.nocode.quota:
+  // - auto (the default, and any other value): the user's own quota where the server's C8Oforms gives one
+  //   (APIV2_TigoUserQuota, per-user keys), else none, as before;
+  // - user: the user's own quota only; a C8Oforms without APIV2_TigoUserQuota answers user_quota_unavailable;
+  // - server: the credit the users share, the one of the server's gateway key (agentbridge.gateway.apikey.secret, else the
+  //   key file) as TigoAccess reports it (TigoServerQuota), shown to whom assistant.nocode.quota.visibility names: admins
+  //   (the default: the administrators of the No Code Studio) or all.
+  // Without a quota to show, the answer is serverManaged: the arc stays neutral and says that the server's administrator
+  // manages the credit, and AgentQuota sends no portal link (the TigoAccess portal is the Studio's, a No Code user has no
+  // account there). Null in the Studio (TigoAccessStatus). No key, email, name or id of TigoAccess or LiteLLM in it.
+  var NOCODE_QUOTA_SYMBOL = "assistant.nocode.quota";
+  var NOCODE_QUOTA_VISIBILITY_SYMBOL = "assistant.nocode.quota.visibility";
+  var NOCODE_QUOTA_MODES = ["auto", "user", "server"];
+  var SERVER_QUOTA_SEQUENCE = "TigoServerQuota";
+
+  function noCodeQuotaMode() {
+    var mode = serverSymbolValue(NOCODE_QUOTA_SYMBOL).toLowerCase();
+    return NOCODE_QUOTA_MODES.indexOf(mode) >= 0 ? mode : "auto";
+  }
+
+  function noCodeQuotaVisibleToAll() {
+    return serverSymbolValue(NOCODE_QUOTA_VISIBILITY_SYMBOL).toLowerCase() === "all";
+  }
+
+  function serverManagedQuota() {
+    return { status: "ok", quota: { provider: "convertigo", source: "server", kind: "credit", available: false,
+      serverManaged: true, windows: [], updatedAt: null } };
+  }
+
+  // The shared credit of the server's gateway key: its figures (budget, spent, balance, state), never the account, team,
+  // email or key TigoAccess knows it by.
+  function serverSharedTigoQuota() {
+    if (!noCodeQuotaVisibleToAll() && !isNoCodeAdministrator()) {
+      return serverManagedQuota();
+    }
+    var unavailable = { provider: "convertigo", source: "server", kind: "credit", available: false, serverShared: true,
+      windows: [], updatedAt: null };
+    var answer = null;
+    try {
+      var result = callLocalSequenceQuietly("lib_ConvertigoAssistant", SERVER_QUOTA_SEQUENCE, {});
+      result = result && (result.document || result.doc || result);
+      result = result && (result.document || result);
+      answer = result && result.response;
+    } catch (_ignoreServerQuota) {
+      answer = null;
+    }
+    if (!answer || trim(answer.status) !== "ok" || !answer.quota || typeof answer.quota !== "object") {
+      return { status: "error", code: trim(answer && answer.code) || "service_unavailable", quota: unavailable };
+    }
+    var q = answer.quota;
+    var budget = usdValue(q.budgetUsd), spent = usdValue(q.spentUsd), balance = usdValue(q.balanceUsd);
+    var keyState = trim(q.keyState).toLowerCase();
+    var state = ["revoked", "blocked", "expired"].indexOf(keyState) >= 0 ? keyState
+      : (balance !== null && balance <= 0 ? "exhausted" : "active");
+    return {
+      status: "ok",
+      quota: {
+        provider: "convertigo", source: "server", kind: "credit", available: true, serverShared: true, activeScope: "",
+        personal: null, team: null, offerAmountUsd: null,
+        budgetUsd: budget, spentUsd: spent, balanceUsd: balance,
+        keyState: state, expiresAt: null, extensionMode: "manual", updatedAt: Number(now()), windows: []
+      }
+    };
+  }
+
   C8O.assistantAgentBridge.noCodeTigoQuota = function (options) {
-    if (Engine.isStudioMode() || !c8oformsSequenceAvailable(USER_QUOTA_SEQUENCE)) {
+    if (Engine.isStudioMode()) {
       return null;
     }
+    var mode = noCodeQuotaMode();
+    if (mode === "server") {
+      return serverSharedTigoQuota();
+    }
     var unavailable = { provider: "convertigo", source: "tigoaccess", kind: "credit", available: false, windows: [], updatedAt: null };
+    if (!c8oformsSequenceAvailable(USER_QUOTA_SEQUENCE)) {
+      return mode === "user" ? { status: "error", code: "user_quota_unavailable", quota: unavailable } : serverManagedQuota();
+    }
     var read = userTigoQuota(options || {});
     if (read === null || !read.ok) {
       return { status: "error", code: read ? trim(read.code) || "service_unavailable" : "service_unavailable", quota: unavailable };
@@ -3151,7 +3223,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     options = options || {};
     var server = noCodeServerSettings(options);
     if (server === null) {
-      return options;
+      // the Studio: its Convertigo agent on a Claude model of the gateway runs Claude Code too (not for the settings read)
+      return forSettings === true ? options : convertigoClaudeRoute(options);
     }
     if (forSettings === true && isNoCodeAdministrator()) {
       options.noCodeServerAdministrator = true;
@@ -3188,7 +3261,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     // the agent of a No Code user is not theirs to save; not empty, so no request parameter fills it again
     options.savePreferences = "false";
     options.noCodeServerValues = { provider: server.provider, model: model, reasoning: reasoning };
-    return options;
+    // a turn of the Convertigo agent on a Claude model of the gateway runs Claude Code (the settings read keeps the agent)
+    return forSettings === true ? options : convertigoClaudeRoute(options);
   }
 
   // The default effort of the model a user runs on: the server's own default on the administrators' model; on a model the
@@ -3513,11 +3587,85 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return options;
   }
 
+  // ---- The Convertigo agent on a Claude model of the gateway ----
+  // A model of Anthropic the gateway offers the key (anthropic/claude-sonnet-5-5: its name without the upstream path starts
+  // with claude-) runs with the Claude harness, never Vibe: Claude Code through the Bridge, on the gateway's /v1/messages,
+  // with the same key (the Bridge's claudeGatewayModel; the user's own key where the server gives one). The gateway decides
+  // which keys see such a model, key by key: nothing here opens or closes one, and a key without one changes nothing.
+  // The Bridge's catalog names the gateway model of each alias; in a No Code session the Bridge confines Claude Code to the
+  // engine's policy (claudeConvertigoToolPolicy, the convertigoAgent of its start).
+  function isClaudeGatewayModelName(name) {
+    var text = trim(name);
+    return text.indexOf("/") > 0 && /^claude-/i.test(noCodeGatewayModelAlias(text));
+  }
+
+  // the gateway name of the Claude model the Bridge's catalog lists under this name or alias, else ""
+  function convertigoClaudeGatewayModel(options, model) {
+    var wanted = trim(model);
+    if (!wanted.length || !/^claude-/i.test(noCodeGatewayModelAlias(wanted))) {
+      return "";
+    }
+    try {
+      var cached = readJsonFile(new File(new File(agentsDirectory(resolveWorkspaceRoot(options || {})), "convertigo"), "gateway-models.json"));
+      var names = cached && typeof cached === "object" && cached.models && typeof cached.models.length === "number" ? cached.models : [];
+      for (var i = 0; i < names.length; i++) {
+        if (isClaudeGatewayModelName(names[i]) && (trim(names[i]) === wanted || noCodeGatewayModelAlias(names[i]) === noCodeGatewayModelAlias(wanted))) {
+          return trim(names[i]);
+        }
+      }
+    } catch (_ignoreNoGatewayModels) {}
+    return "";
+  }
+
+  // Claude Code running the Convertigo agent of a No Code session (convertigoClaudeRoute): its start tells the Bridge, which
+  // confines it to the engine's policy. Never taken from the request: computed here from the session and the model.
+  function attachConvertigoAgent(payload, options, sequence) {
+    delete payload.convertigoAgent;
+    if (sequence === "agent_claude_start" && normalizeSkillProfile(options || {}) === "nocode"
+        && isClaudeGatewayModelName(trim(payload.model) || trim(options && (options.model || options.agentModel)))) {
+      payload.convertigoAgent = "true";
+    }
+  }
+
+  // The Convertigo agent asked to run a Claude model of the gateway: the request goes on as Claude Code on that model.
+  function convertigoClaudeRoute(options) {
+    if (!options || normalizeProvider(options.provider || options.agentProvider) !== "convertigo") {
+      return options;
+    }
+    var gatewayModel = convertigoClaudeGatewayModel(options, options.model || options.agentModel);
+    if (!gatewayModel.length) {
+      return options;
+    }
+    options.provider = "claude";
+    options.agentProvider = "claude";
+    options.model = gatewayModel;
+    options.agentModel = gatewayModel;
+    if (options.noCodeServerValues) {
+      options.noCodeServerValues.agent = "convertigo";
+      options.noCodeServerValues.provider = "claude";
+      options.noCodeServerValues.model = gatewayModel;
+    }
+    return options;
+  }
+
+  // the conversation runs the Convertigo agent: Vibe, or Claude Code on a Claude model of the gateway
+  function runsConvertigoAgent(provider, model) {
+    var normalized = normalizeProvider(provider);
+    return normalized === "convertigo" || (normalized === "claude" && isClaudeGatewayModelName(model));
+  }
+
   // A conversation of another agent than the server's (its administrators changed it) is not continued.
   function noCodeAgentChanged(options, state) {
     if (!options || !options.noCodeServerValues || !state || !trim(state.provider).length
         || normalizeProvider(state.provider) === normalizeProvider(options.noCodeServerValues.provider)) {
       return null;
+    }
+    // the same Convertigo agent, on a model of the other harness (a Claude model, or back to Vibe's)
+    if (normalizeProvider(options.noCodeServerValues.agent || options.noCodeServerValues.provider) === "convertigo"
+        && runsConvertigoAgent(state.provider, state.model)) {
+      return { ok: false, status: "failed", error: { code: "model_harness_changed",
+        message: "model_harness_changed: The model you chose runs with another engine than this conversation. Start a new conversation to use it." },
+        state: publicState(state) };
     }
     return { ok: false, status: "failed", error: { code: "agent_changed",
       message: "agent_changed: The administrators of the No Code Studio changed the agent of Tigo. Start a new conversation." },
