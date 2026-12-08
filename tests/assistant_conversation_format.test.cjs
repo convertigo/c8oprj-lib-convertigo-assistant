@@ -273,3 +273,63 @@ test('a group counts its calls in Vibe words, reads and edits by distinct file; 
   assert.equal(single.sub, '');
   assert.equal(en.getProgressGroupView({ calls }).single, false);
 });
+
+// ----- Lots 4 and 5: readable call bodies, and the diffs of edits -----
+const BODY_METHODS = [...LINE_METHODS, 'toolFence', 'toolFenceLanguage', 'toolMarkdownLink', 'toolViewMarkdown', 'callHasBody', 'toolViewDiffHtml'];
+const bodyMembers = pageAst.statements[0].members.filter(m => m.name && BODY_METHODS.includes(m.name.getText(pageAst)));
+assert.deepEqual(bodyMembers.map(m => m.name.getText(pageAst)).sort(), [...BODY_METHODS].sort());
+const bodyBox = {};
+vm.runInNewContext(ts.transpileModule('class Bodies { ' + bodyMembers.map(m => m.getText(pageAst)).join('\n') + ' }; this.Bodies = Bodies;',
+  { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText, bodyBox);
+function bodies(language) {
+  const p = new bodyBox.Bodies();
+  p.global = { currentLanguage: () => language };
+  p.local = { AgentWorkspaceDir: '/w/projects' };
+  p.t = (_key, fallback) => fallback;
+  return p;
+}
+const FENCE = '\x60\x60\x60';
+
+test('a command shows itself and its output with its lines, how many lines were left out, and a non-zero exit', () => {
+  const md = bodies('en').toolViewMarkdown({ kind: 'shell', command: 'npm test', output: 'a\nb', outputOmitted: 120, exitCode: 2 }, 'failed');
+  assert.equal(md, FENCE + 'bash\nnpm test\n' + FENCE + '\n\n*… 120 lines left out …*\n\n' + FENCE + 'text\na\nb\n' + FENCE + '\n\n*exit code 2*');
+  assert.equal(bodies('fr').toolViewMarkdown({ kind: 'shell', command: 'true' }, 'completed'), FENCE + 'bash\ntrue\n' + FENCE + '\n\n*(aucune sortie)*');
+  assert.match(bodies('en').toolViewMarkdown({ kind: 'shell', command: 'x', output: 'has ' + FENCE + ' inside' }, 'completed'), /has ''' inside/, 'an output cannot close its block');
+});
+
+test('a file read is highlighted in its language; web sources are links; Convertigo calls show their arguments and JSON result', () => {
+  const p = bodies('en');
+  assert.equal(p.toolViewMarkdown({ kind: 'read', path: '/w/a.ts', output: 'const a = 1;' }, 'completed'), FENCE + 'typescript\nconst a = 1;\n' + FENCE);
+  assert.equal(p.toolViewMarkdown({ kind: 'web_search', answer: 'An MCP server.', sources: [{ title: 'Docs [beta]', url: 'https://docs.convertigo.com/a (b)' }] }, 'completed'),
+    'An MCP server.\n\n- [Docs beta](https://docs.convertigo.com/a%20%28b%29)');
+  assert.equal(p.toolViewMarkdown({ kind: 'mcp', args: { target: 'P.sq:x' }, output: '{\n  "ok": true\n}', json: true }, 'completed'),
+    'Arguments\n\n' + FENCE + 'json\n{\n  "target": "P.sq:x"\n}\n' + FENCE + '\n\n' + FENCE + 'json\n{\n  "ok": true\n}\n' + FENCE);
+  assert.equal(p.toolViewMarkdown({ kind: 'mcp', error: 'Not found\nstack' }, 'failed'), '**✕** Not found stack');
+  assert.equal(p.toolViewMarkdown({ kind: 'shell', light: true, command: 'x' }, 'completed'), '', 'a light view keeps the former preview');
+});
+
+test('an edit shows its diff rows; a Codex patch keeps its hunk line numbers; the call has a body even without text', () => {
+  const p = bodies('en');
+  const call = { status: 'completed', detail: '', view: { kind: 'edit', path: '/w/a.ts', diffs: [{ path: '/w/a.ts', oldText: 'a\nb', newText: 'a\nc', startLine: 10 }] } };
+  const html = p.toolViewDiffHtml(call);
+  assert.match(html, /<div class="agent-diff-row is-ctx"><span class="agent-diff-no">10<\/span><span class="agent-diff-sign"><\/span><span class="agent-diff-text">a<\/span><\/div>/);
+  assert.match(html, /is-del"><span class="agent-diff-no">11<\/span><span class="agent-diff-sign">−<\/span><span class="agent-diff-text">b</);
+  assert.match(html, /is-add"><span class="agent-diff-no">11<\/span><span class="agent-diff-sign">\+<\/span><span class="agent-diff-text">c</);
+  assert.equal(p.toolViewDiffHtml(call), html, 'built once per view');
+  assert.equal(p.callHasBody(call), true);
+  assert.match(p.toolViewDiffHtml({ view: { kind: 'edit', diffs: [{ path: 'x', oldText: '', newText: '<b>&' }] } }), /&lt;b&gt;&amp;/, 'code is escaped');
+  const patch = p.toolViewDiffHtml({ view: { kind: 'edit', patches: [{ path: '/w/projects/App/a.ts', diff: '--- a/a.ts\n+++ b/a.ts\n@@ -5,2 +5,2 @@\n ctx\n-old\n+new' }] } });
+  assert.match(patch, /agent-diff-file">App\/a\.ts</);
+  assert.match(patch, /is-ctx"><span class="agent-diff-no">5</);
+  assert.match(patch, /is-del"><span class="agent-diff-no">6</);
+  assert.match(patch, /is-add"><span class="agent-diff-no">6</);
+  assert.equal(p.callHasBody({ detail: '', view: { kind: 'shell' } }), false);
+});
+
+test('the call template opens a lone call, shows the diff above its text, and asks callHasBody', () => {
+  const yaml = read('_c8oProject/mobilePages/Page.yaml');
+  assert.match(yaml, /↓OpenSingle \[[^\n]+\n\s+attrName: '\[open\]'[\s\S]{0,300}script:this\.getProgressGroupView\(step\)\.single/);
+  assert.match(yaml, /↓DiffIf [\s\S]{0,4000}attrName: '\[innerHTML\]'[\s\S]{0,600}script:this\.toolViewDiffHtml\(call\)\n\s+↓CallMd \[/);
+  assert.match(yaml, /MobileSmartSourceType: script:this\.callHasBody\(call\)\n\s+↓CallDetails \[/);
+  assert.match(yaml, /MobileSmartSourceType: script:!this\.callHasBody\(call\)\n\s+↓CallLine \[/);
+});

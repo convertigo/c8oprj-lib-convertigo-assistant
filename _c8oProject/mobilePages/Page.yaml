@@ -5965,7 +5965,7 @@ scriptContent:
         		}
         		var calls = this.getProgressToolCalls(step);
         		for (var i = 0; i < calls.length; i++) {
-        			if (this.worklogTrim(calls[i] && calls[i].detail).length) {
+        			if (this.worklogTrim(calls[i] && calls[i].detail).length || this.toolViewDiffHtml(calls[i]).length) {
         				return true;
         			}
         		}
@@ -6414,22 +6414,26 @@ scriptContent:
         			fr: {
         				messages: "{count} messages", oneMessage: "1 message", calls: "{count} appels", oneCall: "1 appel",
         				answerFailed: "La demande n''a pas abouti", answerStopped: "Tour arrêté avant la fin",
-        				lines: "{count} lignes", oneLine: "1 ligne", files: "{count} fichiers", inPath: "dans {path}", matches: "{count} résultats", oneMatch: "1 résultat"
+        				lines: "{count} lignes", oneLine: "1 ligne", files: "{count} fichiers", inPath: "dans {path}", matches: "{count} résultats", oneMatch: "1 résultat",
+        				omittedLines: "… {count} lignes masquées …", noOutput: "(aucune sortie)", exitCode: "code de sortie {code}", chars: "{count} caractères", arguments: "Arguments"
         			},
         			en: {
         				messages: "{count} messages", oneMessage: "1 message", calls: "{count} tool calls", oneCall: "1 tool call",
         				answerFailed: "The request did not complete", answerStopped: "Turn stopped before the end",
-        				lines: "{count} lines", oneLine: "1 line", files: "{count} files", inPath: "in {path}", matches: "{count} matches", oneMatch: "1 match"
+        				lines: "{count} lines", oneLine: "1 line", files: "{count} files", inPath: "in {path}", matches: "{count} matches", oneMatch: "1 match",
+        				omittedLines: "… {count} lines left out …", noOutput: "(no output)", exitCode: "exit code {code}", chars: "{count} characters", arguments: "Arguments"
         			},
         			it: {
         				messages: "{count} messaggi", oneMessage: "1 messaggio", calls: "{count} chiamate", oneCall: "1 chiamata",
         				answerFailed: "La richiesta non è andata a buon fine", answerStopped: "Turno interrotto prima della fine",
-        				lines: "{count} righe", oneLine: "1 riga", files: "{count} file", inPath: "in {path}", matches: "{count} risultati", oneMatch: "1 risultato"
+        				lines: "{count} righe", oneLine: "1 riga", files: "{count} file", inPath: "in {path}", matches: "{count} risultati", oneMatch: "1 risultato",
+        				omittedLines: "… {count} righe omesse …", noOutput: "(nessun output)", exitCode: "codice di uscita {code}", chars: "{count} caratteri", arguments: "Argomenti"
         			},
         			es: {
         				messages: "{count} mensajes", oneMessage: "1 mensaje", calls: "{count} llamadas", oneCall: "1 llamada",
         				answerFailed: "La solicitud no se completó", answerStopped: "Turno detenido antes del final",
-        				lines: "{count} líneas", oneLine: "1 línea", files: "{count} archivos", inPath: "en {path}", matches: "{count} resultados", oneMatch: "1 resultado"
+        				lines: "{count} líneas", oneLine: "1 línea", files: "{count} archivos", inPath: "en {path}", matches: "{count} resultados", oneMatch: "1 resultado",
+        				omittedLines: "… {count} líneas omitidas …", noOutput: "(sin salida)", exitCode: "código de salida {code}", chars: "{count} caracteres", arguments: "Argumentos"
         			}
         		};
         		var table = texts[this.agentUiLanguage()] || texts.en;
@@ -7357,7 +7361,7 @@ scriptContent:
         					input: event.input || "",
         					view: this.toolCallView(event),
         					reasoning: event.reasoning || null,
-        					detail: detail.length && detail.indexOf("\x60\x60\x60") !== 0 ? "\x60\x60\x60\n" + detail.replace(/\x60\x60\x60/g, "''''''") + "\n\x60\x60\x60" : detail,
+        					detail: this.toolViewMarkdown(this.toolCallView(event), event.status || "completed") || (detail.length && detail.indexOf("\x60\x60\x60") !== 0 ? "\x60\x60\x60\n" + detail.replace(/\x60\x60\x60/g, "''''''") + "\n\x60\x60\x60" : detail),
         					status: event.status || "completed",
         					startedAt: at,
         					completedAt: done,
@@ -9226,6 +9230,154 @@ scriptContent:
         		}
         		var text = verb + (target.length ? " " + target : "");
         		return { kind: kind, label: text + (suffix.length ? " · " + suffix : ""), verb: verb, target: target, suffix: suffix };
+        	}
+        	public toolFence(language, text) {
+        		// A fenced block whose own fences cannot close it early.
+        		return "\x60\x60\x60" + (language || "text") + "\n" + ("" + (text == null ? "" : text)).replace(/\x60\x60\x60/g, "''''''") + "\n\x60\x60\x60";
+        	}
+        	public toolFenceLanguage(path) {
+        		var match = /\.([A-Za-z0-9]+)$/.exec("" + (path || ""));
+        		var languages: any = { js: "javascript", mjs: "javascript", cjs: "javascript", ts: "typescript", json: "json", yaml: "yaml", yml: "yaml", java: "java", py: "python", sql: "sql", sh: "bash", bash: "bash", zsh: "bash", html: "markup", xml: "markup", svg: "markup", css: "css", scss: "css" };
+        		return match ? (languages[match[1].toLowerCase()] || "text") : "text";
+        	}
+        	public toolMarkdownLink(label, url) {
+        		var href = this.worklogTrim(url).replace(/\(/g, "%28").replace(/\)/g, "%29").replace(/\s/g, "%20");
+        		return "[" + this.worklogTrim(label || url).replace(/[\[\]]/g, "") + "](" + href + ")";
+        	}
+        	public toolViewMarkdown(view, status) {
+        		// The folded body of a call from its structured view, as Vibe shows it under the call: the command and its output
+        		// with its lines, the file read in its language, the matches, the web sources as links, the arguments and result
+        		// of a Convertigo call. Empty without a view: the call keeps its former preview.
+        		if (!view || typeof view !== "object" || !view.kind || view.light === true) {
+        			return "";
+        		}
+        		var parts: any[] = [];
+        		var omitted = (count: any) => count ? "*" + this.conversationText("omittedLines", { count: count }) + "*\n\n" : "";
+        		var failed = /^(failed|error)$/.test(this.worklogTrim(status).toLowerCase());
+        		if (view.error && (failed || !view.output)) {
+        			parts.push("**✕** " + this.worklogTrim(view.error).replace(/\n+/g, " "));
+        		}
+        		if (view.kind === "shell") {
+        			if (view.command) {
+        				parts.push(this.toolFence("bash", view.command));
+        			}
+        			if (view.output) {
+        				parts.push(omitted(view.outputOmitted) + this.toolFence("text", view.output));
+        			} else if (!this.toolViewRunning({ status: status }) && !view.error) {
+        				parts.push("*" + this.conversationText("noOutput") + "*");
+        			}
+        			if (view.stderr) {
+        				parts.push("stderr\n\n" + this.toolFence("text", view.stderr));
+        			}
+        			if (view.exitCode != null && Number(view.exitCode) !== 0) {
+        				parts.push("*" + this.conversationText("exitCode", { code: view.exitCode }) + "*");
+        			}
+        		} else if (view.kind === "read" || view.kind === "search") {
+        			if (view.output) {
+        				parts.push(omitted(view.outputOmitted) + this.toolFence(view.kind === "read" ? this.toolFenceLanguage(view.path) : "text", view.output));
+        			}
+        		} else if (view.kind === "web_search") {
+        			if (view.answer) {
+        				parts.push(view.answer);
+        			}
+        			if (view.sources && view.sources.length) {
+        				parts.push(view.sources.map((source: any) => "- " + this.toolMarkdownLink(source.title, source.url)).join("\n"));
+        			}
+        		} else if (view.kind === "web_fetch") {
+        			if (view.url) {
+        				parts.push(this.toolMarkdownLink(view.url, view.url) + (view.size ? " · " + this.conversationText("chars", { count: view.size }) : ""));
+        			}
+        			if (view.output) {
+        				parts.push(this.toolFence("text", view.output));
+        			}
+        		} else if (view.kind === "subagent") {
+        			if (view.task) {
+        				parts.push("> " + this.worklogTrim(view.task).replace(/\n+/g, " "));
+        			}
+        			if (view.output) {
+        				parts.push(view.output);
+        			}
+        		} else if (view.kind === "mcp" || view.kind === "browser" || view.kind === "other") {
+        			if (view.args && typeof view.args === "object" && Object.keys(view.args).length) {
+        				parts.push(this.conversationText("arguments") + "\n\n" + this.toolFence("json", JSON.stringify(view.args, null, 2)));
+        			}
+        			if (view.output) {
+        				parts.push(omitted(view.outputOmitted) + this.toolFence(view.json ? "json" : "text", view.output));
+        			}
+        		} else if ((view.kind === "edit" || view.kind === "write") && !(view.diffs && view.diffs.length) && !(view.patches && view.patches.length) && view.path) {
+        			parts.push(this.shortenAgentPath(view.path));
+        		}
+        		return parts.join("\n\n");
+        	}
+        	public callHasBody(call) {
+        		return !!call && ((call.detail && ("" + call.detail).trim().length > 0) || this.toolViewDiffHtml(call).length > 0);
+        	}
+        	public toolViewDiffHtml(call) {
+        		// The changes of an edit as Vibe lays them out (its rules, Apache-2.0): line numbers, - and + rows on a tinted band,
+        		// a "⋯" row between hunks, a file name above each file when there are several. Built once per view.
+        		var view = call && call.view;
+        		if (!view || typeof view !== "object" || (!(view.diffs && view.diffs.length) && !(view.patches && view.patches.length))) {
+        			return "";
+        		}
+        		if (typeof view.diffHtml === "string") {
+        			return view.diffHtml;
+        		}
+        		var esc = (text: any) => ("" + (text == null ? "" : text)).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        		var row = (type: string, number: any, text: any) => {
+        			var css = type === "+" ? "is-add" : (type === "-" ? "is-del" : (type === "…" ? "is-gap" : "is-ctx"));
+        			var sign = type === "+" ? "+" : (type === "-" ? "−" : "");
+        			return "<div class=\"agent-diff-row " + css + "\"><span class=\"agent-diff-no\">" + esc(number) + "</span><span class=\"agent-diff-sign\">" + sign + "</span><span class=\"agent-diff-text\">" + (type === "…" ? "⋯" : esc(text)) + "</span></div>";
+        		};
+        		var html: any[] = [];
+        		var diffs = view.diffs || [];
+        		var paths = diffs.map((diff: any) => diff && diff.path).filter((path: any, index: number, all: any[]) => path && all.indexOf(path) === index);
+        		var lastPath = "";
+        		for (var i = 0; i < diffs.length; i++) {
+        			var diff = diffs[i] || {};
+        			var rows = this.toolDiffRows(diff.oldText, diff.newText, diff.startLine);
+        			if (!rows.length) {
+        				continue;
+        			}
+        			if (paths.length > 1 && diff.path && diff.path !== lastPath) {
+        				html.push("<div class=\"agent-diff-file\">" + esc(this.shortenAgentPath(diff.path)) + "</div>");
+        				lastPath = diff.path;
+        			} else if (html.length) {
+        				html.push(row("…", "", ""));
+        			}
+        			rows.forEach((r: any) => html.push(row(r.t, r.t === "-" ? r.o : r.n, r.text)));
+        			if (diff.truncated) {
+        				html.push(row("…", "", ""));
+        			}
+        		}
+        		(view.patches || []).forEach((patch: any) => {
+        			html.push("<div class=\"agent-diff-file\">" + esc(this.shortenAgentPath(patch && patch.path)) + "</div>");
+        			var oldNo = 0, newNo = 0;
+        			("" + (patch && patch.diff || "")).split("\n").forEach((line: string) => {
+        				var hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+        				if (hunk) {
+        					if (oldNo || newNo) {
+        						html.push(row("…", "", ""));
+        					}
+        					oldNo = Number(hunk[1]);
+        					newNo = Number(hunk[2]);
+        				} else if (/^(\+\+\+|---) /.test(line) || /^(diff |index )/.test(line)) {
+        					return;
+        				} else if (line.charAt(0) === "+") {
+        					html.push(row("+", newNo ? newNo++ : "", line.substring(1)));
+        				} else if (line.charAt(0) === "-") {
+        					html.push(row("-", oldNo ? oldNo++ : "", line.substring(1)));
+        				} else if (line.charAt(0) === " ") {
+        					html.push(row(" ", newNo ? newNo : "", line.substring(1)));
+        					oldNo = oldNo ? oldNo + 1 : 0;
+        					newNo = newNo ? newNo + 1 : 0;
+        				}
+        			});
+        		});
+        		if (view.diffsOmitted) {
+        			html.push(row("…", "", ""));
+        		}
+        		view.diffHtml = html.length ? "<div class=\"agent-diff-rows\">" + html.join("") + "</div>" : "";
+        		return view.diffHtml;
         	}
         	public describeProgressToolCall(call) {
         		var fromView = this.describeToolView(call && call.view, call);
@@ -19191,7 +19343,7 @@ title: Tigo
                                 directiveSource: 
                                   - xmlizable: 
                                     - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                                    - MobileSmartSourceType: script:call && call.detail && ('' + call.detail).trim().length > 0
+                                    - MobileSmartSourceType: script:this.callHasBody(call)
                                 ↓CallDetails [ngx.components.UIDynamicElement-1782246849857]: 
                                   beanData: '{"ionBean":"DivTag"}'
                                   tagName: details
@@ -19201,6 +19353,12 @@ title: Tigo
                                       - xmlizable: 
                                         - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
                                         - MobileSmartSourceType: plain:agent-worklog-call-details
+                                  ↓OpenSingle [ngx.components.UIAttribute-1797000000041]: 
+                                    attrName: '[open]'
+                                    attrValue: 
+                                      - xmlizable: 
+                                        - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                        - MobileSmartSourceType: script:this.getProgressGroupView(step).single
                                   ↓Summary [ngx.components.UIDynamicElement-1782246849863]: 
                                     beanData: '{"ionBean":"DivTag"}'
                                     tagName: summary
@@ -19227,6 +19385,28 @@ title: Tigo
                                         - xmlizable: 
                                           - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
                                           - MobileSmartSourceType: plain:agent-worklog-call-body
+                                    ↓DiffIf [ngx.components.UIControlDirective-1797000000043]: 
+                                      directiveName: If
+                                      directiveSource: 
+                                        - xmlizable: 
+                                          - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                          - MobileSmartSourceType: script:this.toolViewDiffHtml(call)
+                                      ↓Diff [ngx.components.UIDynamicElement-1797000000045]: 
+                                        beanData: '{"ionBean":"DivTag"}'
+                                        comment: The changes of an edit or a write, laid out as Vibe does - line numbers, removed and added rows on a tinted band, a gap row between hunks.
+                                        tagName: div
+                                        ↓Class [ngx.components.UIAttribute-1797000000047]: 
+                                          attrName: class
+                                          attrValue: 
+                                            - xmlizable: 
+                                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                              - MobileSmartSourceType: plain:agent-diff
+                                        ↓Html [ngx.components.UIAttribute-1797000000049]: 
+                                          attrName: '[innerHTML]'
+                                          attrValue: 
+                                            - xmlizable: 
+                                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                              - MobileSmartSourceType: script:this.toolViewDiffHtml(call)
                                     ↓CallMd [ngx.components.UIUseShared-1782246849912]: 
                                       sharedcomponent: lib_ConvertigoAssistant.Application.NgxApp.MdReader
                                       ↓data [ngx.components.UIUseVariable-1782246854853]: 
@@ -19239,7 +19419,7 @@ title: Tigo
                                 directiveSource: 
                                   - xmlizable: 
                                     - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                                    - MobileSmartSourceType: script:!call || !call.detail || !('' + call.detail).trim().length
+                                    - MobileSmartSourceType: script:!this.callHasBody(call)
                                 ↓CallLine [ngx.components.UIDynamicElement-1782246854857]: 
                                   beanData: '{"ionBean":"DivTag"}'
                                   tagName: div
@@ -23637,6 +23817,12 @@ title: Tigo
             					} else if (detail.length) {
             						detail = formatToolOutput(detail);
             					}
+            					// The call''s structured view (lot 2) gives its body, as Vibe shows it: command and output, file, matches, sources.
+            					var callView = page.toolCallView ? page.toolCallView(eventItem) : null;
+            					var viewDetail = callView && page.toolViewMarkdown ? page.toolViewMarkdown(callView, status) : "";
+            					if (viewDetail.length) {
+            						detail = viewDetail;
+            					}
             					var call = {
             						callId: trimText(eventItem.callId || eventItem.key || ""),
             						text: text,
@@ -23647,7 +23833,7 @@ title: Tigo
             						completedAt: Number(eventItem.completedAt || 0),
             						detail: detail,
             						input: trimText(eventItem.input || ""),
-            						view: page.toolCallView ? page.toolCallView(eventItem) : null,
+            						view: callView,
             						reasoning: eventItem.reasoning || null,
             						status: status,
             						current: writing === true && (eventItem.current === true || status === "running" || status === "in_progress")
@@ -31135,4 +31321,50 @@ title: Tigo
             border-color: var(--modern-border, #cbd5e1);
           }
           .agent-worklog-tool.is-single .agent-group-title,
-          .agent-group-line.is-single .agent-group-title { font-weight: 500; }'
+          .agent-group-line.is-single .agent-group-title { font-weight: 500; }
+          /* The changes of an edit, after Vibe''s diff layout: the line number, the sign, the code; removed rows on a red band,
+             added rows on a green one, a gap row between hunks. The rows come as HTML, hence ::ng-deep. */
+          .agent-diff {
+            border: 1px solid var(--modern-border, #cbd5e1);
+            border-radius: 8px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 12px;
+            line-height: 1.55;
+            margin: 2px 0 8px;
+            max-height: 420px;
+            overflow: auto;
+            overscroll-behavior: contain;
+          }
+          .agent-diff ::ng-deep .agent-diff-file {
+            border-bottom: 1px solid var(--modern-border, #cbd5e1);
+            color: var(--modern-muted, #64748b);
+            font-weight: 600;
+            padding: 4px 10px;
+          }
+          .agent-diff ::ng-deep .agent-diff-file:not(:first-child) { border-top: 1px solid var(--modern-border, #cbd5e1); }
+          .agent-diff ::ng-deep .agent-diff-row { display: grid; grid-template-columns: minmax(3.2em, auto) 1.4em minmax(0, 1fr); }
+          .agent-diff ::ng-deep .agent-diff-no { color: var(--modern-muted, #94a3b8); padding: 0 6px 0 8px; text-align: right; user-select: none; }
+          .agent-diff ::ng-deep .agent-diff-sign { text-align: center; user-select: none; }
+          .agent-diff ::ng-deep .agent-diff-text { color: var(--modern-text, #0f172a); overflow-wrap: anywhere; padding-right: 10px; white-space: pre-wrap; }
+          .agent-diff ::ng-deep .agent-diff-row.is-ctx .agent-diff-text { color: var(--modern-muted, #64748b); }
+          .agent-diff ::ng-deep .agent-diff-row.is-add { background: color-mix(in srgb, #16a34a 16%, transparent); }
+          .agent-diff ::ng-deep .agent-diff-row.is-del { background: color-mix(in srgb, #dc2626 13%, transparent); }
+          .agent-diff ::ng-deep .agent-diff-row.is-add .agent-diff-sign,
+          .agent-diff ::ng-deep .agent-diff-row.is-add .agent-diff-no { color: #15803d; }
+          .agent-diff ::ng-deep .agent-diff-row.is-del .agent-diff-sign,
+          .agent-diff ::ng-deep .agent-diff-row.is-del .agent-diff-no { color: #b91c1c; }
+          .agent-diff ::ng-deep .agent-diff-row.is-gap { color: var(--modern-muted, #94a3b8); }
+          @media (prefers-color-scheme: dark) {
+          :host-context(html:not(.force-light)) .agent-diff ::ng-deep .agent-diff-row.is-add { background: color-mix(in srgb, #22c55e 11%, transparent); }
+          :host-context(html:not(.force-light)) .agent-diff ::ng-deep .agent-diff-row.is-del { background: color-mix(in srgb, #ef4444 11%, transparent); }
+          :host-context(html:not(.force-light)) .agent-diff ::ng-deep .agent-diff-row.is-add .agent-diff-sign,
+          :host-context(html:not(.force-light)) .agent-diff ::ng-deep .agent-diff-row.is-add .agent-diff-no { color: #4ade80; }
+          :host-context(html:not(.force-light)) .agent-diff ::ng-deep .agent-diff-row.is-del .agent-diff-sign,
+          :host-context(html:not(.force-light)) .agent-diff ::ng-deep .agent-diff-row.is-del .agent-diff-no { color: #f87171; }
+          }
+          :host-context(.force-dark) .agent-diff ::ng-deep .agent-diff-row.is-add { background: color-mix(in srgb, #22c55e 11%, transparent); }
+          :host-context(.force-dark) .agent-diff ::ng-deep .agent-diff-row.is-del { background: color-mix(in srgb, #ef4444 11%, transparent); }
+          :host-context(.force-dark) .agent-diff ::ng-deep .agent-diff-row.is-add .agent-diff-sign,
+          :host-context(.force-dark) .agent-diff ::ng-deep .agent-diff-row.is-add .agent-diff-no { color: #4ade80; }
+          :host-context(.force-dark) .agent-diff ::ng-deep .agent-diff-row.is-del .agent-diff-sign,
+          :host-context(.force-dark) .agent-diff ::ng-deep .agent-diff-row.is-del .agent-diff-no { color: #f87171; }'
