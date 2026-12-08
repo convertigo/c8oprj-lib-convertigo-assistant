@@ -200,7 +200,7 @@ test('the thinking bubble gets the last lines of the reasoning streaming now, wi
   assert.equal(b.liveReasoning(state), null);
 });
 
-const METHODS = ['stepReasoning', 'reasoningGist', 'isReasoningOpenByDefault', 'isLatestReasoningStep', 'toggleReasoningFull', 'getAgentRunView', 'getAgentSandboxView',
+const METHODS = ['stepReasoning', 'reasoningGist', 'toggleReasoningFull', 'getAgentRunView', 'getAgentSandboxView',
   'agentSandboxText', 'agentLayoutText', 'agentUiLanguage', 'worklogTrim', 'formatAgentDuration'];
 const pageAst = ts.createSourceFile('page.ts', pageClass(), ts.ScriptTarget.Latest, true);
 const members = pageAst.statements[0].members.filter(m => m.name && METHODS.includes(m.name.getText(pageAst)));
@@ -280,83 +280,17 @@ test('"show all" reads the whole text of a long reasoning once, then switches ba
   assert.equal(p.stepReasoning(missing).more, 'Texte complet indisponible, réessayer');
 });
 
-function turnSteps() {
-  const first = { type: 'narrative', reasoning: { head: 'a', tail: '', chars: 1, omitted: 0, ms: 0 } };
-  const plain = { type: 'narrative', text: 'no reasoning' };
-  const last = { type: 'tool', calls: [{ reasoning: { head: 'b', tail: '', chars: 1, omitted: 0, ms: 0 } }] };
-  return { first, plain, last, item: { writing: true, progressNow: 1, progressItems: [first, plain, last, { type: 'narrative', text: 'after' }] } };
-}
-
-// What Angular does with [open]="isReasoningOpenByDefault(item, step)": it sets the property of the <details> only when
-// the value of the binding changes, so what the user did on a block stays until then.
-function render(p, item, dom) {
-  for (const step of item.progressItems) {
-    const value = p.isReasoningOpenByDefault(item, step);
-    const node = dom.get(step);
-    if (!node) {
-      dom.set(step, { open: value, bound: value });
-    } else if (node.bound !== value) {
-      node.bound = value;
-      node.open = value;
-    }
-  }
-  return dom;
-}
-
-test('while a turn runs, its latest reasoning is the one open by default', () => {
+test('every reasoning block is one folded line, during the turn too: no [open] binding, the user opens it', () => {
+  const yaml = read('_c8oProject/mobilePages/Page.yaml');
+  const node = yaml.indexOf('↓Reasoning [ngx.components.UIDynamicElement-1792530000003]: ');
+  assert.ok(node > 0);
+  const block = yaml.substring(node, yaml.indexOf('↓Summary [', node));
+  assert.match(block, /tagName: details\n/);
+  assert.doesNotMatch(block, /\[open\]/, 'nothing opens a reasoning by itself, while the turn runs or after');
+  assert.doesNotMatch(yaml, /isReasoningOpenByDefault|isLatestReasoningStep/);
   const p = page('fr');
-  const { first, plain, last, item } = turnSteps();
-  assert.equal(p.isReasoningOpenByDefault(item, last), true);
-  assert.equal(p.isReasoningOpenByDefault(item, first), false);
-  assert.equal(p.isReasoningOpenByDefault(item, plain), false);
-  const next = { type: 'reasoning', reasoning: { head: 'c', tail: '', chars: 1, omitted: 0, ms: 0 } };
-  item.progressItems = item.progressItems.concat([next]);
-  item.progressNow = 2;
-  assert.equal(p.isReasoningOpenByDefault(item, last), false, 'a newer reasoning folds the previous one');
-  assert.equal(p.isReasoningOpenByDefault(item, next), true);
-});
-
-test('when the turn ends every reasoning folds, the latest one included, and a turn read again from the history too', () => {
-  const p = page('fr');
-  const { first, last, item } = turnSteps();
-  assert.equal(p.isReasoningOpenByDefault(item, last), true);
-  item.writing = false;
-  item.progressNow = 3;
-  assert.equal(p.isReasoningOpenByDefault(item, last), false, 'the final answer is not read under an open reasoning');
-  assert.equal(p.isReasoningOpenByDefault(item, first), false);
-  assert.equal(p.isLatestReasoningStep(item, last), true, 'still the latest one, only folded');
-  const history = { type: 'assistant', progressItems: turnSteps().item.progressItems };
-  assert.deepEqual(history.progressItems.map(step => p.isReasoningOpenByDefault(history, step)), [false, false, false, false],
-    'a conversation opened again: no run writes, every block folded');
-  assert.equal(p.isReasoningOpenByDefault(null, last), false);
-});
-
-test('a block the user opened or closed keeps that state, during the turn and once it is over', () => {
-  const p = page('fr');
-  const { first, last, item } = turnSteps();
-  const dom = render(p, item, new Map());
-  assert.equal(dom.get(first).open, false);
-  assert.equal(dom.get(last).open, true);
-  dom.get(first).open = true;
-  item.progressNow = 2;
-  render(p, item, dom);
-  assert.equal(dom.get(first).open, true, 'an older block the user opened stays open while the turn goes on');
-  item.writing = false;
-  render(p, item, dom);
-  assert.equal(dom.get(last).open, false, 'the latest folds when the turn ends');
-  assert.equal(dom.get(first).open, true, 'the block the user opened stays open under the final answer');
-  dom.get(last).open = true;
-  dom.get(first).open = false;
-  item.progressNow = 3;
-  render(p, item, dom);
-  assert.equal(dom.get(last).open, true, 'opened after the turn: nothing folds it again');
-  assert.equal(dom.get(first).open, false, 'closed after the turn: nothing opens it again');
-  const running = turnSteps();
-  const live = render(p, running.item, new Map());
-  live.get(running.last).open = false;
-  running.item.writing = false;
-  render(p, running.item, live);
-  assert.equal(live.get(running.last).open, false, 'a latest block the user closed while the turn ran stays closed');
+  const view = p.stepReasoning({ type: 'tool', calls: [{ reasoning: { head: 'The user wants the sequences listed. Then read four of them.', tail: '', chars: 1500, omitted: 0, ms: 6000 } }] });
+  assert.equal(view.label + ' — ' + view.gist, 'Réflexion · 6 s — The user wants the sequences listed…', 'the folded line: duration and first sentence');
 });
 
 test('while the model reasons, the bubble shows it and the dock keeps the plan: nothing shows it twice', () => {
@@ -379,14 +313,13 @@ test('while the model reasons, the bubble shows it and the dock keeps the plan: 
   assert.equal(view.dockLine, view.planLine);
 });
 
-test('the page wires the bubble, the open latest reasoning, the bulb line and "show all"; every text in four languages', () => {
+test('the page wires the short bubble, the folded reasoning line and "show all"; every text in four languages', () => {
   const yaml = read('_c8oProject/mobilePages/Page.yaml');
   assert.match(yaml, /MobileSmartSourceType: 'script:''agent-live'' \+ \(this\.getAgentRunView\(\)\.thought \|\| this\.getAgentRunView\(\)\.subagent \? '' is-thinking'' : ''''\)/);
   assert.match(yaml, /↓HasThought \[[^\]]+\]: \n[^\n]*\n {20}directiveName: If\n[\s\S]{0,260}script:this\.getAgentRunView\(\)\.thought\n {20}↓Thought /);
-  assert.match(yaml, /attrName: '\[open\]'\n[\s\S]{0,400}script:this\.isReasoningOpenByDefault\(item, step\)\n {24}↓Summary /);
   assert.match(yaml, /"IconName":"plain:bulb-outline"/);
   assert.match(yaml, /page\.toggleReasoningFull\(props\.stack\.root\.scope\.step\);/);
-  assert.match(yaml, /\.agent-live-thought \{[^}]*font-style: italic;[^}]*max-height: 114px;/);
+  assert.match(yaml, /\.agent-live-thought \{[^}]*font-style: italic;[^}]*max-height: 38px;/, 'two lines of the reasoning at most in the live card');
   assert.match(yaml, /attrName: '\[innerText\]'\n[\s\S]{0,300}script:this\.getAgentRunView\(\)\.thought\n/, 'line breaks as br, no template white space');
   assert.match(yaml, /@media \(prefers-reduced-motion: reduce\) \{ \.agent-live\.is-thinking \{ animation: none; \} \}/);
   assert.match(yaml, /\.agent-worklog-reasoning-body \{[^}]*color: var\(--modern-text, #0f172a\);[^}]*max-height: min\(60vh, 480px\);/);

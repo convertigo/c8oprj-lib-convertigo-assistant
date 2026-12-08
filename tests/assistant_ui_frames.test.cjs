@@ -34,7 +34,7 @@ test('settings: separators inside the padding, the model refresh on its title li
 
 test('other surfaces: the home card list, the tool cards and the code blocks keep one frame', () => {
   assert.match(page, /\.agent-start-card \.agent-conversations-panel:not\(\.agent-config-surface\) \{\n\s+background: transparent;\n\s+border-radius: 0;/);
-  assert.match(page, /\.agent-worklog-tool > \.agent-worklog-tool-body \{ border-left: 0; border-top: 1px solid/);
+  assert.match(page, /\.agent-worklog-tool > \.agent-worklog-tool-body \{ border-left: 1px solid [^;]+; border-top: 0;/);
   assert.match(mdReader, /markdown pre\[class\*="language-"\] > code\[class\*="language-"\],\n\s+:host ::ng-deep markdown pre > code \{\n\s+background: transparent !important;\n\s+background-image: none !important;\n\s+border: 0 !important;\n\s+border-radius: 0 !important;\n\s+box-shadow: none !important;\n\s+padding: 0 !important;/);
   assert.match(mdReader, /markdown \.markdown-clipboard-button \{[^}]*position: static !important;/);
   for (const scope of [':root.force-light', 'html.force-light', 'body.force-light', '.force-light', 'html:not(.force-dark)']) {
