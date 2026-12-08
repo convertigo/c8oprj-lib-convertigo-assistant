@@ -8571,7 +8571,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     var params = { handle: state.handle, requestId: requestId };
     if (waiting.kind === "question") {
       params.action = trim(options.action).toLowerCase() || "decline";
-      params.content = typeof options.content === "string" ? options.content : JSON.stringify(options.content || null);
+      // the answers as JSON text: a sequence variable comes as a java.lang.String, an object from a direct call
+      params.content = options.content == null ? "" : (Object.prototype.toString.call(options.content) === "[object Object]" || Array.isArray(options.content) ? JSON.stringify(options.content) : String(options.content));
     } else {
       params.optionId = trim(options.optionId);
     }
@@ -8876,9 +8877,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       if (status === "failed") {
         view.error = trim(typeof output === "string" ? output : (output.message || output.error || toolViewString(output))).substring(0, 500);
       } else if (view.kind === "shell") {
-        var stdout = output.output != null ? output.output : output.stdout;
-        setToolViewText(view, "output", toolViewString(stdout));
-        if (output.output == null && output.stderr != null && trim(output.stderr).length) {
+        // Vibe's shell result: output (both streams in arrival order) when it is there, else stdout, and stderr apart.
+        var combined = output.output != null && trim(toolViewString(output.output)).length > 0;
+        setToolViewText(view, "output", toolViewString(combined ? output.output : output.stdout));
+        if (!combined && output.stderr != null && trim(toolViewString(output.stderr)).length) {
           setToolViewText(view, "stderr", toolViewString(output.stderr), 2000);
         }
         if (output.exitCode != null || output.returncode != null || output.exit_code != null) {

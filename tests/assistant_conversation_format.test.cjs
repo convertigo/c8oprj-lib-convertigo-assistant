@@ -126,6 +126,17 @@ test('a Vibe command streams its output, then keeps the whole output of its resu
   assert.equal(view.streaming, undefined, 'a settled call no longer streams');
 });
 
+test('a Vibe command that wrote only to stderr shows it, as Vibe 3.1 sends output as an empty string', () => {
+  const c = client();
+  const view = c.toolCallView({}, { update: { toolCallId: 's', rawInput: { command: 'sed -i x f' }, _meta: { tool_name: 'bash', effect_kind: 'shell' },
+    rawOutput: { stdout: '', stderr: 'sed: 1: command c expects \\ followed by text\n', output: '', truncated: false } } }, null, 'completed');
+  assert.equal(view.output, undefined);
+  assert.equal(view.stderr, 'sed: 1: command c expects \\ followed by text');
+  const both = c.toolCallView({}, { update: { toolCallId: 't', rawInput: { command: 'cat f' }, _meta: { tool_name: 'bash', effect_kind: 'shell' },
+    rawOutput: { stdout: 'un\nDEUX\n', stderr: '', output: '', truncated: false } } }, null, 'completed');
+  assert.equal(both.output, 'un\nDEUX');
+});
+
 test('reads, edits, writes, searches and MCP calls of Vibe give their typed view', () => {
   const c = client();
   const read = c.toolCallView({}, { update: { toolCallId: 'r', rawInput: { filePath: '/w/p/pca.js' }, _meta: { tool_name: 'read_file', effect_kind: 'file_read' },
