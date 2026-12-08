@@ -10835,6 +10835,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       skillProfile: state.skillProfile || options.skillProfile || options.agentProfile || "",
       assistantContext: state.assistantContext || options.assistantContext || "",
       assistantSurface: state.assistantSurface || options.assistantSurface || "",
+      // The conversation's edit profile, as agentStartPayload: once its project's viewer runs, this setup writes the
+      // conversation's home again before each message, and without the profile a yaml conversation loses its c8o
+      // under the running Vibe.
+      editProfile: effectiveEditProfile(state.editProfile),
       mcpEndpoint: state.mcpEndpoint,
       model: state.model || "",
       mcpSkillsSourceDir: trim(options.mcpSkillsSourceDir || options.skillsSourceDir || options.convertigoMcpDir),

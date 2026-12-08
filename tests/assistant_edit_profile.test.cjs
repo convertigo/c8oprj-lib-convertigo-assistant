@@ -1,8 +1,8 @@
 // The edit profile of a Studio conversation, for the A/B of the surfaces an agent changes a project with: "/profil yaml"
 // (the project's YAML files, no MCP edit tool), "/profil html" (the generated NGX files, imported back), "/profil mcp"
 // (the default). The page sends the asked profile with the next messages until the server has it; the server keeps it in
-// the conversation record, passes it to the Bridge at each Vibe start and says it in the turn's prompt. The Bridge and
-// the MCP apply it (lib_ConvertigoAgentBridge tests/edit_profile.test.js, lib_ConvertigoMCP
+// the conversation record, passes it to the Bridge at each Vibe setup and start and says it in the turn's prompt. The
+// Bridge and the MCP apply it (lib_ConvertigoAgentBridge tests/edit_profile.test.js, lib_ConvertigoMCP
 // tests/scripts/validate_edit_profile.cjs). Without a profile nothing changes.
 // node --test tests/assistant_edit_profile.test.cjs
 const { test } = require('node:test');
@@ -22,7 +22,7 @@ const javaProxy = new Proxy(function () {}, {
 function serverApi() {
   const sandbox = { Packages: javaProxy, context: javaProxy, request: javaProxy, log: javaProxy, C8O: {}, java: javaProxy };
   let source = fs.readFileSync(path.join(root, 'js/agent_bridge_client.js'), 'utf8');
-  source = source.replace(/\}\(\)\);\s*$/, 'C8O.assistantAgentBridge._editProfileTest = { normalizeEditProfile, editProfileApplies, effectiveEditProfile, availableEditProfiles, agentStartPayload, buildSequencePrompt, EDIT_PROFILE_PROMPT_LINES, setHtml: function (v) { htmlEditProfileCache = v; } };}());');
+  source = source.replace(/\}\(\)\);\s*$/, 'C8O.assistantAgentBridge._editProfileTest = { normalizeEditProfile, editProfileApplies, effectiveEditProfile, availableEditProfiles, agentStartPayload, agentSetupPayload, buildSequencePrompt, EDIT_PROFILE_PROMPT_LINES, setHtml: function (v) { htmlEditProfileCache = v; } };}());');
   vm.runInNewContext(source, sandbox, { filename: 'agent_bridge_client.js' });
   return sandbox.C8O.assistantAgentBridge._editProfileTest;
 }
@@ -62,6 +62,24 @@ test('the Vibe start passes the conversation profile to the Bridge, "" by defaul
   api.setHtml(true);
   assert.deepEqual(Array.from(api.availableEditProfiles()), ['yaml', 'html']);
   assert.equal(api.effectiveEditProfile('html'), 'html');
+  api.setHtml(null);
+});
+
+// The setup before each message (Vibe is not resident) writes the home it resolves again, the conversation's own once
+// its project's viewer runs: without the profile, the default one under the running process, its c8o removed.
+test('the Vibe setup passes the conversation profile too, as the start', () => {
+  api.setHtml(true);
+  const options = { userId: 'studio', playwrightCdpEndpoint: 'http://127.0.0.1:41234' };
+  const yaml = api.agentSetupPayload(studioState({ editProfile: 'yaml' }), options, false);
+  assert.equal(yaml.vibeHomeScope, 'conversation', 'the viewer of the project gives the setup the conversation home');
+  assert.equal(yaml.configure, 'true');
+  assert.equal(yaml.editProfile, 'yaml');
+  assert.equal(api.agentSetupPayload(studioState({ editProfile: 'html' }), options, false).editProfile, 'html');
+  assert.equal(api.agentSetupPayload(studioState(), options, false).editProfile, '');
+  assert.equal(api.agentSetupPayload(studioState({ editProfile: 'nonsense' }), options, false).editProfile, '');
+  api.setHtml(false);
+  assert.equal(api.agentSetupPayload(studioState({ editProfile: 'html' }), options, false).editProfile, '');
+  assert.equal(api.agentSetupPayload(studioState({ editProfile: 'yaml' }), options, false).editProfile, 'yaml');
   api.setHtml(null);
 });
 
