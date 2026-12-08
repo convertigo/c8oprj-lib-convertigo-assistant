@@ -6579,7 +6579,12 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   // Vibe plan (from the agent's todo tool), usage and slash commands are kept in the state, so
   // the page can show the task list, the context gauge and the "/" menu.
   function rememberAgentPlan(state, data) {
-    var update = (data && data.update) || {};
+    // Codex's plan-mode "plan" item comes as plan/update with its text and no entries: it is not a task list, and it
+    // emptied the panel's plan. Only an update that carries entries (possibly none) replaces the plan.
+    if (!data || !data.update || data.update.entries == null) {
+      return;
+    }
+    var update = data.update;
     var entries = update.entries || [];
     var plan = [];
     for (var i = 0; i < entries.length && plan.length < 50; i++) {
@@ -6902,7 +6907,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       groupKey: event.groupKey || "",
       at: event.at || 0,
       completedAt: event.completedAt || 0,
-      reasoning: event.reasoning || undefined
+      reasoning: event.reasoning || undefined,
+      // The structured view of a tool call, saved once the call is settled: a running command streams its output, and
+      // each delta saved again would grow the run's history with copies.
+      view: event.view && event.type === "tool" && /^(completed|failed|error)$/.test(event.status || "") ? event.view : undefined
     };
   }
 
@@ -7452,6 +7460,29 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
 
   // The texts of a progress event (its card, its details, its arguments, its key) and of the reasoning it holds.
   // detect: look for secrets in it; otherwise only those already known are masked. True when it changed.
+  function maskToolViewStrings(value, mask, depth) {
+    var changed = false;
+    if (!value || typeof value !== "object" || depth > 4) {
+      return false;
+    }
+    for (var key in value) {
+      if (!Object.prototype.hasOwnProperty.call(value, key)) {
+        continue;
+      }
+      var item = value[key];
+      if (typeof item === "string" && item.length) {
+        var masked = mask(item);
+        if (masked !== item) {
+          value[key] = masked;
+          changed = true;
+        }
+      } else if (item && typeof item === "object" && maskToolViewStrings(item, mask, depth + 1)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   function maskSecretFields(state, event, detect) {
     if (!event || typeof event !== "object") {
       return false;
@@ -7470,6 +7501,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
           changed = true;
         }
       }
+    }
+    // The structured view of a tool call (command, arguments, output, diffs) is masked like its preview.
+    if (event.view && typeof event.view === "object" && maskToolViewStrings(event.view, mask, 0)) {
+      changed = true;
     }
     var reasoning = event.reasoning;
     if (reasoning && typeof reasoning === "object") {
@@ -7584,9 +7619,57 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     maskStateSecrets(state, false);
     return {
       log: maskSecretText(state, shown.log, isTerminalStatus(state.status) ? "" : "stream"),
-      events: shown.events,
+      events: panelToolViews(shown.events),
       phase: maskSecretText(state, shown.phase)
     };
+  }
+
+  // Each read gives the panel the turn's last 80 events: past 300 KB of tool views, the oldest go without their output
+  // and diffs (light), which the panel keeps from the reads that brought them.
+  var PANEL_TOOL_VIEWS_MAX = 300000;
+  var TOOL_VIEW_HEAVY_FIELDS = ["output", "stderr", "diffs", "patches", "answer", "sources", "args"];
+
+  function panelToolViews(events) {
+    var list = events || [];
+    var sizes = [];
+    var total = 0;
+    for (var i = 0; i < list.length; i++) {
+      var size = 0;
+      if (list[i] && list[i].view) {
+        try {
+          size = JSON.stringify(list[i].view).length;
+        } catch (_ignoreViewSize) {}
+      }
+      sizes.push(size);
+      total += size;
+    }
+    if (total <= PANEL_TOOL_VIEWS_MAX) {
+      return list;
+    }
+    var out = [];
+    for (var j = 0; j < list.length; j++) {
+      var event = list[j];
+      if (total > PANEL_TOOL_VIEWS_MAX && event && event.view && sizes[j] > 2000) {
+        var copy = {};
+        for (var key in event) {
+          if (Object.prototype.hasOwnProperty.call(event, key)) {
+            copy[key] = event[key];
+          }
+        }
+        var light = {};
+        for (var field in event.view) {
+          if (Object.prototype.hasOwnProperty.call(event.view, field) && TOOL_VIEW_HEAVY_FIELDS.indexOf(field) === -1) {
+            light[field] = event.view[field];
+          }
+        }
+        light.light = true;
+        copy.view = light;
+        total -= sizes[j];
+        event = copy;
+      }
+      out.push(event);
+    }
+    return out;
   }
 
   function panelLiveReasoning(state) {
@@ -7687,6 +7770,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         existing.input = trim(item.input || existing.input || "");
         existing.toolName = trim(item.toolName || existing.toolName || "");
         existing.groupKey = trim(item.groupKey || existing.groupKey || "");
+        if (item.view && typeof item.view === "object") {
+          existing.view = item.view;
+        }
         existing.current = item.current === true;
         existing.updatedAt = now();
         if (item.reasoning && !existing.reasoning) {
@@ -7722,6 +7808,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       callId: trim(item.callId || ""),
       toolName: trim(item.toolName || ""),
       groupKey: trim(item.groupKey || ""),
+      view: item.view && typeof item.view === "object" ? item.view : undefined,
       current: item.current === true,
       secretsMasked: true,
       at: now(),
@@ -8393,6 +8480,551 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return eventKeyForText("tool", title || "tool");
   }
 
+  // The structured view of a tool call: what a Vibe-style row ("Ran npm test", "Edited pca.js +12 −3") and its folded
+  // body need (kind, command, files, arguments, output with its lines, diffs, exit code), read from the agent's own
+  // event (the Vibe ACP update, the Codex item, the Claude input) and bounded, so the panel no longer guesses the kind
+  // from a title nor reads a 1,800-character flattened preview. Vibe's terminal UI (Apache-2.0) words its rows from the
+  // same typed input and output.
+  var TOOL_VIEW_HEAD_LINES = 40;
+  var TOOL_VIEW_TAIL_LINES = 80;
+  var TOOL_VIEW_OUTPUT_MAX = 6000;
+  var TOOL_VIEW_TEXT_MAX = 4000;
+  var TOOL_VIEW_DIFF_MAX = 8000;
+  var TOOL_VIEW_ARGS_MAX = 2000;
+  var TOOL_VIEW_EFFECT_KINDS = {
+    shell: "shell", process: "shell", file_read: "read", file_edit: "edit", file_write: "write", file_search: "search",
+    web_search: "web_search", web_fetch: "web_fetch", todo: "todo", skill: "skill", subagent: "subagent", user_question: "question"
+  };
+
+  function toolViewString(value) {
+    if (value === null || typeof value === "undefined") {
+      return "";
+    }
+    if (typeof value === "string") {
+      return value;
+    }
+    if (typeof value === "number" || typeof value === "boolean") {
+      return String(value);
+    }
+    try {
+      return JSON.stringify(value, null, 2);
+    } catch (_ignoreViewStringify) {
+      return String(value);
+    }
+  }
+
+  // Terminal output as a page can show it (Vibe's clean_output): a line redrawn with \r keeps its last write, escape
+  // sequences and control bytes go, tabs and newlines stay.
+  function cleanToolOutput(text) {
+    var lines = String(text == null ? "" : text).replace(/\r\n/g, "\n").split("\n");
+    for (var i = 0; i < lines.length; i++) {
+      var parts = lines[i].split("\r");
+      lines[i] = parts[parts.length - 1];
+    }
+    return lines.join("\n")
+      .replace(/\u001b\][^\u0007\u001b]*(\u0007|\u001b\\)/g, "")
+      .replace(/\u001b\[[0-9;?]*[ -\/]*[@-~]/g, "")
+      .replace(/\u001b[@-_]/g, "")
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+  }
+
+  // The first 40 and last 80 lines of an output, 6,000 characters at most, and how many lines were left out.
+  function boundedToolText(text, maxChars) {
+    var max = maxChars || TOOL_VIEW_OUTPUT_MAX;
+    var clean = cleanToolOutput(text).replace(/\s+$/, "");
+    var lines = clean.split("\n");
+    var omitted = 0;
+    if (lines.length > TOOL_VIEW_HEAD_LINES + TOOL_VIEW_TAIL_LINES) {
+      omitted = lines.length - TOOL_VIEW_HEAD_LINES - TOOL_VIEW_TAIL_LINES;
+      lines = lines.slice(0, TOOL_VIEW_HEAD_LINES).concat(["…"], lines.slice(lines.length - TOOL_VIEW_TAIL_LINES));
+    }
+    var out = lines.join("\n");
+    if (out.length > max) {
+      var head = Math.floor(max / 3);
+      var dropped = out.substring(head, out.length - (max - head)).split("\n").length - 1;
+      omitted += dropped;
+      out = out.substring(0, head) + "\n…\n" + out.substring(out.length - (max - head));
+    }
+    return { text: out, omitted: omitted };
+  }
+
+  function setToolViewText(view, field, text, maxChars) {
+    var bounded = boundedToolText(text, maxChars);
+    if (bounded.text.length) {
+      view[field] = bounded.text;
+      if (bounded.omitted) {
+        view[field + "Omitted"] = bounded.omitted;
+      }
+    }
+  }
+
+  // Arguments as a small object: strings cut at 300 characters, at most 12 items per list, 3 levels, images left out.
+  function compactToolArgs(value, depth) {
+    if (value === null || typeof value === "undefined") {
+      return value;
+    }
+    if (typeof value === "string") {
+      if (/^data:[^;]+;base64,/.test(value)) {
+        return "[…]";
+      }
+      return value.length > 300 ? value.substring(0, 299) + "…" : value;
+    }
+    if (typeof value !== "object") {
+      return value;
+    }
+    if ((depth || 0) >= 3) {
+      return Array.isArray(value) ? "[" + value.length + "]" : "{…}";
+    }
+    if (Array.isArray(value)) {
+      var list = [];
+      for (var i = 0; i < value.length && i < 12; i++) {
+        list.push(compactToolArgs(value[i], (depth || 0) + 1));
+      }
+      if (value.length > 12) {
+        list.push("… " + (value.length - 12));
+      }
+      return list;
+    }
+    var copy = {};
+    for (var key in value) {
+      if (Object.prototype.hasOwnProperty.call(value, key)) {
+        copy[key] = /^(base64|data|image)$/i.test(key) && typeof value[key] === "string" && value[key].length > 200 ? "[…]" : compactToolArgs(value[key], (depth || 0) + 1);
+      }
+    }
+    return copy;
+  }
+
+  function setToolViewArgs(view, value) {
+    if (typeof value === "string") {
+      try {
+        value = JSON.parse(value);
+      } catch (_notJsonArgs) {}
+    }
+    if (value === null || typeof value === "undefined" || value === "") {
+      return;
+    }
+    var args = compactToolArgs(value, 0);
+    var text = "";
+    try {
+      text = JSON.stringify(args);
+    } catch (_ignoreArgsStringify) {
+      return;
+    }
+    if (text === "{}" || text === "[]") {
+      return;
+    }
+    if (text.length > TOOL_VIEW_ARGS_MAX && args && typeof args === "object" && !Array.isArray(args)) {
+      var keys = {};
+      for (var key in args) {
+        if (Object.prototype.hasOwnProperty.call(args, key)) {
+          keys[key] = typeof args[key] === "string" ? compactToolArgs(args[key].substring(0, 80), 2) : "…";
+        }
+      }
+      args = keys;
+    }
+    view.args = args;
+  }
+
+  // The changes of an edit, 8,000 characters in all: each side cut at 4,000 (marked), the line it starts at when known.
+  function pushToolViewDiff(view, path, oldText, newText, startLine) {
+    var before = oldText == null ? "" : String(oldText);
+    var after = newText == null ? "" : String(newText);
+    if (!before.length && !after.length) {
+      return;
+    }
+    view.diffs = view.diffs || [];
+    var used = 0;
+    for (var i = 0; i < view.diffs.length; i++) {
+      used += (view.diffs[i].oldText || "").length + (view.diffs[i].newText || "").length;
+    }
+    if (used >= TOOL_VIEW_DIFF_MAX || view.diffs.length >= 20) {
+      view.diffsOmitted = (view.diffsOmitted || 0) + 1;
+      return;
+    }
+    var diff = { path: String(path || view.path || "") };
+    var cut = false;
+    if (before.length > TOOL_VIEW_TEXT_MAX) {
+      before = before.substring(0, TOOL_VIEW_TEXT_MAX);
+      cut = true;
+    }
+    if (after.length > TOOL_VIEW_TEXT_MAX) {
+      after = after.substring(0, TOOL_VIEW_TEXT_MAX);
+      cut = true;
+    }
+    diff.oldText = before;
+    diff.newText = after;
+    if (startLine && Number(startLine) > 0) {
+      diff.startLine = Number(startLine);
+    }
+    if (cut) {
+      diff.truncated = true;
+    }
+    view.diffs.push(diff);
+  }
+
+  // "mcp_Convertigo.databaseobject_tree_get", "Convertigo.databaseobject-tree-get", "mcp__convertigo__project-list":
+  // the MCP server and tool of a call, or null.
+  function toolViewMcpName(name) {
+    var text = trim(name);
+    var match = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/.exec(text) || /^mcp_([^.]+)\.(.+)$/.exec(text) || /^([A-Za-z][\w-]*)\.([\w.-]+)$/.exec(text);
+    if (!match) {
+      return null;
+    }
+    return { server: match[1], tool: match[2] };
+  }
+
+  function toolViewMcpOutput(view, output) {
+    if (output === null || typeof output === "undefined" || output === "") {
+      return;
+    }
+    if (typeof output === "object" && !Array.isArray(output) && (output.code != null || output.message != null) && output.content == null && output.structuredContent == null) {
+      view.error = trim(output.message || output.code);
+      return;
+    }
+    var text = "";
+    if (output && typeof output === "object" && Array.isArray(output.content)) {
+      var parts = [];
+      for (var i = 0; i < output.content.length; i++) {
+        var part = output.content[i];
+        if (part && part.type === "text" && part.text != null) {
+          parts.push(String(part.text));
+        }
+      }
+      text = parts.join("\n");
+      if (output.isError === true && text.length) {
+        view.error = text.split("\n")[0].substring(0, 500);
+      }
+    }
+    if (!text.length) {
+      text = toolViewString(output && typeof output === "object" && output.structuredContent != null ? output.structuredContent : output);
+    }
+    var trimmed = trim(text);
+    if (trimmed.charAt(0) === "{" || trimmed.charAt(0) === "[") {
+      try {
+        text = JSON.stringify(JSON.parse(trimmed), null, 2);
+        view.json = true;
+      } catch (_notJsonOutput) {}
+    }
+    setToolViewText(view, "output", text);
+  }
+
+  function vibeToolView(update, previous, status) {
+    var meta = update._meta || update.field_meta || {};
+    var effect = trim(meta.effect_kind);
+    var toolName = trim(meta.tool_name || "");
+    var title = trim(update.title);
+    var input = update.rawInput != null ? update.rawInput : update.raw_input;
+    if (typeof input === "string") {
+      try {
+        input = JSON.parse(input);
+      } catch (_notJsonVibeInput) {}
+    }
+    input = input && typeof input === "object" ? input : null;
+    var output = update.rawOutput != null ? update.rawOutput : update.raw_output;
+    var view = { kind: TOOL_VIEW_EFFECT_KINDS[effect] || "", tool: toolName || title };
+    var mcp = toolViewMcpName(toolName) || toolViewMcpName(title);
+    if (!view.kind) {
+      view.kind = mcp ? (/playwright|browser/i.test(mcp.server) ? "browser" : "mcp") : "other";
+    }
+    if (mcp && (view.kind === "mcp" || view.kind === "browser")) {
+      view.server = mcp.server;
+      view.tool = mcp.tool;
+    }
+    var content = update.content && update.content.length != null ? update.content : [];
+    var deltas = [];
+    for (var i = 0; i < content.length; i++) {
+      var block = content[i] || {};
+      if (block.type === "diff") {
+        pushToolViewDiff(view, block.path, block.oldText != null ? block.oldText : block.old_text, block.newText != null ? block.newText : block.new_text, 0);
+      } else if (block.type === "content" && block.content && block.content.type === "text" && block.content.text != null) {
+        deltas.push(String(block.content.text));
+      }
+    }
+    var inputPath = input ? trim(input.filePath || input.file_path || input.path || "") : "";
+    if (inputPath.length) {
+      view.path = inputPath;
+    }
+    var locations = update.locations && update.locations.length != null ? update.locations : [];
+    if (!view.path && locations.length && locations[0] && locations[0].path && view.kind !== "web_search" && view.kind !== "web_fetch") {
+      view.path = trim(locations[0].path);
+    }
+    if (view.kind === "shell") {
+      view.command = trim(input && (input.command != null ? (Array.isArray(input.command) ? input.command.join(" ") : input.command) : input.cmd));
+    } else if (view.kind === "search") {
+      view.pattern = trim(input && (input.pattern || input.query));
+    } else if (view.kind === "web_search") {
+      view.query = trim(input && input.query);
+    } else if (view.kind === "web_fetch") {
+      view.url = trim(input && input.url);
+    } else if (view.kind === "skill") {
+      view.name = trim(input && input.name);
+    } else if (view.kind === "subagent") {
+      view.task = trim(input && input.task).substring(0, 300);
+      view.agent = trim(input && input.agent);
+    } else if (view.kind === "todo") {
+      view.items = input && input.todos && input.todos.length != null ? input.todos.length : 0;
+    } else if (view.kind !== "read" && view.kind !== "edit" && view.kind !== "write") {
+      setToolViewArgs(view, input);
+    }
+    var done = status === "completed" || status === "failed";
+    if (output != null && output !== "") {
+      if (status === "failed") {
+        view.error = trim(typeof output === "string" ? output : (output.message || output.error || toolViewString(output))).substring(0, 500);
+      } else if (view.kind === "shell") {
+        var stdout = output.output != null ? output.output : output.stdout;
+        setToolViewText(view, "output", toolViewString(stdout));
+        if (output.output == null && output.stderr != null && trim(output.stderr).length) {
+          setToolViewText(view, "stderr", toolViewString(output.stderr), 2000);
+        }
+        if (output.exitCode != null || output.returncode != null || output.exit_code != null) {
+          view.exitCode = Number(output.exitCode != null ? output.exitCode : (output.returncode != null ? output.returncode : output.exit_code));
+        }
+      } else if (view.kind === "read") {
+        view.path = trim(output.filePath || view.path || "");
+        if (output.numLines != null) {
+          view.lines = Number(output.numLines);
+        }
+        if (output.startLine != null) {
+          view.startLine = Number(output.startLine);
+        }
+        setToolViewText(view, "output", toolViewString(output.content).replace(/^[ \t]*\d+(→|\t)/gm, ""));
+      } else if (view.kind === "write") {
+        view.path = trim(output.filePath || view.path || "");
+        view.created = output.fileExisted === false;
+        if (output.fileExisted !== false && output.previousContent != null) {
+          view.diffs = [];
+          pushToolViewDiff(view, view.path, output.previousContent, output.content, 1);
+        }
+      } else if (view.kind === "edit") {
+        var occurrences = output.occurrences && output.occurrences.length != null ? output.occurrences : [];
+        if (occurrences.length) {
+          view.diffs = [];
+          for (var o = 0; o < occurrences.length; o++) {
+            var occurrence = occurrences[o] || {};
+            pushToolViewDiff(view, output.file || view.path, occurrence.oldText, occurrence.newText, occurrence.startLine);
+          }
+        }
+      } else if (view.kind === "search") {
+        if (output.matchCount != null) {
+          view.matches = Number(output.matchCount);
+        }
+        setToolViewText(view, "output", toolViewString(output.matches));
+      } else if (view.kind === "web_search") {
+        view.query = trim(output.query || view.query || "");
+        if (output.answer != null) {
+          view.answer = trim(output.answer).substring(0, 800);
+        }
+        var sources = output.sources && output.sources.length != null ? output.sources : [];
+        if (sources.length) {
+          view.sources = [];
+          for (var s = 0; s < sources.length && s < 8; s++) {
+            if (sources[s] && sources[s].url) {
+              view.sources.push({ title: trim(sources[s].title || sources[s].url).substring(0, 160), url: trim(sources[s].url) });
+            }
+          }
+        }
+      } else if (view.kind === "web_fetch") {
+        view.url = trim(output.url || view.url || "");
+        if (output.content != null) {
+          view.size = String(output.content).length;
+          setToolViewText(view, "output", toolViewString(output.content), 2000);
+        }
+      } else if (view.kind === "subagent") {
+        setToolViewText(view, "output", toolViewString(output.response != null ? output.response : output));
+      } else if (view.kind === "mcp" || view.kind === "browser" || view.kind === "other") {
+        toolViewMcpOutput(view, output);
+      }
+    } else if (!done && view.kind === "shell" && deltas.length) {
+      // Vibe streams a running command's output as text deltas of its updates: joined here, the newest lines kept.
+      // The kept output drops its last line break (nl remembers it), so the next delta starts on its own line.
+      var streamed = (previous && previous.output ? previous.output + (previous.nl ? "\n" : "") : "") + deltas.join("");
+      setToolViewText(view, "output", streamed);
+      view.nl = /\n$/.test(streamed);
+      view.streaming = true;
+    } else if (previous && previous.output && !done) {
+      view.output = previous.output;
+      view.nl = previous.nl === true;
+      view.streaming = previous.streaming === true;
+    }
+    if (!view.diffs && previous && previous.diffs && view.kind === "edit") {
+      view.diffs = previous.diffs;
+    }
+    return view;
+  }
+
+  function codexToolView(item, status) {
+    var type = trim(item.type);
+    var view = { kind: "other", tool: type };
+    if (/^command_?execution$/i.test(type)) {
+      view.kind = "shell";
+      view.command = trim(Array.isArray(item.command) ? item.command.join(" ") : item.command);
+      if (/^\/bin\/(ba|z)?sh -l?c /.test(view.command)) {
+        view.command = view.command.replace(/^\/bin\/(ba|z)?sh -l?c /, "").replace(/^(['"])([\s\S]*)\1$/, "$2");
+      }
+      var aggregated = item.aggregatedOutput != null ? item.aggregatedOutput : item.aggregated_output;
+      if (aggregated != null) {
+        setToolViewText(view, "output", toolViewString(aggregated));
+      }
+      var exitCode = item.exitCode != null ? item.exitCode : item.exit_code;
+      if (exitCode != null && exitCode !== "") {
+        view.exitCode = Number(exitCode);
+      }
+    } else if (/^file_?change$/i.test(type)) {
+      view.kind = "edit";
+      var changes = item.changes && item.changes.length != null ? item.changes : [];
+      view.paths = [];
+      view.patches = [];
+      var used = 0;
+      for (var i = 0; i < changes.length; i++) {
+        var change = changes[i] || {};
+        var path = trim(change.path);
+        if (path.length && view.paths.length < 10) {
+          view.paths.push(path);
+        }
+        var diff = change.diff != null ? String(change.diff) : (change.unified_diff != null ? String(change.unified_diff) : "");
+        if (diff.length && used < TOOL_VIEW_DIFF_MAX) {
+          var cut = diff.length > TOOL_VIEW_DIFF_MAX - used;
+          diff = cut ? diff.substring(0, TOOL_VIEW_DIFF_MAX - used) : diff;
+          used += diff.length;
+          view.patches.push({ path: path, change: trim(change.kind && change.kind.type ? change.kind.type : change.kind), diff: diff, truncated: cut || undefined });
+        }
+      }
+      view.path = view.paths.length ? view.paths[0] : "";
+      if (!view.patches.length) {
+        delete view.patches;
+      }
+    } else if (/^mcp_?tool_?call$/i.test(type)) {
+      view.kind = /playwright|browser/i.test(trim(item.server)) ? "browser" : "mcp";
+      view.server = trim(item.server);
+      view.tool = trim(item.tool);
+      setToolViewArgs(view, item.arguments);
+      if (item.error != null && item.error !== "") {
+        view.error = trim(typeof item.error === "string" ? item.error : (item.error.message || toolViewString(item.error))).substring(0, 500);
+      } else if (item.result != null) {
+        toolViewMcpOutput(view, item.result);
+      }
+    } else if (/^web_?search$/i.test(type)) {
+      view.kind = "web_search";
+      view.query = trim(item.query);
+    } else if (/^dynamic_?tool_?call$/i.test(type)) {
+      view.tool = trim(item.tool || item.name || type);
+      setToolViewArgs(view, item.arguments);
+    }
+    if (status === "failed" && !view.error && view.kind !== "shell") {
+      view.error = trim(item.error && item.error.message ? item.error.message : "");
+    }
+    return view;
+  }
+
+  function claudeToolView(data, status) {
+    var name = trim(data.toolName || data.name || data.title);
+    var input = data.input && typeof data.input === "object" ? data.input : {};
+    var view = { kind: "other", tool: name };
+    var mcp = /^mcp__/.test(name) ? toolViewMcpName(name) : null;
+    if (mcp) {
+      view.kind = /playwright|browser/i.test(mcp.server) ? "browser" : "mcp";
+      view.server = mcp.server;
+      view.tool = mcp.tool;
+      setToolViewArgs(view, input);
+    } else if (/^bash$/i.test(name)) {
+      view.kind = "shell";
+      view.command = trim(input.command);
+    } else if (/^(read|notebookread)$/i.test(name)) {
+      view.kind = "read";
+      view.path = trim(input.file_path || input.notebook_path || input.path);
+    } else if (/^(edit|multiedit|notebookedit)$/i.test(name)) {
+      view.kind = "edit";
+      view.path = trim(input.file_path || input.notebook_path || input.path);
+    } else if (/^write$/i.test(name)) {
+      view.kind = "write";
+      view.path = trim(input.file_path || input.path);
+    } else if (/^(grep|glob)$/i.test(name)) {
+      view.kind = "search";
+      view.pattern = trim(input.pattern);
+      view.path = trim(input.path);
+    } else if (/^websearch$/i.test(name)) {
+      view.kind = "web_search";
+      view.query = trim(input.query);
+    } else if (/^webfetch$/i.test(name)) {
+      view.kind = "web_fetch";
+      view.url = trim(input.url);
+    } else if (/^(task|agent)$/i.test(name)) {
+      view.kind = "subagent";
+      view.task = trim(input.description || input.prompt).substring(0, 300);
+      view.agent = trim(input.subagent_type);
+    } else if (/^(todowrite|taskcreate|taskupdate)$/i.test(name)) {
+      view.kind = "todo";
+    } else {
+      setToolViewArgs(view, input);
+    }
+    // The Bridge may send the changes of an edit (diffs) and the whole result; until then the 1,800-character preview.
+    var diffs = data.diffs && data.diffs.length != null ? data.diffs : [];
+    for (var i = 0; i < diffs.length; i++) {
+      var diff = diffs[i] || {};
+      pushToolViewDiff(view, diff.path || view.path, diff.oldText, diff.newText, diff.startLine);
+    }
+    var detail = data.detail != null ? String(data.detail) : "";
+    if (status === "failed" && detail.length) {
+      view.error = trim(detail).split("\n")[0].substring(0, 500);
+    } else if (detail.length && (status === "completed" || view.kind === "shell") && view.kind !== "edit" && view.kind !== "write") {
+      setToolViewText(view, "output", detail);
+    }
+    return view;
+  }
+
+  // A Codex item that failed or was declined reads "completed" in the Bridge's status: its own status and exit code say.
+  function codexItemFailed(data) {
+    var item = data && data.item;
+    if (!item || typeof item !== "object") {
+      return false;
+    }
+    var itemStatus = trim(item.status).toLowerCase();
+    var exitCode = item.exitCode != null ? item.exitCode : item.exit_code;
+    return itemStatus === "failed" || itemStatus === "declined" || (exitCode != null && exitCode !== "" && Number(exitCode) !== 0);
+  }
+
+  function toolCallView(state, data, previous, status) {
+    try {
+      var view = null;
+      if (data && data.update && typeof data.update === "object" && (data.update.toolCallId != null || data.update.rawInput != null || data.update._meta != null || data.update.title != null)) {
+        view = vibeToolView(data.update, previous, status);
+      } else if (data && data.item && typeof data.item === "object" && data.item.type != null) {
+        view = codexToolView(data.item, status);
+      } else if (data && (trim(data.provider) === "claude" || data.input != null)) {
+        view = claudeToolView(data, status);
+      }
+      if (!view) {
+        return previous || null;
+      }
+      view.v = 1;
+      // A partial update (title or output only) keeps what an earlier event of the call said.
+      if (previous && typeof previous === "object") {
+        for (var key in previous) {
+          if (Object.prototype.hasOwnProperty.call(previous, key) && (view[key] === undefined || view[key] === "" || (key === "kind" && view[key] === "other"))) {
+            view[key] = previous[key];
+          }
+        }
+      }
+      if (status === "completed" || status === "failed") {
+        delete view.streaming;
+        delete view.nl;
+      }
+      return view;
+    } catch (_ignoreToolView) {
+      return previous || null;
+    }
+  }
+
+  function existingProgressEvent(state, key) {
+    var events = state && state.progressEvents ? state.progressEvents : [];
+    for (var i = events.length - 1; i >= 0; i--) {
+      if (events[i] && events[i].key === key) {
+        return events[i];
+      }
+    }
+    return null;
+  }
+
   function appendToolEvent(state, event, data, type) {
     var rawTitle = eventToolTitle(event, data);
     var shellCommand = toolShellCommandText(event, data, rawTitle);
@@ -8409,6 +9041,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     if (type === "tool/start" && !status.length) {
       status = "running";
     }
+    if (codexItemFailed(data) && /^(completed|complete|success|succeeded)$/.test(status)) {
+      status = "failed";
+    }
     if (shellCommand.length) {
       preview = preview.length && preview !== shellCommand ? shellCommand + "\n\n" + preview : shellCommand;
     }
@@ -8416,9 +9051,13 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     if (status === "failed" || status === "error") {
       label = lang(state).toolRetry;
     }
+    var key = shellCommand.length && !toolCallId(data).length ? eventKeyForText("tool", "exec_command:" + shellCommand) : toolEventKey(data, title);
+    var previousEvent = existingProgressEvent(state, key);
+    var view = toolCallView(state, data, previousEvent ? previousEvent.view : null, status === "error" ? "failed" : (/^(complete|success|succeeded)$/.test(status) ? "completed" : status));
     markProgressEventsIdle(state);
     pushProgressEvent(state, {
-      key: shellCommand.length && !toolCallId(data).length ? eventKeyForText("tool", "exec_command:" + shellCommand) : toolEventKey(data, title),
+      key: key,
+      view: view,
       type: "tool",
       text: label,
       title: title,

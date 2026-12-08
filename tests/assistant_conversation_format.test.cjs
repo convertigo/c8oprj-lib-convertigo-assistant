@@ -90,3 +90,114 @@ test('answers highlight the usual languages and style their headings and tables'
   assert.match(md, /:host ::ng-deep markdown th \{ background: color-mix/);
   assert.match(md, /:host ::ng-deep markdown h1 \{ font-size: 1\.3em;/);
 });
+
+// ----- Lot 2: the client keeps a structured, bounded view of each tool call -----
+const { backendParts } = require('./helpers/assistant-source.cjs');
+const VIEW_PARTS = ['toolViewString', 'cleanToolOutput', 'boundedToolText', 'setToolViewText', 'compactToolArgs', 'setToolViewArgs',
+  'pushToolViewDiff', 'toolViewMcpName', 'toolViewMcpOutput', 'vibeToolView', 'codexToolView', 'claudeToolView', 'codexItemFailed',
+  'toolCallView', 'rememberAgentPlan', 'panelToolViews'];
+const VIEW_CONSTANTS = ['TOOL_VIEW_HEAD_LINES', 'TOOL_VIEW_TAIL_LINES', 'TOOL_VIEW_OUTPUT_MAX', 'TOOL_VIEW_TEXT_MAX', 'TOOL_VIEW_DIFF_MAX',
+  'TOOL_VIEW_ARGS_MAX', 'TOOL_VIEW_EFFECT_KINDS', 'PANEL_TOOL_VIEWS_MAX', 'TOOL_VIEW_HEAVY_FIELDS'];
+function client() {
+  const box = { trim: v => String(v ?? '').trim(), now: () => 1000 };
+  vm.runInNewContext(backendParts(VIEW_PARTS, VIEW_CONSTANTS), box);
+  return box;
+}
+const plain = value => JSON.parse(JSON.stringify(value));
+
+test('a Vibe command streams its output, then keeps the whole output of its result, newlines and all', () => {
+  const c = client();
+  const meta = { tool_name: 'bash', effect_kind: 'shell' };
+  let view = c.toolCallView({}, { update: { toolCallId: 't1', title: 'bash: npm test', rawInput: { command: 'npm test' }, _meta: meta,
+    content: [{ type: 'content', content: { type: 'text', text: 'line 1\n' } }] } }, null, 'in_progress');
+  view = c.toolCallView({}, { update: { toolCallId: 't1', _meta: meta, content: [{ type: 'content', content: { type: 'text', text: '\u001b[32mline 2\u001b[0m\n' } }] } }, view, 'in_progress');
+  assert.deepEqual(plain(view), { kind: 'shell', tool: 'bash', command: 'npm test', output: 'line 1\nline 2', nl: true, streaming: true, v: 1 });
+  view = c.toolCallView({}, { update: { toolCallId: 't1', _meta: meta, rawOutput: { stdout: 'ok 1\nok 2\n', stderr: 'warn\n', truncated: false },
+    content: [{ type: 'content', content: { type: 'text', text: 'Ran npm test' } }] } }, view, 'completed');
+  assert.equal(view.output, 'ok 1\nok 2');
+  assert.equal(view.stderr, 'warn');
+  assert.equal(view.command, 'npm test', 'kept from the start of the call');
+  assert.equal(view.streaming, undefined, 'a settled call no longer streams');
+});
+
+test('reads, edits, writes, searches and MCP calls of Vibe give their typed view', () => {
+  const c = client();
+  const read = c.toolCallView({}, { update: { toolCallId: 'r', rawInput: { filePath: '/w/p/pca.js' }, _meta: { tool_name: 'read_file', effect_kind: 'file_read' },
+    rawOutput: { filePath: '/w/p/pca.js', content: '     1→const a = 1;\n     2→const b = 2;', numLines: 2, startLine: 1 } } }, null, 'completed');
+  assert.deepEqual(plain(read), { kind: 'read', tool: 'read_file', path: '/w/p/pca.js', lines: 2, startLine: 1, output: 'const a = 1;\nconst b = 2;', v: 1 });
+  const edit = c.toolCallView({}, { update: { toolCallId: 'e', rawInput: { filePath: '/w/p/a.ts', oldString: 'x', newString: 'y' }, _meta: { tool_name: 'edit', effect_kind: 'file_edit' },
+    content: [{ type: 'diff', path: '/w/p/a.ts', oldText: 'x', newText: 'y' }],
+    rawOutput: { file: '/w/p/a.ts', occurrences: [{ startLine: 12, oldText: 'let x = 1;', newText: 'let x = 2;' }] } } }, null, 'completed');
+  assert.deepEqual(plain(edit.diffs), [{ path: '/w/p/a.ts', oldText: 'let x = 1;', newText: 'let x = 2;', startLine: 12 }]);
+  const write = c.toolCallView({}, { update: { toolCallId: 'w', rawInput: { filePath: '/w/p/new.md', content: '# T' }, _meta: { tool_name: 'write_file', effect_kind: 'file_write' },
+    content: [{ type: 'diff', path: '/w/p/new.md', oldText: null, newText: '# T' }], rawOutput: { filePath: '/w/p/new.md', content: '# T', fileExisted: false } } }, null, 'completed');
+  assert.equal(write.created, true);
+  assert.deepEqual(plain(write.diffs), [{ path: '/w/p/new.md', oldText: '', newText: '# T' }]);
+  const grep = c.toolCallView({}, { update: { toolCallId: 'g', rawInput: { pattern: 'useForm', path: 'src' }, _meta: { tool_name: 'grep', effect_kind: 'file_search' },
+    rawOutput: { matches: 'src/a.ts:3: useForm()', matchCount: 1 } } }, null, 'completed');
+  assert.equal(grep.pattern, 'useForm');
+  assert.equal(grep.matches, 1);
+  const web = c.toolCallView({}, { update: { toolCallId: 's', rawInput: { query: 'convertigo mcp' }, _meta: { tool_name: 'web_search', effect_kind: 'web_search' },
+    rawOutput: { query: 'convertigo mcp', answer: 'An MCP server.', sources: [{ title: 'Docs', url: 'https://docs.convertigo.com' }] } } }, null, 'completed');
+  assert.deepEqual(plain(web.sources), [{ title: 'Docs', url: 'https://docs.convertigo.com' }]);
+  const mcp = c.toolCallView({}, { update: { toolCallId: 'm', title: 'mcp_Convertigo.databaseobject_tree_get', rawInput: { target: 'App.Application.NgxApp.pg:Home' },
+    _meta: { tool_name: 'mcp_Convertigo.databaseobject_tree_get', effect_kind: 'tool' }, rawOutput: { content: [{ type: 'text', text: '{"name":"Home"}' }] } } }, null, 'completed');
+  assert.equal(mcp.kind, 'mcp');
+  assert.equal(mcp.server, 'Convertigo');
+  assert.equal(mcp.tool, 'databaseobject_tree_get');
+  assert.deepEqual(plain(mcp.args), { target: 'App.Application.NgxApp.pg:Home' });
+  assert.equal(mcp.output, '{\n  "name": "Home"\n}');
+  assert.equal(mcp.json, true);
+});
+
+test('Codex items: a command that exits non-zero failed, a file change carries its unified diffs', () => {
+  const c = client();
+  const failing = { item: { type: 'commandExecution', command: '/bin/zsh -lc "npm test"', aggregatedOutput: 'FAIL', exitCode: 1, status: 'completed' } };
+  assert.equal(c.codexItemFailed(failing), true);
+  assert.equal(c.codexItemFailed({ item: { type: 'commandExecution', exitCode: 0, status: 'completed' } }), false);
+  const shell = c.toolCallView({}, failing, null, 'failed');
+  assert.equal(shell.command, 'npm test');
+  assert.equal(shell.exitCode, 1);
+  const change = c.toolCallView({}, { item: { type: 'fileChange', changes: [{ path: 'src/a.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-a\n+b' }] } }, null, 'completed');
+  assert.deepEqual(plain(change.patches), [{ path: 'src/a.ts', change: 'update', diff: '@@ -1 +1 @@\n-a\n+b' }]);
+  assert.equal(change.path, 'src/a.ts');
+});
+
+test('Claude tools map to the same kinds; MCP tool names give their server and tool', () => {
+  const c = client();
+  assert.equal(c.toolCallView({}, { provider: 'claude', toolName: 'Bash', input: { command: 'ls' }, detail: 'a\nb' }, null, 'completed').output, 'a\nb');
+  assert.equal(c.toolCallView({}, { provider: 'claude', toolName: 'Edit', input: { file_path: '/w/x.js' } }, null, 'completed').kind, 'edit');
+  const mcp = c.toolCallView({}, { provider: 'claude', toolName: 'mcp__convertigo__project-list', input: {} }, null, 'running');
+  assert.deepEqual([mcp.kind, mcp.server, mcp.tool], ['mcp', 'convertigo', 'project-list']);
+});
+
+test('outputs keep their first 40 and last 80 lines, and say how many they left out', () => {
+  const c = client();
+  const text = Array.from({ length: 300 }, (_, i) => 'line ' + (i + 1)).join('\n');
+  const bounded = c.boundedToolText(text);
+  assert.equal(bounded.omitted, 180);
+  assert.ok(bounded.text.startsWith('line 1\n'));
+  assert.ok(bounded.text.endsWith('line 300'));
+  assert.equal(c.cleanToolOutput('50%\r100%\nok\u0007'), '100%\nok');
+});
+
+test('a Codex plan-mode text does not empty the plan; an update with entries replaces it', () => {
+  const c = client();
+  const state = { runid: 'r1', plan: { entries: [{ content: 'Step', status: 'pending', priority: '' }] } };
+  c.rememberAgentPlan(state, { provider: 'codex', text: 'Plan in prose', item: {} });
+  assert.equal(state.plan.entries.length, 1);
+  c.rememberAgentPlan(state, { update: { entries: [] } });
+  assert.equal(state.plan.entries.length, 0);
+});
+
+test('past the budget, the oldest views go without their output and diffs', () => {
+  const c = client();
+  const big = 'x'.repeat(5000);
+  const events = Array.from({ length: 80 }, (_, i) => ({ key: 'k' + i, type: 'tool', view: { kind: 'shell', command: 'c' + i, output: big } }));
+  const shown = c.panelToolViews(events);
+  assert.equal(shown[0].view.light, true);
+  assert.equal(shown[0].view.output, undefined);
+  assert.equal(shown[0].view.command, 'c0');
+  assert.equal(shown[79].view.output, big, 'the newest keep theirs');
+  assert.equal(events[0].view.output, big, 'the state itself is untouched');
+});

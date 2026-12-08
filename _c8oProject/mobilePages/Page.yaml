@@ -6341,6 +6341,62 @@ scriptContent:
         		}
         		return { messages: messages, calls: calls };
         	}
+        	public toolCallView(event) {
+        		// The structured view the client sends with a tool call (kind, command, files, arguments, output, diffs), kept per
+        		// call: a read that brings only its light form (no output, past the client''s budget) shows what an earlier read brought.
+        		var view = event && event.view && typeof event.view === "object" ? event.view : null;
+        		var key = event ? String(event.key || event.callId || "") : "";
+        		var self: any = this;
+        		if (!self.toolViewCache) {
+        			self.toolViewCache = {};
+        			self.toolViewOrder = [];
+        		}
+        		if (view && !view.light) {
+        			if (key.length) {
+        				if (!self.toolViewCache[key]) {
+        					self.toolViewOrder.push(key);
+        					if (self.toolViewOrder.length > 400) {
+        						delete self.toolViewCache[self.toolViewOrder.shift()];
+        					}
+        				}
+        				self.toolViewCache[key] = view;
+        			}
+        			return this.normalizeToolView(view);
+        		}
+        		var cached = key.length ? self.toolViewCache[key] : null;
+        		return cached ? this.normalizeToolView(cached) : (view ? this.normalizeToolView(view) : null);
+        	}
+        	public normalizeToolView(view) {
+        		// Lists of one item may come as an object and numbers as text through the engine''s JSON/XML steps.
+        		if (!view || view.normalized === true) {
+        			return view;
+        		}
+        		var list = function(value) {
+        			return Array.isArray(value) ? value : (value == null || value === "" ? [] : [value]);
+        		};
+        		["diffs", "patches", "sources", "paths"].forEach(function(field) {
+        			if (view[field] != null) {
+        				view[field] = list(view[field]);
+        			}
+        		});
+        		["exitCode", "lines", "startLine", "matches", "size", "items", "outputOmitted", "stderrOmitted", "diffsOmitted"].forEach(function(field) {
+        			if (view[field] != null && view[field] !== "" && !isNaN(Number(view[field]))) {
+        				view[field] = Number(view[field]);
+        			}
+        		});
+        		["created", "json", "streaming", "light"].forEach(function(field) {
+        			if (view[field] === "true" || view[field] === "false") {
+        				view[field] = view[field] === "true";
+        			}
+        		});
+        		(view.diffs || []).forEach(function(diff) {
+        			if (diff && diff.startLine != null) {
+        				diff.startLine = Number(diff.startLine) || 0;
+        			}
+        		});
+        		view.normalized = true;
+        		return view;
+        	}
         	public isWorklogOpen(item) {
         		// The work log is open while its turn runs and folds once the answer is written, so the answer reads right under the
         		// question (Vibe''s "Worked for" fold). [open] is set only when this value changes: a log the user opens again stays
@@ -7224,6 +7280,7 @@ scriptContent:
         					rawTitle: event.title,
         					groupKey: event.groupKey || "",
         					input: event.input || "",
+        					view: this.toolCallView(event),
         					reasoning: event.reasoning || null,
         					detail: detail.length && detail.indexOf("\x60\x60\x60") !== 0 ? "\x60\x60\x60\n" + detail.replace(/\x60\x60\x60/g, "''''''") + "\n\x60\x60\x60" : detail,
         					status: event.status || "completed",
@@ -23158,6 +23215,7 @@ title: Tigo
             				if (callId.length && existing.callId === callId) {
             					existing.status = call.status || existing.status;
             					existing.detail = call.detail || existing.detail;
+            					existing.view = call.view || existing.view || null;
             					existing.reasoning = call.reasoning || existing.reasoning || null;
             					existing.current = call.current === true;
             					existing.text = call.text || existing.text;
@@ -23270,6 +23328,7 @@ title: Tigo
             						completedAt: Number(eventItem.completedAt || 0),
             						detail: detail,
             						input: trimText(eventItem.input || ""),
+            						view: page.toolCallView ? page.toolCallView(eventItem) : null,
             						reasoning: eventItem.reasoning || null,
             						status: status,
             						current: writing === true && (eventItem.current === true || status === "running" || status === "in_progress")
