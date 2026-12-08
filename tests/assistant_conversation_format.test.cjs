@@ -83,10 +83,16 @@ test('attached files show as chips under the user bubble, not as an English list
 
 test('answers highlight the usual languages and style their headings and tables', () => {
   const md = read('_c8oProject/mobileSharedComponents/MdReader.yaml');
+  // The build's global scripts do not keep their order: a language listed there ran before Prism and broke scripts.js.
+  assert.doesNotMatch(md, /prismjs\/components\/prism-/);
+  const code = pageClass();
+  const loader = /public loadPrismLanguages\(\) \{[\s\S]*?\n\t\}/.exec(code)[0];
   for (const language of ['bash', 'json', 'yaml', 'typescript', 'java', 'python', 'sql', 'diff']) {
-    assert.match(md, new RegExp('↑value: node_modules/prismjs/components/prism-' + language + '\\.min\\.js'), language);
+    assert.match(loader, new RegExp('import\\("prismjs/components/prism-' + language + '\\.min\\.js"\\)'), language);
   }
-  assert.ok(md.indexOf('prism-typescript') > md.indexOf('prismjs/./prism.js'), 'the languages load after Prism itself');
+  assert.match(loader, /!w\.Prism \|\| !w\.Prism\.languages/, 'only once Prism is there');
+  const page = formattedEntries('_c8oProject/mobilePages/Page.yaml').map(e => e.code).find(c => c.includes('/*Begin_c8o_PageConstructor*/'));
+  assert.match(page, /\/\*Begin_c8o_PageConstructor\*\/[\s\S]*this\.loadPrismLanguages\(\);[\s\S]*\/\*End_c8o_PageConstructor\*\//);
   assert.match(md, /:host ::ng-deep markdown th \{ background: color-mix/);
   assert.match(md, /:host ::ng-deep markdown h1 \{ font-size: 1\.3em;/);
 });

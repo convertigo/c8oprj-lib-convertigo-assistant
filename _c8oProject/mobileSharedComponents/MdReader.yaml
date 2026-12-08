@@ -14,46 +14,6 @@
             - com.twinsoft.convertigo.beans.common.XMLVector: 
               - java.lang.String: 
                 - ↑value: node_modules/prismjs/./prism.js
-          - xmlizable: 
-            - ↑classname: com.twinsoft.convertigo.beans.common.XMLVector
-            - com.twinsoft.convertigo.beans.common.XMLVector: 
-              - java.lang.String: 
-                - ↑value: node_modules/prismjs/components/prism-bash.min.js
-          - xmlizable: 
-            - ↑classname: com.twinsoft.convertigo.beans.common.XMLVector
-            - com.twinsoft.convertigo.beans.common.XMLVector: 
-              - java.lang.String: 
-                - ↑value: node_modules/prismjs/components/prism-json.min.js
-          - xmlizable: 
-            - ↑classname: com.twinsoft.convertigo.beans.common.XMLVector
-            - com.twinsoft.convertigo.beans.common.XMLVector: 
-              - java.lang.String: 
-                - ↑value: node_modules/prismjs/components/prism-yaml.min.js
-          - xmlizable: 
-            - ↑classname: com.twinsoft.convertigo.beans.common.XMLVector
-            - com.twinsoft.convertigo.beans.common.XMLVector: 
-              - java.lang.String: 
-                - ↑value: node_modules/prismjs/components/prism-typescript.min.js
-          - xmlizable: 
-            - ↑classname: com.twinsoft.convertigo.beans.common.XMLVector
-            - com.twinsoft.convertigo.beans.common.XMLVector: 
-              - java.lang.String: 
-                - ↑value: node_modules/prismjs/components/prism-java.min.js
-          - xmlizable: 
-            - ↑classname: com.twinsoft.convertigo.beans.common.XMLVector
-            - com.twinsoft.convertigo.beans.common.XMLVector: 
-              - java.lang.String: 
-                - ↑value: node_modules/prismjs/components/prism-python.min.js
-          - xmlizable: 
-            - ↑classname: com.twinsoft.convertigo.beans.common.XMLVector
-            - com.twinsoft.convertigo.beans.common.XMLVector: 
-              - java.lang.String: 
-                - ↑value: node_modules/prismjs/components/prism-sql.min.js
-          - xmlizable: 
-            - ↑classname: com.twinsoft.convertigo.beans.common.XMLVector
-            - com.twinsoft.convertigo.beans.common.XMLVector: 
-              - java.lang.String: 
-                - ↑value: node_modules/prismjs/components/prism-diff.min.js
     build_styles: 
       - xmlizable: 
         - ↑classname: com.twinsoft.convertigo.beans.common.XMLVector
@@ -412,6 +372,13 @@
           :host ::ng-deep markdown th { background: color-mix(in srgb, var(--modern-accent, #06b6d4) 12%, transparent); font-weight: 600; }
           :host ::ng-deep markdown tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--modern-text, #f1f5f9) 4%, transparent); }
           :host ::ng-deep markdown hr { border: 0; border-top: 1px solid var(--modern-border, rgba(148, 163, 184, 0.35)); margin: 14px 0; }
+          
+          /* Prism''s coy theme puts a light background behind operators, entities and URLs: in the dark theme it showed as grey
+             blocks in highlighted code ("a █ 2"). */
+          :host ::ng-deep markdown .token.operator,
+          :host ::ng-deep markdown .token.entity,
+          :host ::ng-deep markdown .token.url,
+          :host ::ng-deep markdown .token.variable { background: none !important; }
           '
 ↓TigoCodeBlockStyle [ngx.components.UIStyle-1792265584692]: 
   styleContent: 

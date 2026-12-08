@@ -28,6 +28,7 @@ scriptContent:
         				}
         			}
         		} catch (e) {}
+        		this.loadPrismLanguages();
         		this.c8o.log.debug("[Assistant] loading with threadid: "+ this.threadid);
         		this.log("[Assistant] loading with threadid: "+ this.threadid);
         		this.installAgentSessionRecovery();
@@ -6396,6 +6397,32 @@ scriptContent:
         		});
         		view.normalized = true;
         		return view;
+        	}
+        	public loadPrismLanguages() {
+        		// The languages answers and tool bodies use most, after Prism''s own (markup, CSS, C-like, JavaScript): loaded here
+        		// once Prism is there, in order, since the build''s global scripts do not keep the order a component lists them in.
+        		var w: any = window as any;
+        		if (w.__tigoPrismLanguages) {
+        			return;
+        		}
+        		w.__tigoPrismLanguages = true;
+        		var loaders = [
+        			() => import("prismjs/components/prism-bash.min.js"),
+        			() => import("prismjs/components/prism-json.min.js"),
+        			() => import("prismjs/components/prism-yaml.min.js"),
+        			() => import("prismjs/components/prism-typescript.min.js"),
+        			() => import("prismjs/components/prism-java.min.js"),
+        			() => import("prismjs/components/prism-python.min.js"),
+        			() => import("prismjs/components/prism-sql.min.js"),
+        			() => import("prismjs/components/prism-diff.min.js")
+        		];
+        		var next = (index: number) => {
+        			if (index >= loaders.length || !w.Prism || !w.Prism.languages) {
+        				return;
+        			}
+        			loaders[index]().catch(() => {}).then(() => next(index + 1));
+        		};
+        		setTimeout(() => next(0), 0);
         	}
         	public isWorklogOpen(item) {
         		// The work log is open while its turn runs and folds once the answer is written, so the answer reads right under the
@@ -31367,4 +31394,8 @@ title: Tigo
           :host-context(.force-dark) .agent-diff ::ng-deep .agent-diff-row.is-add .agent-diff-sign,
           :host-context(.force-dark) .agent-diff ::ng-deep .agent-diff-row.is-add .agent-diff-no { color: #4ade80; }
           :host-context(.force-dark) .agent-diff ::ng-deep .agent-diff-row.is-del .agent-diff-sign,
-          :host-context(.force-dark) .agent-diff ::ng-deep .agent-diff-row.is-del .agent-diff-no { color: #f87171; }'
+          :host-context(.force-dark) .agent-diff ::ng-deep .agent-diff-row.is-del .agent-diff-no { color: #f87171; }
+          /* An opened lone call shows its body at once: its own row would repeat the line above, and "✓ 1" says nothing. */
+          .agent-worklog-tool.is-single .agent-worklog-call-details > summary { display: none; }
+          .agent-worklog-tool.is-single .agent-group-ok,
+          .agent-group-line.is-single .agent-group-ok { display: none; }'
