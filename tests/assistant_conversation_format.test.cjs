@@ -201,3 +201,75 @@ test('past the budget, the oldest views go without their output and diffs', () =
   assert.equal(shown[79].view.output, big, 'the newest keep theirs');
   assert.equal(events[0].view.output, big, 'the state itself is untouched');
 });
+
+// ----- Lot 3: one line per call, Vibe's wording; groups count their calls by kind -----
+const LINE_METHODS = ['describeToolView', 'toolViewRunning', 'toolVerb', 'toolDiffRows', 'toolViewDiffStat', 'toolMcpTitle', 'toolViewTarget',
+  'conversationText', 'agentUiLanguage', 'shortenAgentPath', 'worklogTrim', 'toolGroupPhrase', 'toolGroupTitle', 'toolCallLine',
+  'getProgressGroupView', 'getProgressToolCalls', 'progressCallTarget', 'progressToolKeyArgument', 'formatToolDuration', 'formatAgentDuration',
+  'describeProgressToolCall', 'compactToolTitle'];
+const lineMembers = pageAst.statements[0].members.filter(m => m.name && LINE_METHODS.includes(m.name.getText(pageAst)));
+assert.deepEqual(lineMembers.map(m => m.name.getText(pageAst)).sort(), [...LINE_METHODS].sort());
+const lineBox = {};
+vm.runInNewContext(ts.transpileModule('class Lines { ' + lineMembers.map(m => m.getText(pageAst)).join('\n') + ' }; this.Lines = Lines;',
+  { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText, lineBox);
+function lines(language) {
+  const p = new lineBox.Lines();
+  p.global = { currentLanguage: () => language };
+  p.local = { AgentWorkspaceDir: '/w/projects' };
+  p.t = (_key, fallback) => fallback;
+  return p;
+}
+
+test('each call reads as a verb and its target, done or running, in the user language', () => {
+  const en = lines('en');
+  const done = { status: 'completed' };
+  assert.equal(en.describeToolView({ kind: 'shell', command: 'npm test\nnpm run lint' }, done).label, 'Ran npm test');
+  assert.equal(en.describeToolView({ kind: 'shell', command: 'npm test' }, { status: 'running' }).label, 'Running npm test');
+  assert.equal(en.describeToolView({ kind: 'shell', command: 'false', exitCode: 1 }, { status: 'failed' }).label, 'Ran false · exit 1');
+  assert.equal(en.describeToolView({ kind: 'read', path: '/w/projects/App/js/pca.js', lines: 120 }, done).label, 'Read App/js/pca.js · 120 lines');
+  assert.equal(en.describeToolView({ kind: 'edit', path: '/w/projects/App/a.ts', diffs: [{ oldText: 'a\nb\nc', newText: 'a\nB\nc\nd' }] }, done).label, 'Edited App/a.ts · +2 −1');
+  assert.equal(en.describeToolView({ kind: 'write', created: true, path: '/w/projects/App/new.md', diffs: [{ oldText: '', newText: '# T\n\nText' }] }, done).label, 'Created App/new.md · +3');
+  assert.equal(en.describeToolView({ kind: 'search', pattern: 'useForm', path: '/w/projects/App/src', matches: 12 }, done).label, "Searched 'useForm' in App/src · 12 matches");
+  assert.equal(en.describeToolView({ kind: 'web_search', query: 'convertigo mcp' }, done).label, "Searched the web 'convertigo mcp'");
+  assert.equal(en.describeToolView({ kind: 'web_fetch', url: 'https://docs.convertigo.com/x?y' }, done).label, 'Fetched docs.convertigo.com');
+  const fr = lines('fr');
+  assert.equal(fr.describeToolView({ kind: 'shell', command: 'ls' }, done).label, 'Exécuté ls');
+  assert.equal(fr.describeToolView({ kind: 'read', path: '/w/projects/a.js', lines: 1 }, done).label, 'Lu a.js · 1 ligne');
+  assert.equal(fr.describeToolView({ kind: 'todo' }, done).label, 'Plan mis à jour');
+});
+
+test('Convertigo calls name their object from the arguments; No Code tools read as words', () => {
+  const fr = lines('fr');
+  const tree = fr.describeToolView({ kind: 'mcp', server: 'Convertigo', tool: 'databaseobject_tree_get', args: { target: 'Prets.Application.NgxApp.pg:Home' } }, { status: 'completed' });
+  assert.deepEqual({ ...tree }, { kind: 'convertigo', label: 'Convertigo · databaseobject-tree-get · Prets.Application.NgxApp.pg:Home', verb: '', target: 'Convertigo · databaseobject-tree-get · Prets.Application.NgxApp.pg:Home', suffix: '' });
+  assert.equal(fr.describeToolView({ kind: 'mcp', server: 'convertigo', tool: 'nocode-form-get', args: { id: '1712' } }, {}).label, 'Convertigo · Formulaire · lecture · 1712');
+  assert.equal(lines('en').toolMcpTitle('convertigo', 'nocode-baserow-rows-list'), 'Baserow rows · list');
+  assert.equal(lines('en').toolMcpTitle('convertigo', 'nocode-unknown-thing'), 'nocode-unknown-thing');
+  assert.equal(fr.describeToolView({ kind: 'browser', server: 'playwright', tool: 'browser_navigate', args: { url: 'http://x' } }, {}).label, 'playwright · browser-navigate · http://x');
+  assert.equal(fr.progressCallTarget({ kind: 'convertigo', view: { kind: 'mcp', args: { target: 'Prets.Application.NgxApp.pg:Home' } } }), 'Home');
+});
+
+test('a diff keeps two lines of context, numbers its lines from the start line, and marks the gaps', () => {
+  const p = lines('en');
+  const before = Array.from({ length: 12 }, (_, i) => 'l' + (i + 1)).join('\n');
+  const after = before.replace('l3', 'L3').replace('l11', 'L11');
+  const rows = [...p.toolDiffRows(before, after, 40)].map(r => r.t + (r.o || '') + '/' + (r.n || '') + ' ' + r.text);
+  assert.deepEqual(rows, [' 40/40 l1', ' 41/41 l2', '-42/ l3', '+/42 L3', ' 43/43 l4', ' 44/44 l5', '…/ ', ' 48/48 l9', ' 49/49 l10', '-50/ l11', '+/50 L11', ' 51/51 l12']);
+  assert.deepEqual([...p.toolDiffRows('', 'a\nb', 0)].map(r => r.t + r.text), ['+a', '+b'], 'a new file is all added, no numbers without a start line');
+  assert.deepEqual({ ...p.toolViewDiffStat({ patches: [{ diff: '--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n-a\n+b\n+c' }] }) }, { added: 2, removed: 1 });
+});
+
+test('a group counts its calls in Vibe words, reads and edits by distinct file; a lone call is its own line', () => {
+  const en = lines('en');
+  const calls = [
+    { kind: 'command', label: 'Ran ls', status: 'completed' }, { kind: 'command', label: 'Ran pwd', status: 'completed' },
+    { kind: 'read', view: { path: '/w/a.js' } }, { kind: 'read', view: { path: '/w/a.js' } }, { kind: 'read', view: { path: '/w/b.js' } },
+    { kind: 'convertigo' }];
+  assert.equal(en.toolGroupTitle(calls), 'Ran 2 commands, read 2 files, 1 Convertigo call');
+  assert.equal(lines('fr').toolGroupTitle(calls), '2 commandes lancées, 2 fichiers lus, 1 appel Convertigo');
+  const single = en.getProgressGroupView({ calls: [{ kind: 'command', label: 'Ran npm test', status: 'failed', view: { error: 'Command failed\nat line 2' } }] });
+  assert.equal(single.single, true);
+  assert.equal(single.title, 'Ran npm test — Command failed');
+  assert.equal(single.sub, '');
+  assert.equal(en.getProgressGroupView({ calls }).single, false);
+});

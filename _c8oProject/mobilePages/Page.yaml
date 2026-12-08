@@ -6413,19 +6413,23 @@ scriptContent:
         		var texts = {
         			fr: {
         				messages: "{count} messages", oneMessage: "1 message", calls: "{count} appels", oneCall: "1 appel",
-        				answerFailed: "La demande n''a pas abouti", answerStopped: "Tour arrêté avant la fin"
+        				answerFailed: "La demande n''a pas abouti", answerStopped: "Tour arrêté avant la fin",
+        				lines: "{count} lignes", oneLine: "1 ligne", files: "{count} fichiers", inPath: "dans {path}", matches: "{count} résultats", oneMatch: "1 résultat"
         			},
         			en: {
         				messages: "{count} messages", oneMessage: "1 message", calls: "{count} tool calls", oneCall: "1 tool call",
-        				answerFailed: "The request did not complete", answerStopped: "Turn stopped before the end"
+        				answerFailed: "The request did not complete", answerStopped: "Turn stopped before the end",
+        				lines: "{count} lines", oneLine: "1 line", files: "{count} files", inPath: "in {path}", matches: "{count} matches", oneMatch: "1 match"
         			},
         			it: {
         				messages: "{count} messaggi", oneMessage: "1 messaggio", calls: "{count} chiamate", oneCall: "1 chiamata",
-        				answerFailed: "La richiesta non è andata a buon fine", answerStopped: "Turno interrotto prima della fine"
+        				answerFailed: "La richiesta non è andata a buon fine", answerStopped: "Turno interrotto prima della fine",
+        				lines: "{count} righe", oneLine: "1 riga", files: "{count} file", inPath: "in {path}", matches: "{count} risultati", oneMatch: "1 risultato"
         			},
         			es: {
         				messages: "{count} mensajes", oneMessage: "1 mensaje", calls: "{count} llamadas", oneCall: "1 llamada",
-        				answerFailed: "La solicitud no se completó", answerStopped: "Turno detenido antes del final"
+        				answerFailed: "La solicitud no se completó", answerStopped: "Turno detenido antes del final",
+        				lines: "{count} líneas", oneLine: "1 línea", files: "{count} archivos", inPath: "en {path}", matches: "{count} resultados", oneMatch: "1 resultado"
         			}
         		};
         		var table = texts[this.agentUiLanguage()] || texts.en;
@@ -6441,6 +6445,27 @@ scriptContent:
         		// The short name of what a call worked on: the object of a Convertigo call, the file of an edit, the command run.
         		var kind = (call && call.kind) || "other";
         		var label = this.worklogTrim(call && call.label);
+        		var view = call && call.view;
+        		if (view && view.kind) {
+        			// From the call''s structured view: the command''s first words, the file''s name, the object, the pattern.
+        			if (view.kind === "shell" && view.command) {
+        				return this.worklogTrim(view.command).split(/\s+/).slice(0, 2).join(" ");
+        			}
+        			var viewPath = this.worklogTrim(view.path || (view.paths && view.paths[0]) || "");
+        			if (viewPath.length) {
+        				return viewPath.split("/").filter((part: string) => part.length).slice(-1)[0] || viewPath;
+        			}
+        			if (view.kind === "mcp" || view.kind === "browser") {
+        				var objectName = this.toolViewTarget(view).split(".").slice(-1)[0].replace(/^[a-z]+:/, "");
+        				if (objectName.length) {
+        					return objectName;
+        				}
+        				return this.toolMcpTitle(view.server, view.tool || "");
+        			}
+        			if (view.pattern || view.query) {
+        				return "''" + this.worklogTrim(view.pattern || view.query).substring(0, 40) + "''";
+        			}
+        		}
         		if (kind === "convertigo") {
         			var key = this.progressToolKeyArgument(call && call.detail);
         			var segments = key.split(".");
@@ -6458,6 +6483,57 @@ scriptContent:
         			return path ? path[1] : label.split(/\s+/).slice(-1)[0];
         		}
         		return label.length > 48 ? label.substring(0, 47) + "…" : label;
+        	}
+        	public toolGroupPhrase(kind, count) {
+        		// One part of a group''s line, in Vibe''s vocabulary: "ran 2 commands", "read 3 files" (distinct files), in four languages.
+        		var phrases: any = {
+        			fr: { command: ["{n} commande lancée", "{n} commandes lancées"], read: ["{n} fichier lu", "{n} fichiers lus"], edit: ["{n} fichier modifié", "{n} fichiers modifiés"], search: ["{n} recherche", "{n} recherches"], web: ["{n} recherche web", "{n} recherches web"], convertigo: ["{n} appel Convertigo", "{n} appels Convertigo"], browser: ["{n} action navigateur", "{n} actions navigateur"], plan: ["plan mis à jour", "plan mis à jour {n} fois"], skill: ["{n} skill chargé", "{n} skills chargés"], agent: ["{n} sous-agent", "{n} sous-agents"], other: ["{n} autre outil", "{n} autres outils"] },
+        			en: { command: ["ran {n} command", "ran {n} commands"], read: ["read {n} file", "read {n} files"], edit: ["edited {n} file", "edited {n} files"], search: ["ran {n} search", "ran {n} searches"], web: ["{n} web lookup", "{n} web lookups"], convertigo: ["{n} Convertigo call", "{n} Convertigo calls"], browser: ["{n} browser action", "{n} browser actions"], plan: ["updated the plan", "updated the plan {n} times"], skill: ["loaded {n} skill", "loaded {n} skills"], agent: ["ran {n} sub-agent", "ran {n} sub-agents"], other: ["{n} other tool", "{n} other tools"] },
+        			it: { command: ["{n} comando eseguito", "{n} comandi eseguiti"], read: ["{n} file letto", "{n} file letti"], edit: ["{n} file modificato", "{n} file modificati"], search: ["{n} ricerca", "{n} ricerche"], web: ["{n} ricerca web", "{n} ricerche web"], convertigo: ["{n} chiamata Convertigo", "{n} chiamate Convertigo"], browser: ["{n} azione browser", "{n} azioni browser"], plan: ["piano aggiornato", "piano aggiornato {n} volte"], skill: ["{n} skill caricata", "{n} skill caricate"], agent: ["{n} sotto-agente", "{n} sotto-agenti"], other: ["{n} altro strumento", "{n} altri strumenti"] },
+        			es: { command: ["{n} comando ejecutado", "{n} comandos ejecutados"], read: ["{n} archivo leído", "{n} archivos leídos"], edit: ["{n} archivo modificado", "{n} archivos modificados"], search: ["{n} búsqueda", "{n} búsquedas"], web: ["{n} búsqueda web", "{n} búsquedas web"], convertigo: ["{n} llamada Convertigo", "{n} llamadas Convertigo"], browser: ["{n} acción del navegador", "{n} acciones del navegador"], plan: ["plan actualizado", "plan actualizado {n} veces"], skill: ["{n} skill cargado", "{n} skills cargados"], agent: ["{n} subagente", "{n} subagentes"], other: ["{n} otra herramienta", "{n} otras herramientas"] }
+        		};
+        		var table = phrases[this.agentUiLanguage()] || phrases.en;
+        		var pair = table[kind] || table.other;
+        		return pair[Number(count) > 1 ? 1 : 0].replace("{n}", "" + count);
+        	}
+        	public toolGroupTitle(calls) {
+        		// "Ran 2 commands, read 3 files, 4 Convertigo calls": kinds in the order they came, reads and edits counting distinct
+        		// files, the first letter capitalized.
+        		var order = [];
+        		var counts: any = {};
+        		var files: any = {};
+        		for (var i = 0; i < calls.length; i++) {
+        			var call = calls[i] || {};
+        			var kind = call.kind || "other";
+        			if (!counts[kind]) {
+        				counts[kind] = 0;
+        				files[kind] = [];
+        				order.push(kind);
+        			}
+        			counts[kind]++;
+        			var path = call.view && (call.view.path || (call.view.paths && call.view.paths[0]));
+        			if ((kind === "read" || kind === "edit") && path && files[kind].indexOf(path) === -1) {
+        				files[kind].push(path);
+        			}
+        		}
+        		var parts = [];
+        		for (var k = 0; k < order.length; k++) {
+        			var n = (order[k] === "read" || order[k] === "edit") && files[order[k]].length ? files[order[k]].length : counts[order[k]];
+        			parts.push(this.toolGroupPhrase(order[k], n));
+        		}
+        		var title = parts.join(", ");
+        		return title.charAt(0).toUpperCase() + title.substring(1);
+        	}
+        	public toolCallLine(call) {
+        		// A call''s own line: its label, and for a failed call the first line of its error.
+        		var label = this.worklogTrim(call && call.label);
+        		var status = this.worklogTrim(call && call.status).toLowerCase();
+        		var error = call && call.view ? this.worklogTrim(call.view.error) : "";
+        		if ((status === "failed" || status === "error") && error.length) {
+        			var first = error.split("\n")[0];
+        			label += " — " + (first.length > 120 ? first.substring(0, 119) + "…" : first);
+        		}
+        		return label;
         	}
         	public getProgressGroupView(step) {
         		// One readable header per group of calls: kind badge, counts, the objects touched, successes, failures and time.
@@ -6506,17 +6582,16 @@ scriptContent:
         				last = completed;
         			}
         		}
-        		var parts = [];
-        		for (var k = 0; k < order.length; k++) {
-        			parts.push(this.progressToolWord(order[k], counts[order[k]]));
-        		}
-        		var badges: any = { convertigo: "C", command: "$", edit: "✎", read: "≡", search: "⌕", browser: "◎", plan: "☰", skill: "★", other: "•" };
+        		var badges: any = { convertigo: "C", command: "$", edit: "✎", read: "≡", search: "⌕", web: "◍", browser: "◎", plan: "☰", skill: "★", agent: "⧉", other: "•" };
         		var groupKind = order.length === 1 ? order[0] : "mixed";
-        		var sub = calls.length === 1 ? this.worklogTrim(calls[0] && calls[0].label) : targets.slice(0, 4).join(", ") + (targets.length > 4 ? " …" : "");
+        		// A lone call is one line, its own words (Vibe groups only two calls or more); a group counts its calls by kind.
+        		var single = calls.length === 1;
+        		var sub = single ? "" : targets.slice(0, 4).join(", ") + (targets.length > 4 ? " …" : "");
         		var view = {
         			kind: groupKind,
         			badge: groupKind === "mixed" ? "◆" : (badges[groupKind] || "•"),
-        			title: parts.join(", "),
+        			title: single ? this.toolCallLine(calls[0]) || this.toolGroupTitle(calls) : this.toolGroupTitle(calls),
+        			single: single,
         			sub: sub,
         			ok: ok,
         			failed: failed,
@@ -8909,7 +8984,254 @@ scriptContent:
         		}
         		return "";
         	}
+        	public toolViewRunning(call) {
+        		var status = this.worklogTrim(call && call.status).toLowerCase();
+        		return !!call && (call.current === true || status === "running" || status === "in_progress" || status === "pending");
+        	}
+        	public toolVerb(kind, running) {
+        		// The verb that opens a call''s line, as Vibe words it ("Ran npm test", "Read 2 lines from app.log"), running or done,
+        		// in the panel''s four languages.
+        		var verbs: any = {
+        			fr: { shell: ["Exécute", "Exécuté"], read: ["Lit", "Lu"], edit: ["Modifie", "Modifié"], create: ["Crée", "Créé"], write: ["Écrit", "Écrit"], search: ["Cherche", "Cherché"], web_search: ["Cherche sur le web", "Cherché sur le web"], web_fetch: ["Ouvre", "Ouvert"], todo: ["Met à jour le plan", "Plan mis à jour"], skill: ["Charge le skill", "Skill chargé"], subagent: ["Délègue", "Délégué"], browser: ["Navigateur", "Navigateur"] },
+        			en: { shell: ["Running", "Ran"], read: ["Reading", "Read"], edit: ["Editing", "Edited"], create: ["Creating", "Created"], write: ["Writing", "Wrote"], search: ["Searching", "Searched"], web_search: ["Searching the web", "Searched the web"], web_fetch: ["Fetching", "Fetched"], todo: ["Updating the plan", "Updated the plan"], skill: ["Loading skill", "Loaded skill"], subagent: ["Delegating", "Delegated"], browser: ["Browser", "Browser"] },
+        			it: { shell: ["Esegue", "Eseguito"], read: ["Legge", "Letto"], edit: ["Modifica", "Modificato"], create: ["Crea", "Creato"], write: ["Scrive", "Scritto"], search: ["Cerca", "Cercato"], web_search: ["Cerca sul web", "Cercato sul web"], web_fetch: ["Apre", "Aperto"], todo: ["Aggiorna il piano", "Piano aggiornato"], skill: ["Carica la skill", "Skill caricata"], subagent: ["Delega", "Delegato"], browser: ["Browser", "Browser"] },
+        			es: { shell: ["Ejecuta", "Ejecutado"], read: ["Lee", "Leído"], edit: ["Modifica", "Modificado"], create: ["Crea", "Creado"], write: ["Escribe", "Escrito"], search: ["Busca", "Buscado"], web_search: ["Busca en la web", "Buscado en la web"], web_fetch: ["Abre", "Abierto"], todo: ["Actualiza el plan", "Plan actualizado"], skill: ["Carga el skill", "Skill cargado"], subagent: ["Delega", "Delegado"], browser: ["Navegador", "Navegador"] }
+        		};
+        		var table = verbs[this.agentUiLanguage()] || verbs.en;
+        		var pair = table[kind] || verbs.en[kind];
+        		return pair ? pair[running ? 0 : 1] : "";
+        	}
+        	public toolDiffRows(oldText, newText, startLine) {
+        		// A unified diff as rows, after Vibe''s diff layout (its rules, Apache-2.0): two lines of context around each change,
+        		// a "…" row between hunks, old line numbers on removed rows and new ones on added and context rows when the start
+        		// line is known. Rows: {t: " " | "+" | "-" | "…", o, n, text}.
+        		var a = oldText == null || oldText === "" ? [] : ("" + oldText).replace(/\r\n/g, "\n").split("\n");
+        		var b = newText == null || newText === "" ? [] : ("" + newText).replace(/\r\n/g, "\n").split("\n");
+        		var pre = 0;
+        		while (pre < a.length && pre < b.length && a[pre] === b[pre]) {
+        			pre++;
+        		}
+        		var suf = 0;
+        		while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) {
+        			suf++;
+        		}
+        		var ops: any[] = [];
+        		for (var p = 0; p < pre; p++) {
+        			ops.push({ t: " ", ai: p, bi: p });
+        		}
+        		var am = a.slice(pre, a.length - suf);
+        		var bm = b.slice(pre, b.length - suf);
+        		if (am.length && bm.length && am.length * bm.length <= 250000) {
+        			// Longest common subsequence of the middle, read back as removed / added / kept lines.
+        			var rows = am.length + 1, cols = bm.length + 1;
+        			var lcs = new Array(rows * cols).fill(0);
+        			for (var i = am.length - 1; i >= 0; i--) {
+        				for (var j = bm.length - 1; j >= 0; j--) {
+        					lcs[i * cols + j] = am[i] === bm[j] ? lcs[(i + 1) * cols + j + 1] + 1 : Math.max(lcs[(i + 1) * cols + j], lcs[i * cols + j + 1]);
+        				}
+        			}
+        			var x = 0, y = 0;
+        			while (x < am.length || y < bm.length) {
+        				if (x < am.length && y < bm.length && am[x] === bm[y]) {
+        					ops.push({ t: " ", ai: pre + x, bi: pre + y });
+        					x++;
+        					y++;
+        				} else if (x < am.length && (y >= bm.length || lcs[(x + 1) * cols + y] >= lcs[x * cols + y + 1])) {
+        					// Removed lines come before the lines that replace them, as in a unified diff.
+        					ops.push({ t: "-", ai: pre + x });
+        					x++;
+        				} else {
+        					ops.push({ t: "+", bi: pre + y });
+        					y++;
+        				}
+        			}
+        		} else {
+        			for (var r = 0; r < am.length; r++) {
+        				ops.push({ t: "-", ai: pre + r });
+        			}
+        			for (var s = 0; s < bm.length; s++) {
+        				ops.push({ t: "+", bi: pre + s });
+        			}
+        		}
+        		for (var q = 0; q < suf; q++) {
+        			ops.push({ t: " ", ai: a.length - suf + q, bi: b.length - suf + q });
+        		}
+        		var start = Number(startLine || 0);
+        		var keep = new Array(ops.length).fill(false);
+        		for (var k = 0; k < ops.length; k++) {
+        			if (ops[k].t !== " ") {
+        				for (var c = Math.max(0, k - 2); c <= Math.min(ops.length - 1, k + 2); c++) {
+        					keep[c] = true;
+        				}
+        			}
+        		}
+        		var out: any[] = [];
+        		var gap = false;
+        		for (var m = 0; m < ops.length; m++) {
+        			if (!keep[m]) {
+        				gap = out.length > 0;
+        				continue;
+        			}
+        			if (gap) {
+        				out.push({ t: "…", o: "", n: "", text: "" });
+        				gap = false;
+        			}
+        			var op = ops[m];
+        			out.push({
+        				t: op.t,
+        				o: start && op.t !== "+" ? "" + (start + op.ai) : "",
+        				n: start && op.t !== "-" ? "" + (start + op.bi) : "",
+        				text: op.t === "-" ? a[op.ai] : b[op.bi]
+        			});
+        		}
+        		return out;
+        	}
+        	public toolViewDiffStat(view) {
+        		// "+12 −3": the lines an edit added and removed, from its diffs or the unified patches of Codex.
+        		if (!view) {
+        			return null;
+        		}
+        		var added = 0, removed = 0, any = false;
+        		(view.diffs || []).forEach((diff: any) => {
+        			any = true;
+        			this.toolDiffRows(diff && diff.oldText, diff && diff.newText, 0).forEach((row: any) => {
+        				added += row.t === "+" ? 1 : 0;
+        				removed += row.t === "-" ? 1 : 0;
+        			});
+        		});
+        		(view.patches || []).forEach((patch: any) => {
+        			any = true;
+        			("" + (patch && patch.diff || "")).split("\n").forEach((line: string) => {
+        				if (/^\+(?!\+\+ )/.test(line)) {
+        					added++;
+        				} else if (/^-(?!-- )/.test(line)) {
+        					removed++;
+        				}
+        			});
+        		});
+        		return any ? { added: added, removed: removed } : null;
+        	}
+        	public toolMcpTitle(server, tool) {
+        		// A Convertigo or No Code tool, named for the user: "Formulaire · lecture" for nocode-form-get, else the tool''s own name.
+        		var name = this.worklogTrim(tool).replace(/_/g, "-");
+        		var nocode = /^nocode-(.+)$/.exec(name);
+        		if (!nocode) {
+        			return name;
+        		}
+        		var language = this.agentUiLanguage();
+        		var nouns: any = {
+        			fr: { form: "Formulaire", app: "Application", workflow: "Workflow", "baserow-catalog": "Catalogue Baserow", "baserow-rows": "Lignes Baserow", "baserow-schema": "Schéma Baserow", attachment: "Pièce jointe", report: "Signalement", "form-contract": "Composants des formulaires", "form-preview": "Aperçu du formulaire", "form-version": "Version du formulaire", "workflow-form": "Formulaire du workflow" },
+        			en: { form: "Form", app: "Application", workflow: "Workflow", "baserow-catalog": "Baserow catalog", "baserow-rows": "Baserow rows", "baserow-schema": "Baserow schema", attachment: "Attachment", report: "Report", "form-contract": "Form components", "form-preview": "Form preview", "form-version": "Form version", "workflow-form": "Workflow form" },
+        			it: { form: "Modulo", app: "Applicazione", workflow: "Workflow", "baserow-catalog": "Catalogo Baserow", "baserow-rows": "Righe Baserow", "baserow-schema": "Schema Baserow", attachment: "Allegato", report: "Segnalazione", "form-contract": "Componenti dei moduli", "form-preview": "Anteprima del modulo", "form-version": "Versione del modulo", "workflow-form": "Modulo del workflow" },
+        			es: { form: "Formulario", app: "Aplicación", workflow: "Workflow", "baserow-catalog": "Catálogo Baserow", "baserow-rows": "Filas Baserow", "baserow-schema": "Esquema Baserow", attachment: "Adjunto", report: "Informe", "form-contract": "Componentes de formularios", "form-preview": "Vista previa del formulario", "form-version": "Versión del formulario", "workflow-form": "Formulario del workflow" }
+        		};
+        		var actions: any = {
+        			fr: { get: "lecture", list: "liste", create: "création", edit: "modification", update: "modification", publish: "publication", validate: "validation", delete: "suppression", apply: "modification", capture: "capture", compile: "compilation", read: "lecture" },
+        			en: { get: "read", list: "list", create: "create", edit: "edit", update: "update", publish: "publish", validate: "validate", delete: "delete", apply: "change", capture: "capture", compile: "compile", read: "read" },
+        			it: { get: "lettura", list: "elenco", create: "creazione", edit: "modifica", update: "modifica", publish: "pubblicazione", validate: "convalida", delete: "eliminazione", apply: "modifica", capture: "cattura", compile: "compilazione", read: "lettura" },
+        			es: { get: "lectura", list: "lista", create: "creación", edit: "modificación", update: "modificación", publish: "publicación", validate: "validación", delete: "eliminación", apply: "modificación", capture: "captura", compile: "compilación", read: "lectura" }
+        		};
+        		var parts = nocode[1].split("-");
+        		var action = parts.pop();
+        		var noun = parts.join("-");
+        		var nounTable = nouns[language] || nouns.en;
+        		var actionTable = actions[language] || actions.en;
+        		if (!nounTable[noun] || !actionTable[action]) {
+        			return name;
+        		}
+        		return nounTable[noun] + " · " + actionTable[action];
+        	}
+        	public toolViewTarget(view) {
+        		// The object a Convertigo call works on, from its arguments (a QName, a requestable, a project, a form...).
+        		var args = view && view.args && typeof view.args === "object" ? view.args : {};
+        		var keys = ["qname", "targetQName", "target", "requestable", "source", "project", "projectName", "name", "formName", "title", "url", "id"];
+        		for (var i = 0; i < keys.length; i++) {
+        			var value = args[keys[i]];
+        			if (typeof value === "string" && value.trim().length) {
+        				var text = value.trim();
+        				return text.length > 70 ? "…" + text.substring(text.length - 69) : text;
+        			}
+        		}
+        		return "";
+        	}
+        	public describeToolView(view, call) {
+        		// One line per call from its structured view: "<verb> <target> <suffix>", Vibe''s wording; null without a view.
+        		if (!view || typeof view !== "object" || !view.kind) {
+        			return null;
+        		}
+        		var running = this.toolViewRunning(call);
+        		var kinds: any = { shell: "command", read: "read", edit: "edit", write: "edit", search: "search", web_search: "web", web_fetch: "web", todo: "plan", skill: "skill", subagent: "agent", browser: "browser" };
+        		var kind = kinds[view.kind] || "other";
+        		var verb = "";
+        		var target = "";
+        		var suffix = "";
+        		var one = (text: any, max: number) => {
+        			var line = this.worklogTrim(("" + (text == null ? "" : text)).split("\n").filter((l: string) => l.trim().length)[0] || "").replace(/\s+/g, " ");
+        			return line.length > max ? line.substring(0, max - 1) + "…" : line;
+        		};
+        		if (view.kind === "shell") {
+        			verb = this.toolVerb("shell", running);
+        			target = one(view.command, 140);
+        			if (view.exitCode != null && Number(view.exitCode) !== 0) {
+        				suffix = "exit " + view.exitCode;
+        			}
+        		} else if (view.kind === "read") {
+        			verb = this.toolVerb("read", running);
+        			target = this.shortenAgentPath(view.path || "");
+        			if (view.lines) {
+        				suffix = this.conversationText(Number(view.lines) > 1 ? "lines" : "oneLine", { count: view.lines });
+        			}
+        		} else if (view.kind === "edit" || view.kind === "write") {
+        			verb = this.toolVerb(view.kind === "write" ? (view.created ? "create" : "write") : "edit", running);
+        			var paths = view.paths && view.paths.length > 1 ? view.paths : null;
+        			target = paths ? this.conversationText("files", { count: paths.length }) : this.shortenAgentPath(view.path || "");
+        			var stat = this.toolViewDiffStat(view);
+        			if (stat && (stat.added || stat.removed)) {
+        				suffix = (stat.added ? "+" + stat.added : "") + (stat.added && stat.removed ? " " : "") + (stat.removed ? "−" + stat.removed : "");
+        			}
+        		} else if (view.kind === "search") {
+        			verb = this.toolVerb("search", running);
+        			target = view.pattern ? "''" + one(view.pattern, 60) + "''" : "";
+        			if (view.path) {
+        				target += (target.length ? " " : "") + this.conversationText("inPath", { path: this.shortenAgentPath(view.path) });
+        			}
+        			if (view.matches != null) {
+        				suffix = this.conversationText(Number(view.matches) === 1 ? "oneMatch" : "matches", { count: view.matches });
+        			}
+        		} else if (view.kind === "web_search") {
+        			verb = this.toolVerb("web_search", running);
+        			target = view.query ? "''" + one(view.query, 80) + "''" : "";
+        		} else if (view.kind === "web_fetch") {
+        			verb = this.toolVerb("web_fetch", running);
+        			var host = /^[a-z]+:\/\/([^\/?#]+)/i.exec(view.url || "");
+        			target = host ? host[1] : one(view.url, 80);
+        		} else if (view.kind === "todo") {
+        			verb = this.toolVerb("todo", running);
+        		} else if (view.kind === "skill") {
+        			verb = this.toolVerb("skill", running);
+        			target = one(view.name, 60);
+        		} else if (view.kind === "subagent") {
+        			verb = this.toolVerb("subagent", running);
+        			target = one(view.task, 90);
+        		} else if (view.kind === "mcp" || view.kind === "browser") {
+        			var server = this.worklogTrim(view.server);
+        			if (view.kind === "mcp" && /convertigo/i.test(server)) {
+        				kind = "convertigo";
+        			}
+        			var objectName = this.toolViewTarget(view);
+        			var label = (kind === "convertigo" ? "Convertigo" : (server || this.toolVerb("browser", running))) + " · " + this.toolMcpTitle(server, view.tool || "") + (objectName.length ? " · " + objectName : "");
+        			return { kind: kind, label: label, verb: "", target: label, suffix: "" };
+        		} else {
+        			return null;
+        		}
+        		var text = verb + (target.length ? " " + target : "");
+        		return { kind: kind, label: text + (suffix.length ? " · " + suffix : ""), verb: verb, target: target, suffix: suffix };
+        	}
         	public describeProgressToolCall(call) {
+        		var fromView = this.describeToolView(call && call.view, call);
+        		if (fromView) {
+        			return fromView;
+        		}
         		var title = this.worklogTrim(call && (call.rawTitle || call.title || call.text));
         		var lower = title.toLowerCase();
         		var kind = "other";
@@ -8969,10 +9291,7 @@ scriptContent:
         				running = true;
         			}
         		}
-        		var parts = [];
-        		for (var k = 0; k < order.length; k++) {
-        			parts.push(this.progressToolWord(order[k], counts[order[k]]));
-        		}
+        		var parts = [this.toolGroupTitle(calls)];
         		var prefix = [];
         		if (running) {
         			prefix.push(this.t("Agent_Progress_Status_Running", "en cours"));
@@ -9005,7 +9324,7 @@ scriptContent:
         			if (status === "running" || status === "in_progress" || status === "failed" || status === "error") {
         				parts.push(label);
         			}
-        			parts.push(call.label);
+        			parts.push(this.toolCallLine(call));
         			var duration = this.formatToolDuration(call.durationMs);
         			if (duration.length) {
         				parts.push(duration);
@@ -18686,7 +19005,7 @@ title: Tigo
                           attrValue: 
                             - xmlizable: 
                               - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                              - MobileSmartSourceType: plain:agent-worklog-tool
+                              - MobileSmartSourceType: 'script:''agent-worklog-tool'' + (this.getProgressGroupView(step).single ? '' is-single'' : '''')'
                         ↓Summary [ngx.components.UIDynamicElement-1782245569900]: 
                           beanData: '{"ionBean":"DivTag"}'
                           tagName: summary
@@ -19475,7 +19794,7 @@ title: Tigo
                           attrValue: 
                             - xmlizable: 
                               - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                              - MobileSmartSourceType: 'script:''agent-worklog-tool-summary agent-worklog-tool-line agent-group-line'' + (step && (step.status === ''failed'' || step.status === ''error'') ? '' is-failed'' : '''') + (step && step.current === true ? '' is-running'' : '''')'
+                              - MobileSmartSourceType: 'script:''agent-worklog-tool-summary agent-worklog-tool-line agent-group-line'' + (step && (step.status === ''failed'' || step.status === ''error'') ? '' is-failed'' : '''') + (step && step.current === true ? '' is-running'' : '''') + (this.getProgressGroupView(step).single ? '' is-single'' : '''')'
                         ↓Kind [ngx.components.UIDynamicElement-1792254377911]: 
                           beanData: '{"ionBean":"DivTag"}'
                           tagName: span
@@ -30800,4 +31119,20 @@ title: Tigo
             text-overflow: ellipsis;
             white-space: nowrap;
           }
-          .agent-user-attachment::before { content: "📎 "; }'
+          .agent-user-attachment::before { content: "📎 "; }
+          /* A lone tool call is one light line, its own words ("Ran npm test", "Edited pca.js +12 −3"): Vibe keeps the card of
+             a group for two calls or more. A failed call keeps the red of its line. */
+          .agent-worklog-tool.is-single,
+          .agent-worklog-tool-line.agent-group-line.is-single {
+            background: transparent;
+            border-color: transparent;
+            margin: 2px 0;
+          }
+          .agent-worklog-tool.is-single > .agent-worklog-tool-summary,
+          .agent-group-line.is-single { padding-bottom: 4px; padding-top: 4px; }
+          .agent-worklog-tool.is-single[open] {
+            background: color-mix(in srgb, var(--modern-surface, #ffffff) 70%, var(--modern-bg, #f8fafc) 30%);
+            border-color: var(--modern-border, #cbd5e1);
+          }
+          .agent-worklog-tool.is-single .agent-group-title,
+          .agent-group-line.is-single .agent-group-title { font-weight: 500; }'
