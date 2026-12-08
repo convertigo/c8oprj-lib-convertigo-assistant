@@ -354,6 +354,31 @@
           color: #475569;
           }
           }
+          
+          /* Headings and tables of an answer, after Vibe''s Markdown: a heading hierarchy, tables as full-width grids with an
+             accent header row, a thin rule for --- . */
+          :host ::ng-deep markdown h1 { font-size: 1.3em; font-weight: 700; line-height: 1.3; margin: 16px 0 8px; }
+          :host ::ng-deep markdown h2 { font-size: 1.16em; font-weight: 700; line-height: 1.35; margin: 14px 0 6px; }
+          :host ::ng-deep markdown h3 { font-size: 1.05em; font-weight: 600; line-height: 1.4; margin: 12px 0 6px; }
+          :host ::ng-deep markdown h4,
+          :host ::ng-deep markdown h5,
+          :host ::ng-deep markdown h6 { color: var(--modern-muted, #94a3b8); font-size: 1em; font-weight: 600; margin: 10px 0 4px; }
+          :host ::ng-deep markdown h1:first-child,
+          :host ::ng-deep markdown h2:first-child,
+          :host ::ng-deep markdown h3:first-child { margin-top: 0; }
+          :host ::ng-deep markdown table { border-collapse: collapse; display: block; font-size: 14px; line-height: 1.45; margin: 6px 0 12px; max-width: 100%; overflow-x: auto; }
+          :host ::ng-deep markdown th,
+          :host ::ng-deep markdown td { border: 1px solid var(--modern-border, rgba(148, 163, 184, 0.35)); color: var(--modern-text, #f1f5f9); padding: 6px 10px; text-align: left; vertical-align: top; }
+          :host ::ng-deep markdown th { background: color-mix(in srgb, var(--modern-accent, #06b6d4) 12%, transparent); font-weight: 600; }
+          :host ::ng-deep markdown tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--modern-text, #f1f5f9) 4%, transparent); }
+          :host ::ng-deep markdown hr { border: 0; border-top: 1px solid var(--modern-border, rgba(148, 163, 184, 0.35)); margin: 14px 0; }
+          
+          /* Prism''s coy theme puts a light background behind operators, entities and URLs: in the dark theme it showed as grey
+             blocks in highlighted code ("a █ 2"). */
+          :host ::ng-deep markdown .token.operator,
+          :host ::ng-deep markdown .token.entity,
+          :host ::ng-deep markdown .token.url,
+          :host ::ng-deep markdown .token.variable { background: none !important; }
           '
 ↓TigoCodeBlockStyle [ngx.components.UIStyle-1792265584692]: 
   styleContent: 

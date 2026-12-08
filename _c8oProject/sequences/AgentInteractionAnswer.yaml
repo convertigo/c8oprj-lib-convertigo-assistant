@@ -1,0 +1,47 @@
+accessibility: Hidden
+comment: The user's answer to the agent from the Tigo panel - a question of the agent (Vibe ask_user_question, with action accept and content, or decline) or a permission request held in the Studio's "Confirmer avant de modifier" (with optionId), for a request the conversation is waiting for (js/agent_bridge_client.js answerInteraction, Bridge agent_interaction_answer).
+includeResponseElement: false
+responseTimeout: 30
+↓Run [steps.SimpleStep-1797000000201]: 
+  expression: |
+    'include("js/tigo_request_logs.js");
+    include("js/agent_bridge_client.js");
+    result = C8O.assistantAgentBridge.answerInteraction({
+      threadid: typeof threadid === "undefined" ? "" : threadid,
+      requestId: typeof requestId === "undefined" ? "" : requestId,
+      action: typeof action === "undefined" ? "" : action,
+      content: typeof content === "undefined" ? "" : content,
+      optionId: typeof optionId === "undefined" ? "" : optionId,
+      userId: typeof userId === "undefined" ? "" : userId
+    });'
+↓result [steps.JsonToXmlStep-1797000000202]: 
+  jsonObject: 
+    - xmlizable: 
+      - ↑classname: com.twinsoft.convertigo.beans.steps.SmartType
+      - SmartType: 
+        - ↑mode: JS
+        - →→: result
+  key: 
+    - xmlizable: 
+      - ↑classname: com.twinsoft.convertigo.beans.steps.SmartType
+      - SmartType: 
+        - ↑mode: PLAIN
+        - →→: result
+↓threadid [variables.RequestableVariable-1797000000203]: 
+  comment: The Tigo conversation waiting for the answer.
+  description: The Tigo conversation waiting for the answer.
+↓requestId [variables.RequestableVariable-1797000000204]: 
+  comment: The request id the panel got in AIData.interactions.
+  description: The request id the panel got in AIData.interactions.
+↓action [variables.RequestableVariable-1797000000205]: 
+  comment: For a question - accept (with content) or decline.
+  description: For a question - accept (with content) or decline.
+↓content [variables.RequestableVariable-1797000000206]: 
+  comment: For an accepted question - the answers as JSON, keyed like the questions of its schema (q0, q1...).
+  description: For an accepted question - the answers as JSON, keyed like the questions of its schema (q0, q1...).
+↓optionId [variables.RequestableVariable-1797000000207]: 
+  comment: For a permission - the option the user chose.
+  description: For a permission - the option the user chose.
+↓userId [variables.RequestableVariable-1797000000208]: 
+  comment: Ignored on a server, where the conversation belongs to the authenticated user.
+  description: Ignored on a server, where the conversation belongs to the authenticated user.

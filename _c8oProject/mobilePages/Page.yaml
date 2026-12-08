@@ -28,6 +28,7 @@ scriptContent:
         				}
         			}
         		} catch (e) {}
+        		this.loadPrismLanguages();
         		this.c8o.log.debug("[Assistant] loading with threadid: "+ this.threadid);
         		this.log("[Assistant] loading with threadid: "+ this.threadid);
         		this.installAgentSessionRecovery();
@@ -5965,7 +5966,7 @@ scriptContent:
         		}
         		var calls = this.getProgressToolCalls(step);
         		for (var i = 0; i < calls.length; i++) {
-        			if (this.worklogTrim(calls[i] && calls[i].detail).length) {
+        			if (this.worklogTrim(calls[i] && calls[i].detail).length || this.toolViewDiffHtml(calls[i]).length) {
         				return true;
         			}
         		}
@@ -6306,15 +6307,365 @@ scriptContent:
         		} else if (!writing && item && item.progressTitle) {
         			parts.push(item.progressTitle);
         		}
-        		if (count) {
+        		// A finished turn folds under this line: it counts what the fold hides (the agent''s messages and its tool calls),
+        		// as Vibe''s "Worked for 1m 12s · 2 messages · 3 tool calls"; a running turn keeps its steps.
+        		var counts = writing ? null : this.agentTurnCounts(item);
+        		if (counts && (counts.messages || counts.calls)) {
+        			if (counts.messages) {
+        				parts.push(this.conversationText(counts.messages > 1 ? "messages" : "oneMessage", { count: counts.messages }));
+        			}
+        			if (counts.calls) {
+        				parts.push(this.conversationText(counts.calls > 1 ? "calls" : "oneCall", { count: counts.calls }));
+        			}
+        		} else if (count) {
         			parts.push(count > 1 ? this.agentLayoutText("steps").replace("{count}", "" + count) : this.agentLayoutText("oneStep"));
         		}
         		return parts.length ? parts.join(" · ") : this.getProgressTitle(item);
+        	}
+        	public agentTurnCounts(item) {
+        		// What a turn''s work log holds: the agent''s own messages (its narration) and its tool calls, a batch counting each call.
+        		var steps = item && item.progressItems ? item.progressItems : [];
+        		var messages = 0, calls = 0;
+        		for (var i = 0; i < steps.length; i++) {
+        			var step = steps[i];
+        			if (!step || typeof step !== "object") {
+        				continue;
+        			}
+        			if (step.type === "tool") {
+        				var list = this.getProgressToolCalls(step);
+        				calls += list && list.length ? list.length : 1;
+        			} else if (step.type === "subagent") {
+        				calls += 1;
+        			} else if (!step.type || step.type === "narrative") {
+        				messages += 1;
+        			}
+        		}
+        		return { messages: messages, calls: calls };
+        	}
+        	public toolCallView(event) {
+        		// The structured view the client sends with a tool call (kind, command, files, arguments, output, diffs), kept per
+        		// call: a read that brings only its light form (no output, past the client''s budget) shows what an earlier read brought.
+        		var view = event && event.view && typeof event.view === "object" ? event.view : null;
+        		var key = event ? String(event.key || event.callId || "") : "";
+        		var self: any = this;
+        		if (!self.toolViewCache) {
+        			self.toolViewCache = {};
+        			self.toolViewOrder = [];
+        		}
+        		if (view && !view.light) {
+        			if (key.length) {
+        				if (!self.toolViewCache[key]) {
+        					self.toolViewOrder.push(key);
+        					if (self.toolViewOrder.length > 400) {
+        						delete self.toolViewCache[self.toolViewOrder.shift()];
+        					}
+        				}
+        				self.toolViewCache[key] = view;
+        			}
+        			return this.normalizeToolView(view);
+        		}
+        		var cached = key.length ? self.toolViewCache[key] : null;
+        		return cached ? this.normalizeToolView(cached) : (view ? this.normalizeToolView(view) : null);
+        	}
+        	public normalizeToolView(view) {
+        		// Lists of one item may come as an object and numbers as text through the engine''s JSON/XML steps.
+        		if (!view || view.normalized === true) {
+        			return view;
+        		}
+        		var list = function(value) {
+        			return Array.isArray(value) ? value : (value == null || value === "" ? [] : [value]);
+        		};
+        		["diffs", "patches", "sources", "paths"].forEach(function(field) {
+        			if (view[field] != null) {
+        				view[field] = list(view[field]);
+        			}
+        		});
+        		["exitCode", "lines", "startLine", "matches", "size", "items", "outputOmitted", "stderrOmitted", "diffsOmitted"].forEach(function(field) {
+        			if (view[field] != null && view[field] !== "" && !isNaN(Number(view[field]))) {
+        				view[field] = Number(view[field]);
+        			}
+        		});
+        		["created", "json", "streaming", "light"].forEach(function(field) {
+        			if (view[field] === "true" || view[field] === "false") {
+        				view[field] = view[field] === "true";
+        			}
+        		});
+        		(view.diffs || []).forEach(function(diff) {
+        			if (diff && diff.startLine != null) {
+        				diff.startLine = Number(diff.startLine) || 0;
+        			}
+        		});
+        		view.normalized = true;
+        		return view;
+        	}
+        	public loadPrismLanguages() {
+        		// The languages answers and tool bodies use most, after Prism''s own (markup, CSS, C-like, JavaScript): loaded here
+        		// once Prism is there, in order, since the build''s global scripts do not keep the order a component lists them in.
+        		var w: any = window as any;
+        		if (w.__tigoPrismLanguages) {
+        			return;
+        		}
+        		w.__tigoPrismLanguages = true;
+        		var loaders = [
+        			() => import("prismjs/components/prism-bash.min.js"),
+        			() => import("prismjs/components/prism-json.min.js"),
+        			() => import("prismjs/components/prism-yaml.min.js"),
+        			() => import("prismjs/components/prism-typescript.min.js"),
+        			() => import("prismjs/components/prism-java.min.js"),
+        			() => import("prismjs/components/prism-python.min.js"),
+        			() => import("prismjs/components/prism-sql.min.js"),
+        			() => import("prismjs/components/prism-diff.min.js")
+        		];
+        		var next = (index: number) => {
+        			if (index >= loaders.length || !w.Prism || !w.Prism.languages) {
+        				return;
+        			}
+        			loaders[index]().catch(() => {}).then(() => next(index + 1));
+        		};
+        		setTimeout(() => next(0), 0);
+        	}
+        	public panelInteractionsOf(item) {
+        		// The agent''s questions and permission requests waiting for the user while the turn runs (AIData.interactions), one
+        		// card each. A card keeps its object from a read to the next (keyed by its request), so the user''s choices stay.
+        		var raw = item && item.writing === true && item.interactions ? item.interactions : [];
+        		var list = Array.isArray(raw) ? raw : [raw];
+        		var self: any = this;
+        		self.interactionCards = self.interactionCards || {};
+        		var cards: any[] = [];
+        		list.forEach((entry: any) => {
+        			if (!entry || !entry.requestId) {
+        				return;
+        			}
+        			var card = self.interactionCards[entry.requestId];
+        			if (!card) {
+        				card = { requestId: entry.requestId, kind: entry.kind === "permission" ? "permission" : "question", answers: {}, busy: false, error: "", answered: "" };
+        				self.interactionCards[entry.requestId] = card;
+        			}
+        			card.raw = entry;
+        			cards.push(card);
+        		});
+        		return cards;
+        	}
+        	public interactionTitle(card) {
+        		if (!card) {
+        			return "";
+        		}
+        		if (card.kind === "permission") {
+        			var title = this.worklogTrim(card.raw && card.raw.title);
+        			return this.conversationText(title.length ? "permissionTitle" : "permissionTitleShort", { title: title.length > 120 ? title.substring(0, 119) + "…" : title });
+        		}
+        		var message = this.worklogTrim(card.raw && card.raw.message);
+        		var schema = card.raw && card.raw.schema;
+        		var description = this.worklogTrim(schema && schema.description);
+        		// Vibe''s message is a generic "User input required": the question itself is in the form.
+        		return description.length ? description : (message.length && !/^user input required$/i.test(message) ? message : this.conversationText("questionTitle"));
+        	}
+        	public interactionQuestions(card) {
+        		// The questions of an elicitation schema: one per property (q0, q1...), a single choice (oneOf) or several (an array
+        		// with items.anyOf), each with a free answer.
+        		if (!card || card.kind !== "question") {
+        			return [];
+        		}
+        		if (card.questions) {
+        			return card.questions;
+        		}
+        		var schema = card.raw && card.raw.schema ? card.raw.schema : {};
+        		var properties = schema.properties && typeof schema.properties === "object" ? schema.properties : {};
+        		var asList = (value: any) => Array.isArray(value) ? value : (value == null ? [] : [value]);
+        		card.questions = Object.keys(properties).map((key: string) => {
+        			var property = properties[key] || {};
+        			var multi = property.type === "array";
+        			var choices = multi ? asList(property.items && (property.items.anyOf || property.items.oneOf || property.items.enum)) : asList(property.oneOf || property.anyOf || property.enum);
+        			var options = choices.map((choice: any) => typeof choice === "object" && choice ? { value: "" + (choice.const != null ? choice.const : choice.title), title: "" + (choice.title || choice.const) } : { value: "" + choice, title: "" + choice });
+        			var title = this.worklogTrim(property.title);
+        			var description = this.worklogTrim(property.description);
+        			card.answers[key] = card.answers[key] || { chosen: [], other: "" };
+        			return { key: key, multi: multi, options: options, label: description.length ? description : title, help: description.length && title.length ? title : "" };
+        		});
+        		return card.questions;
+        	}
+        	public interactionChosen(card, question, option) {
+        		var answer = card && question && card.answers[question.key];
+        		return !!answer && answer.chosen.indexOf(option.value) !== -1;
+        	}
+        	public chooseInteractionOption(card, question, option) {
+        		if (!card || card.answered || card.busy) {
+        			return;
+        		}
+        		var answer = card.answers[question.key] = card.answers[question.key] || { chosen: [], other: "" };
+        		var index = answer.chosen.indexOf(option.value);
+        		if (question.multi) {
+        			if (index === -1) {
+        				answer.chosen.push(option.value);
+        			} else {
+        				answer.chosen.splice(index, 1);
+        			}
+        		} else {
+        			answer.chosen = index === -1 ? [option.value] : [];
+        			answer.other = "";
+        		}
+        	}
+        	public setInteractionOther(card, question, event) {
+        		if (!card || !question) {
+        			return;
+        		}
+        		var answer = card.answers[question.key] = card.answers[question.key] || { chosen: [], other: "" };
+        		answer.other = event && event.target ? "" + event.target.value : "";
+        		if (!question.multi && answer.other.trim().length) {
+        			answer.chosen = [];
+        		}
+        	}
+        	public interactionContent(card) {
+        		// The answers keyed like the schema: a single choice gives its value or the free answer, several give a list.
+        		var content: any = {};
+        		this.interactionQuestions(card).forEach((question: any) => {
+        			var answer = card.answers[question.key] || { chosen: [], other: "" };
+        			var other = ("" + (answer.other || "")).trim();
+        			content[question.key] = question.multi ? answer.chosen.concat(other.length ? [other] : []) : (other.length ? other : (answer.chosen[0] || ""));
+        		});
+        		return content;
+        	}
+        	public interactionActions(card) {
+        		if (!card) {
+        			return [];
+        		}
+        		if (card.kind === "permission") {
+        			var labels: any = { allow_once: "allowOnce", allow_always: "allowSession", allow_always_permanent: "allowAlways", reject_once: "deny" };
+        			var options = card.raw && card.raw.options ? (Array.isArray(card.raw.options) ? card.raw.options : [card.raw.options]) : [];
+        			return options.filter((option: any) => option && option.optionId).map((option: any, index: number) => ({
+        				id: option.optionId,
+        				label: labels[option.optionId] ? this.conversationText(labels[option.optionId]) : (option.name || option.optionId),
+        				primary: index === 0,
+        				danger: /reject|deny/i.test(option.optionId + " " + option.kind)
+        			}));
+        		}
+        		var content = this.interactionContent(card);
+        		var complete = Object.keys(content).every((key: string) => Array.isArray(content[key]) ? content[key].length > 0 : ("" + content[key]).trim().length > 0);
+        		return [
+        			{ id: "accept", label: this.conversationText("sendAnswer"), primary: true, disabled: !complete },
+        			{ id: "decline", label: this.conversationText("skipQuestion") }
+        		];
+        	}
+        	public runInteractionAction(card, action) {
+        		// The answer goes to the agent through AgentInteractionAnswer; the card says what was sent, or that it failed.
+        		var self: any = this;
+        		if (!card || !action || card.busy || card.answered || action.disabled) {
+        			return;
+        		}
+        		card.busy = true;
+        		card.error = "";
+        		var params: any = { threadid: self.local && self.local.Conversation ? self.local.Conversation : "", requestId: card.requestId };
+        		if (card.kind === "question") {
+        			params.action = action.id;
+        			if (action.id === "accept") {
+        				params.content = JSON.stringify(this.interactionContent(card));
+        			}
+        		} else {
+        			params.optionId = action.id;
+        		}
+        		self.c8o.callJsonObject("lib_ConvertigoAssistant.AgentInteractionAnswer", params).async().then((response: any) => {
+        			var result = response && response.response ? response.response : response;
+        			card.busy = false;
+        			if (result && result.ok === false && result.status !== "not_pending") {
+        				card.error = this.conversationText("answerError");
+        			} else {
+        				card.answered = action.id === "decline" ? this.conversationText("questionSkipped") : this.conversationText("answerSent", { label: action.label });
+        			}
+        			if (self.tick) {
+        				self.tick();
+        			}
+        		}).catch(() => {
+        			card.busy = false;
+        			card.error = this.conversationText("answerError");
+        			if (self.tick) {
+        				self.tick();
+        			}
+        		});
+        	}
+        	public interactionDetailMarkdown(card) {
+        		// What a permission is asked for, as the work log shows calls: the command, the arguments, the file.
+        		return card && card.kind === "permission" && card.raw && card.raw.view ? this.toolViewMarkdown(this.normalizeToolView(card.raw.view), "pending") : "";
+        	}
+        	public interactionDiffHtml(card) {
+        		return card && card.kind === "permission" && card.raw && card.raw.view ? this.toolViewDiffHtml({ view: this.normalizeToolView(card.raw.view) }) : "";
+        	}
+        	public isWorklogOpen(item) {
+        		// The work log is open while its turn runs and folds once the answer is written, so the answer reads right under the
+        		// question (Vibe''s "Worked for" fold). [open] is set only when this value changes: a log the user opens again stays
+        		// open, and a conversation opened from the history shows its turns folded.
+        		return !!item && item.writing === true;
+        	}
+        	public answerErrorLabel(item) {
+        		// The line above an answer that ends a failed (red) or stopped (amber) turn.
+        		return this.conversationText(item && item.errorKind === "stopped" ? "answerStopped" : "answerFailed");
+        	}
+        	public conversationText(key, values?) {
+        		// The words of the conversation''s formatting (turn counts, error lines, tool verbs, diffs), in the panel''s four
+        		// languages; {name} placeholders take the values given.
+        		var texts = {
+        			fr: {
+        				messages: "{count} messages", oneMessage: "1 message", calls: "{count} appels", oneCall: "1 appel",
+        				answerFailed: "La demande n''a pas abouti", answerStopped: "Tour arrêté avant la fin",
+        				lines: "{count} lignes", oneLine: "1 ligne", files: "{count} fichiers", inPath: "dans {path}", matches: "{count} résultats", oneMatch: "1 résultat",
+        				omittedLines: "… {count} lignes masquées …", noOutput: "(aucune sortie)", exitCode: "code de sortie {code}", chars: "{count} caractères", arguments: "Arguments",
+        				questionTitle: "L''agent vous pose une question", permissionTitle: "L''agent demande l''autorisation : {title}", permissionTitleShort: "L''agent demande une autorisation", otherAnswer: "Autre réponse…", sendAnswer: "Envoyer", skipQuestion: "Ignorer", allowOnce: "Autoriser une fois", allowSession: "Autoriser pour la session", allowAlways: "Toujours autoriser", deny: "Refuser", answerSent: "Envoyé : {label}", questionSkipped: "Question ignorée", answerError: "La réponse n''a pas pu être envoyée. Réessayez."
+        			},
+        			en: {
+        				messages: "{count} messages", oneMessage: "1 message", calls: "{count} tool calls", oneCall: "1 tool call",
+        				answerFailed: "The request did not complete", answerStopped: "Turn stopped before the end",
+        				lines: "{count} lines", oneLine: "1 line", files: "{count} files", inPath: "in {path}", matches: "{count} matches", oneMatch: "1 match",
+        				omittedLines: "… {count} lines left out …", noOutput: "(no output)", exitCode: "exit code {code}", chars: "{count} characters", arguments: "Arguments",
+        				questionTitle: "The agent has a question", permissionTitle: "The agent asks for permission: {title}", permissionTitleShort: "The agent asks for permission", otherAnswer: "Other answer…", sendAnswer: "Send", skipQuestion: "Skip", allowOnce: "Allow once", allowSession: "Allow for this session", allowAlways: "Always allow", deny: "Deny", answerSent: "Sent: {label}", questionSkipped: "Question skipped", answerError: "The answer could not be sent. Try again."
+        			},
+        			it: {
+        				messages: "{count} messaggi", oneMessage: "1 messaggio", calls: "{count} chiamate", oneCall: "1 chiamata",
+        				answerFailed: "La richiesta non è andata a buon fine", answerStopped: "Turno interrotto prima della fine",
+        				lines: "{count} righe", oneLine: "1 riga", files: "{count} file", inPath: "in {path}", matches: "{count} risultati", oneMatch: "1 risultato",
+        				omittedLines: "… {count} righe omesse …", noOutput: "(nessun output)", exitCode: "codice di uscita {code}", chars: "{count} caratteri", arguments: "Argomenti",
+        				questionTitle: "L''agente ha una domanda", permissionTitle: "L''agente chiede l''autorizzazione: {title}", permissionTitleShort: "L''agente chiede un''autorizzazione", otherAnswer: "Altra risposta…", sendAnswer: "Invia", skipQuestion: "Ignora", allowOnce: "Consenti una volta", allowSession: "Consenti per la sessione", allowAlways: "Consenti sempre", deny: "Rifiuta", answerSent: "Inviato: {label}", questionSkipped: "Domanda ignorata", answerError: "Impossibile inviare la risposta. Riprova."
+        			},
+        			es: {
+        				messages: "{count} mensajes", oneMessage: "1 mensaje", calls: "{count} llamadas", oneCall: "1 llamada",
+        				answerFailed: "La solicitud no se completó", answerStopped: "Turno detenido antes del final",
+        				lines: "{count} líneas", oneLine: "1 línea", files: "{count} archivos", inPath: "en {path}", matches: "{count} resultados", oneMatch: "1 resultado",
+        				omittedLines: "… {count} líneas omitidas …", noOutput: "(sin salida)", exitCode: "código de salida {code}", chars: "{count} caracteres", arguments: "Argumentos",
+        				questionTitle: "El agente tiene una pregunta", permissionTitle: "El agente pide permiso: {title}", permissionTitleShort: "El agente pide un permiso", otherAnswer: "Otra respuesta…", sendAnswer: "Enviar", skipQuestion: "Omitir", allowOnce: "Permitir una vez", allowSession: "Permitir en esta sesión", allowAlways: "Permitir siempre", deny: "Rechazar", answerSent: "Enviado: {label}", questionSkipped: "Pregunta omitida", answerError: "No se pudo enviar la respuesta. Inténtalo de nuevo."
+        			}
+        		};
+        		var table = texts[this.agentUiLanguage()] || texts.en;
+        		var text = table[key] != null ? table[key] : (texts.en[key] != null ? texts.en[key] : key);
+        		if (values) {
+        			for (var name in values) {
+        				text = text.split("{" + name + "}").join(values[name] == null ? "" : "" + values[name]);
+        			}
+        		}
+        		return text;
         	}
         	public progressCallTarget(call) {
         		// The short name of what a call worked on: the object of a Convertigo call, the file of an edit, the command run.
         		var kind = (call && call.kind) || "other";
         		var label = this.worklogTrim(call && call.label);
+        		var view = call && call.view;
+        		if (view && view.kind) {
+        			// From the call''s structured view: the command''s first words, the file''s name, the object, the pattern.
+        			if (view.kind === "shell" && view.command) {
+        				return this.worklogTrim(view.command).split(/\s+/).slice(0, 2).join(" ");
+        			}
+        			var viewPath = this.worklogTrim(view.path || (view.paths && view.paths[0]) || "");
+        			if (viewPath.length) {
+        				return viewPath.split("/").filter((part: string) => part.length).slice(-1)[0] || viewPath;
+        			}
+        			if (view.kind === "mcp" || view.kind === "browser") {
+        				var objectName = this.toolViewTarget(view).split(".").slice(-1)[0].replace(/^[a-z]+:/, "");
+        				if (objectName.length) {
+        					return objectName;
+        				}
+        				return this.toolMcpTitle(view.server, view.tool || "");
+        			}
+        			if (view.pattern || view.query) {
+        				return "''" + this.worklogTrim(view.pattern || view.query).substring(0, 40) + "''";
+        			}
+        		}
         		if (kind === "convertigo") {
         			var key = this.progressToolKeyArgument(call && call.detail);
         			var segments = key.split(".");
@@ -6332,6 +6683,57 @@ scriptContent:
         			return path ? path[1] : label.split(/\s+/).slice(-1)[0];
         		}
         		return label.length > 48 ? label.substring(0, 47) + "…" : label;
+        	}
+        	public toolGroupPhrase(kind, count) {
+        		// One part of a group''s line, in Vibe''s vocabulary: "ran 2 commands", "read 3 files" (distinct files), in four languages.
+        		var phrases: any = {
+        			fr: { command: ["{n} commande lancée", "{n} commandes lancées"], read: ["{n} fichier lu", "{n} fichiers lus"], edit: ["{n} fichier modifié", "{n} fichiers modifiés"], search: ["{n} recherche", "{n} recherches"], web: ["{n} recherche web", "{n} recherches web"], convertigo: ["{n} appel Convertigo", "{n} appels Convertigo"], browser: ["{n} action navigateur", "{n} actions navigateur"], plan: ["plan mis à jour", "plan mis à jour {n} fois"], skill: ["{n} skill chargé", "{n} skills chargés"], agent: ["{n} sous-agent", "{n} sous-agents"], other: ["{n} autre outil", "{n} autres outils"] },
+        			en: { command: ["ran {n} command", "ran {n} commands"], read: ["read {n} file", "read {n} files"], edit: ["edited {n} file", "edited {n} files"], search: ["ran {n} search", "ran {n} searches"], web: ["{n} web lookup", "{n} web lookups"], convertigo: ["{n} Convertigo call", "{n} Convertigo calls"], browser: ["{n} browser action", "{n} browser actions"], plan: ["updated the plan", "updated the plan {n} times"], skill: ["loaded {n} skill", "loaded {n} skills"], agent: ["ran {n} sub-agent", "ran {n} sub-agents"], other: ["{n} other tool", "{n} other tools"] },
+        			it: { command: ["{n} comando eseguito", "{n} comandi eseguiti"], read: ["{n} file letto", "{n} file letti"], edit: ["{n} file modificato", "{n} file modificati"], search: ["{n} ricerca", "{n} ricerche"], web: ["{n} ricerca web", "{n} ricerche web"], convertigo: ["{n} chiamata Convertigo", "{n} chiamate Convertigo"], browser: ["{n} azione browser", "{n} azioni browser"], plan: ["piano aggiornato", "piano aggiornato {n} volte"], skill: ["{n} skill caricata", "{n} skill caricate"], agent: ["{n} sotto-agente", "{n} sotto-agenti"], other: ["{n} altro strumento", "{n} altri strumenti"] },
+        			es: { command: ["{n} comando ejecutado", "{n} comandos ejecutados"], read: ["{n} archivo leído", "{n} archivos leídos"], edit: ["{n} archivo modificado", "{n} archivos modificados"], search: ["{n} búsqueda", "{n} búsquedas"], web: ["{n} búsqueda web", "{n} búsquedas web"], convertigo: ["{n} llamada Convertigo", "{n} llamadas Convertigo"], browser: ["{n} acción del navegador", "{n} acciones del navegador"], plan: ["plan actualizado", "plan actualizado {n} veces"], skill: ["{n} skill cargado", "{n} skills cargados"], agent: ["{n} subagente", "{n} subagentes"], other: ["{n} otra herramienta", "{n} otras herramientas"] }
+        		};
+        		var table = phrases[this.agentUiLanguage()] || phrases.en;
+        		var pair = table[kind] || table.other;
+        		return pair[Number(count) > 1 ? 1 : 0].replace("{n}", "" + count);
+        	}
+        	public toolGroupTitle(calls) {
+        		// "Ran 2 commands, read 3 files, 4 Convertigo calls": kinds in the order they came, reads and edits counting distinct
+        		// files, the first letter capitalized.
+        		var order = [];
+        		var counts: any = {};
+        		var files: any = {};
+        		for (var i = 0; i < calls.length; i++) {
+        			var call = calls[i] || {};
+        			var kind = call.kind || "other";
+        			if (!counts[kind]) {
+        				counts[kind] = 0;
+        				files[kind] = [];
+        				order.push(kind);
+        			}
+        			counts[kind]++;
+        			var path = call.view && (call.view.path || (call.view.paths && call.view.paths[0]));
+        			if ((kind === "read" || kind === "edit") && path && files[kind].indexOf(path) === -1) {
+        				files[kind].push(path);
+        			}
+        		}
+        		var parts = [];
+        		for (var k = 0; k < order.length; k++) {
+        			var n = (order[k] === "read" || order[k] === "edit") && files[order[k]].length ? files[order[k]].length : counts[order[k]];
+        			parts.push(this.toolGroupPhrase(order[k], n));
+        		}
+        		var title = parts.join(", ");
+        		return title.charAt(0).toUpperCase() + title.substring(1);
+        	}
+        	public toolCallLine(call) {
+        		// A call''s own line: its label, and for a failed call the first line of its error.
+        		var label = this.worklogTrim(call && call.label);
+        		var status = this.worklogTrim(call && call.status).toLowerCase();
+        		var error = call && call.view ? this.worklogTrim(call.view.error) : "";
+        		if ((status === "failed" || status === "error") && error.length) {
+        			var first = error.split("\n")[0];
+        			label += " — " + (first.length > 120 ? first.substring(0, 119) + "…" : first);
+        		}
+        		return label;
         	}
         	public getProgressGroupView(step) {
         		// One readable header per group of calls: kind badge, counts, the objects touched, successes, failures and time.
@@ -6380,17 +6782,16 @@ scriptContent:
         				last = completed;
         			}
         		}
-        		var parts = [];
-        		for (var k = 0; k < order.length; k++) {
-        			parts.push(this.progressToolWord(order[k], counts[order[k]]));
-        		}
-        		var badges: any = { convertigo: "C", command: "$", edit: "✎", read: "≡", search: "⌕", browser: "◎", plan: "☰", skill: "★", other: "•" };
+        		var badges: any = { convertigo: "C", command: "$", edit: "✎", read: "≡", search: "⌕", web: "◍", browser: "◎", plan: "☰", skill: "★", agent: "⧉", other: "•" };
         		var groupKind = order.length === 1 ? order[0] : "mixed";
-        		var sub = calls.length === 1 ? this.worklogTrim(calls[0] && calls[0].label) : targets.slice(0, 4).join(", ") + (targets.length > 4 ? " …" : "");
+        		// A lone call is one line, its own words (Vibe groups only two calls or more); a group counts its calls by kind.
+        		var single = calls.length === 1;
+        		var sub = single ? "" : targets.slice(0, 4).join(", ") + (targets.length > 4 ? " …" : "");
         		var view = {
         			kind: groupKind,
         			badge: groupKind === "mixed" ? "◆" : (badges[groupKind] || "•"),
-        			title: parts.join(", "),
+        			title: single ? this.toolCallLine(calls[0]) || this.toolGroupTitle(calls) : this.toolGroupTitle(calls),
+        			single: single,
         			sub: sub,
         			ok: ok,
         			failed: failed,
@@ -7154,8 +7555,9 @@ scriptContent:
         					rawTitle: event.title,
         					groupKey: event.groupKey || "",
         					input: event.input || "",
+        					view: this.toolCallView(event),
         					reasoning: event.reasoning || null,
-        					detail: detail.length && detail.indexOf("\x60\x60\x60") !== 0 ? "\x60\x60\x60\n" + detail.replace(/\x60\x60\x60/g, "''''''") + "\n\x60\x60\x60" : detail,
+        					detail: this.toolViewMarkdown(this.toolCallView(event), event.status || "completed") || (detail.length && detail.indexOf("\x60\x60\x60") !== 0 ? "\x60\x60\x60\n" + detail.replace(/\x60\x60\x60/g, "''''''") + "\n\x60\x60\x60" : detail),
         					status: event.status || "completed",
         					startedAt: at,
         					completedAt: done,
@@ -8782,7 +9184,402 @@ scriptContent:
         		}
         		return "";
         	}
+        	public toolViewRunning(call) {
+        		var status = this.worklogTrim(call && call.status).toLowerCase();
+        		return !!call && (call.current === true || status === "running" || status === "in_progress" || status === "pending");
+        	}
+        	public toolVerb(kind, running) {
+        		// The verb that opens a call''s line, as Vibe words it ("Ran npm test", "Read 2 lines from app.log"), running or done,
+        		// in the panel''s four languages.
+        		var verbs: any = {
+        			fr: { shell: ["Exécute", "Exécuté"], read: ["Lit", "Lu"], edit: ["Modifie", "Modifié"], create: ["Crée", "Créé"], write: ["Écrit", "Écrit"], search: ["Cherche", "Cherché"], web_search: ["Cherche sur le web", "Cherché sur le web"], web_fetch: ["Ouvre", "Ouvert"], todo: ["Met à jour le plan", "Plan mis à jour"], skill: ["Charge le skill", "Skill chargé"], subagent: ["Délègue", "Délégué"], browser: ["Navigateur", "Navigateur"] },
+        			en: { shell: ["Running", "Ran"], read: ["Reading", "Read"], edit: ["Editing", "Edited"], create: ["Creating", "Created"], write: ["Writing", "Wrote"], search: ["Searching", "Searched"], web_search: ["Searching the web", "Searched the web"], web_fetch: ["Fetching", "Fetched"], todo: ["Updating the plan", "Updated the plan"], skill: ["Loading skill", "Loaded skill"], subagent: ["Delegating", "Delegated"], browser: ["Browser", "Browser"] },
+        			it: { shell: ["Esegue", "Eseguito"], read: ["Legge", "Letto"], edit: ["Modifica", "Modificato"], create: ["Crea", "Creato"], write: ["Scrive", "Scritto"], search: ["Cerca", "Cercato"], web_search: ["Cerca sul web", "Cercato sul web"], web_fetch: ["Apre", "Aperto"], todo: ["Aggiorna il piano", "Piano aggiornato"], skill: ["Carica la skill", "Skill caricata"], subagent: ["Delega", "Delegato"], browser: ["Browser", "Browser"] },
+        			es: { shell: ["Ejecuta", "Ejecutado"], read: ["Lee", "Leído"], edit: ["Modifica", "Modificado"], create: ["Crea", "Creado"], write: ["Escribe", "Escrito"], search: ["Busca", "Buscado"], web_search: ["Busca en la web", "Buscado en la web"], web_fetch: ["Abre", "Abierto"], todo: ["Actualiza el plan", "Plan actualizado"], skill: ["Carga el skill", "Skill cargado"], subagent: ["Delega", "Delegado"], browser: ["Navegador", "Navegador"] }
+        		};
+        		var table = verbs[this.agentUiLanguage()] || verbs.en;
+        		var pair = table[kind] || verbs.en[kind];
+        		return pair ? pair[running ? 0 : 1] : "";
+        	}
+        	public toolDiffRows(oldText, newText, startLine) {
+        		// A unified diff as rows, after Vibe''s diff layout (its rules, Apache-2.0): two lines of context around each change,
+        		// a "…" row between hunks, old line numbers on removed rows and new ones on added and context rows when the start
+        		// line is known. Rows: {t: " " | "+" | "-" | "…", o, n, text}.
+        		var a = oldText == null || oldText === "" ? [] : ("" + oldText).replace(/\r\n/g, "\n").split("\n");
+        		var b = newText == null || newText === "" ? [] : ("" + newText).replace(/\r\n/g, "\n").split("\n");
+        		var pre = 0;
+        		while (pre < a.length && pre < b.length && a[pre] === b[pre]) {
+        			pre++;
+        		}
+        		var suf = 0;
+        		while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) {
+        			suf++;
+        		}
+        		var ops: any[] = [];
+        		for (var p = 0; p < pre; p++) {
+        			ops.push({ t: " ", ai: p, bi: p });
+        		}
+        		var am = a.slice(pre, a.length - suf);
+        		var bm = b.slice(pre, b.length - suf);
+        		if (am.length && bm.length && am.length * bm.length <= 250000) {
+        			// Longest common subsequence of the middle, read back as removed / added / kept lines.
+        			var rows = am.length + 1, cols = bm.length + 1;
+        			var lcs = new Array(rows * cols).fill(0);
+        			for (var i = am.length - 1; i >= 0; i--) {
+        				for (var j = bm.length - 1; j >= 0; j--) {
+        					lcs[i * cols + j] = am[i] === bm[j] ? lcs[(i + 1) * cols + j + 1] + 1 : Math.max(lcs[(i + 1) * cols + j], lcs[i * cols + j + 1]);
+        				}
+        			}
+        			var x = 0, y = 0;
+        			while (x < am.length || y < bm.length) {
+        				if (x < am.length && y < bm.length && am[x] === bm[y]) {
+        					ops.push({ t: " ", ai: pre + x, bi: pre + y });
+        					x++;
+        					y++;
+        				} else if (x < am.length && (y >= bm.length || lcs[(x + 1) * cols + y] >= lcs[x * cols + y + 1])) {
+        					// Removed lines come before the lines that replace them, as in a unified diff.
+        					ops.push({ t: "-", ai: pre + x });
+        					x++;
+        				} else {
+        					ops.push({ t: "+", bi: pre + y });
+        					y++;
+        				}
+        			}
+        		} else {
+        			for (var r = 0; r < am.length; r++) {
+        				ops.push({ t: "-", ai: pre + r });
+        			}
+        			for (var s = 0; s < bm.length; s++) {
+        				ops.push({ t: "+", bi: pre + s });
+        			}
+        		}
+        		for (var q = 0; q < suf; q++) {
+        			ops.push({ t: " ", ai: a.length - suf + q, bi: b.length - suf + q });
+        		}
+        		var start = Number(startLine || 0);
+        		var keep = new Array(ops.length).fill(false);
+        		for (var k = 0; k < ops.length; k++) {
+        			if (ops[k].t !== " ") {
+        				for (var c = Math.max(0, k - 2); c <= Math.min(ops.length - 1, k + 2); c++) {
+        					keep[c] = true;
+        				}
+        			}
+        		}
+        		var out: any[] = [];
+        		var gap = false;
+        		for (var m = 0; m < ops.length; m++) {
+        			if (!keep[m]) {
+        				gap = out.length > 0;
+        				continue;
+        			}
+        			if (gap) {
+        				out.push({ t: "…", o: "", n: "", text: "" });
+        				gap = false;
+        			}
+        			var op = ops[m];
+        			out.push({
+        				t: op.t,
+        				o: start && op.t !== "+" ? "" + (start + op.ai) : "",
+        				n: start && op.t !== "-" ? "" + (start + op.bi) : "",
+        				text: op.t === "-" ? a[op.ai] : b[op.bi]
+        			});
+        		}
+        		return out;
+        	}
+        	public toolViewDiffStat(view) {
+        		// "+12 −3": the lines an edit added and removed, from its diffs or the unified patches of Codex.
+        		if (!view) {
+        			return null;
+        		}
+        		var added = 0, removed = 0, any = false;
+        		(view.diffs || []).forEach((diff: any) => {
+        			any = true;
+        			this.toolDiffRows(diff && diff.oldText, diff && diff.newText, 0).forEach((row: any) => {
+        				added += row.t === "+" ? 1 : 0;
+        				removed += row.t === "-" ? 1 : 0;
+        			});
+        		});
+        		(view.patches || []).forEach((patch: any) => {
+        			any = true;
+        			("" + (patch && patch.diff || "")).split("\n").forEach((line: string) => {
+        				if (/^\+(?!\+\+ )/.test(line)) {
+        					added++;
+        				} else if (/^-(?!-- )/.test(line)) {
+        					removed++;
+        				}
+        			});
+        		});
+        		return any ? { added: added, removed: removed } : null;
+        	}
+        	public toolMcpTitle(server, tool) {
+        		// A Convertigo or No Code tool, named for the user: "Formulaire · lecture" for nocode-form-get, else the tool''s own name.
+        		var name = this.worklogTrim(tool).replace(/_/g, "-");
+        		var nocode = /^nocode-(.+)$/.exec(name);
+        		if (!nocode) {
+        			return name;
+        		}
+        		var language = this.agentUiLanguage();
+        		var nouns: any = {
+        			fr: { form: "Formulaire", app: "Application", workflow: "Workflow", "baserow-catalog": "Catalogue Baserow", "baserow-rows": "Lignes Baserow", "baserow-schema": "Schéma Baserow", attachment: "Pièce jointe", report: "Signalement", "form-contract": "Composants des formulaires", "form-preview": "Aperçu du formulaire", "form-version": "Version du formulaire", "workflow-form": "Formulaire du workflow" },
+        			en: { form: "Form", app: "Application", workflow: "Workflow", "baserow-catalog": "Baserow catalog", "baserow-rows": "Baserow rows", "baserow-schema": "Baserow schema", attachment: "Attachment", report: "Report", "form-contract": "Form components", "form-preview": "Form preview", "form-version": "Form version", "workflow-form": "Workflow form" },
+        			it: { form: "Modulo", app: "Applicazione", workflow: "Workflow", "baserow-catalog": "Catalogo Baserow", "baserow-rows": "Righe Baserow", "baserow-schema": "Schema Baserow", attachment: "Allegato", report: "Segnalazione", "form-contract": "Componenti dei moduli", "form-preview": "Anteprima del modulo", "form-version": "Versione del modulo", "workflow-form": "Modulo del workflow" },
+        			es: { form: "Formulario", app: "Aplicación", workflow: "Workflow", "baserow-catalog": "Catálogo Baserow", "baserow-rows": "Filas Baserow", "baserow-schema": "Esquema Baserow", attachment: "Adjunto", report: "Informe", "form-contract": "Componentes de formularios", "form-preview": "Vista previa del formulario", "form-version": "Versión del formulario", "workflow-form": "Formulario del workflow" }
+        		};
+        		var actions: any = {
+        			fr: { get: "lecture", list: "liste", create: "création", edit: "modification", update: "modification", publish: "publication", validate: "validation", delete: "suppression", apply: "modification", capture: "capture", compile: "compilation", read: "lecture" },
+        			en: { get: "read", list: "list", create: "create", edit: "edit", update: "update", publish: "publish", validate: "validate", delete: "delete", apply: "change", capture: "capture", compile: "compile", read: "read" },
+        			it: { get: "lettura", list: "elenco", create: "creazione", edit: "modifica", update: "modifica", publish: "pubblicazione", validate: "convalida", delete: "eliminazione", apply: "modifica", capture: "cattura", compile: "compilazione", read: "lettura" },
+        			es: { get: "lectura", list: "lista", create: "creación", edit: "modificación", update: "modificación", publish: "publicación", validate: "validación", delete: "eliminación", apply: "modificación", capture: "captura", compile: "compilación", read: "lectura" }
+        		};
+        		var parts = nocode[1].split("-");
+        		var action = parts.pop();
+        		var noun = parts.join("-");
+        		var nounTable = nouns[language] || nouns.en;
+        		var actionTable = actions[language] || actions.en;
+        		if (!nounTable[noun] || !actionTable[action]) {
+        			return name;
+        		}
+        		return nounTable[noun] + " · " + actionTable[action];
+        	}
+        	public toolViewTarget(view) {
+        		// The object a Convertigo call works on, from its arguments (a QName, a requestable, a project, a form...).
+        		var args = view && view.args && typeof view.args === "object" ? view.args : {};
+        		var keys = ["qname", "targetQName", "target", "requestable", "source", "project", "projectName", "name", "formName", "title", "url", "id"];
+        		for (var i = 0; i < keys.length; i++) {
+        			var value = args[keys[i]];
+        			if (typeof value === "string" && value.trim().length) {
+        				var text = value.trim();
+        				return text.length > 70 ? "…" + text.substring(text.length - 69) : text;
+        			}
+        		}
+        		return "";
+        	}
+        	public describeToolView(view, call) {
+        		// One line per call from its structured view: "<verb> <target> <suffix>", Vibe''s wording; null without a view.
+        		if (!view || typeof view !== "object" || !view.kind) {
+        			return null;
+        		}
+        		var running = this.toolViewRunning(call);
+        		var kinds: any = { shell: "command", read: "read", edit: "edit", write: "edit", search: "search", web_search: "web", web_fetch: "web", todo: "plan", skill: "skill", subagent: "agent", browser: "browser" };
+        		var kind = kinds[view.kind] || "other";
+        		var verb = "";
+        		var target = "";
+        		var suffix = "";
+        		var one = (text: any, max: number) => {
+        			var line = this.worklogTrim(("" + (text == null ? "" : text)).split("\n").filter((l: string) => l.trim().length)[0] || "").replace(/\s+/g, " ");
+        			return line.length > max ? line.substring(0, max - 1) + "…" : line;
+        		};
+        		if (view.kind === "shell") {
+        			verb = this.toolVerb("shell", running);
+        			target = one(view.command, 140);
+        			if (view.exitCode != null && Number(view.exitCode) !== 0) {
+        				suffix = "exit " + view.exitCode;
+        			}
+        		} else if (view.kind === "read") {
+        			verb = this.toolVerb("read", running);
+        			target = this.shortenAgentPath(view.path || "");
+        			if (view.lines) {
+        				suffix = this.conversationText(Number(view.lines) > 1 ? "lines" : "oneLine", { count: view.lines });
+        			}
+        		} else if (view.kind === "edit" || view.kind === "write") {
+        			verb = this.toolVerb(view.kind === "write" ? (view.created ? "create" : "write") : "edit", running);
+        			var paths = view.paths && view.paths.length > 1 ? view.paths : null;
+        			target = paths ? this.conversationText("files", { count: paths.length }) : this.shortenAgentPath(view.path || "");
+        			var stat = this.toolViewDiffStat(view);
+        			if (stat && (stat.added || stat.removed)) {
+        				suffix = (stat.added ? "+" + stat.added : "") + (stat.added && stat.removed ? " " : "") + (stat.removed ? "−" + stat.removed : "");
+        			}
+        		} else if (view.kind === "search") {
+        			verb = this.toolVerb("search", running);
+        			target = view.pattern ? "''" + one(view.pattern, 60) + "''" : "";
+        			if (view.path) {
+        				target += (target.length ? " " : "") + this.conversationText("inPath", { path: this.shortenAgentPath(view.path) });
+        			}
+        			if (view.matches != null) {
+        				suffix = this.conversationText(Number(view.matches) === 1 ? "oneMatch" : "matches", { count: view.matches });
+        			}
+        		} else if (view.kind === "web_search") {
+        			verb = this.toolVerb("web_search", running);
+        			target = view.query ? "''" + one(view.query, 80) + "''" : "";
+        		} else if (view.kind === "web_fetch") {
+        			verb = this.toolVerb("web_fetch", running);
+        			var host = /^[a-z]+:\/\/([^\/?#]+)/i.exec(view.url || "");
+        			target = host ? host[1] : one(view.url, 80);
+        		} else if (view.kind === "todo") {
+        			verb = this.toolVerb("todo", running);
+        		} else if (view.kind === "skill") {
+        			verb = this.toolVerb("skill", running);
+        			target = one(view.name, 60);
+        		} else if (view.kind === "subagent") {
+        			verb = this.toolVerb("subagent", running);
+        			target = one(view.task, 90);
+        		} else if (view.kind === "mcp" || view.kind === "browser") {
+        			var server = this.worklogTrim(view.server);
+        			if (view.kind === "mcp" && /convertigo/i.test(server)) {
+        				kind = "convertigo";
+        			}
+        			var objectName = this.toolViewTarget(view);
+        			var label = (kind === "convertigo" ? "Convertigo" : (server || this.toolVerb("browser", running))) + " · " + this.toolMcpTitle(server, view.tool || "") + (objectName.length ? " · " + objectName : "");
+        			return { kind: kind, label: label, verb: "", target: label, suffix: "" };
+        		} else {
+        			return null;
+        		}
+        		var text = verb + (target.length ? " " + target : "");
+        		return { kind: kind, label: text + (suffix.length ? " · " + suffix : ""), verb: verb, target: target, suffix: suffix };
+        	}
+        	public toolFence(language, text) {
+        		// A fenced block whose own fences cannot close it early.
+        		return "\x60\x60\x60" + (language || "text") + "\n" + ("" + (text == null ? "" : text)).replace(/\x60\x60\x60/g, "''''''") + "\n\x60\x60\x60";
+        	}
+        	public toolFenceLanguage(path) {
+        		var match = /\.([A-Za-z0-9]+)$/.exec("" + (path || ""));
+        		var languages: any = { js: "javascript", mjs: "javascript", cjs: "javascript", ts: "typescript", json: "json", yaml: "yaml", yml: "yaml", java: "java", py: "python", sql: "sql", sh: "bash", bash: "bash", zsh: "bash", html: "markup", xml: "markup", svg: "markup", css: "css", scss: "css" };
+        		return match ? (languages[match[1].toLowerCase()] || "text") : "text";
+        	}
+        	public toolMarkdownLink(label, url) {
+        		var href = this.worklogTrim(url).replace(/\(/g, "%28").replace(/\)/g, "%29").replace(/\s/g, "%20");
+        		return "[" + this.worklogTrim(label || url).replace(/[\[\]]/g, "") + "](" + href + ")";
+        	}
+        	public toolViewMarkdown(view, status) {
+        		// The folded body of a call from its structured view, as Vibe shows it under the call: the command and its output
+        		// with its lines, the file read in its language, the matches, the web sources as links, the arguments and result
+        		// of a Convertigo call. Empty without a view: the call keeps its former preview.
+        		if (!view || typeof view !== "object" || !view.kind || view.light === true) {
+        			return "";
+        		}
+        		var parts: any[] = [];
+        		var omitted = (count: any) => count ? "*" + this.conversationText("omittedLines", { count: count }) + "*\n\n" : "";
+        		var failed = /^(failed|error)$/.test(this.worklogTrim(status).toLowerCase());
+        		if (view.error && (failed || !view.output)) {
+        			parts.push("**✕** " + this.worklogTrim(view.error).replace(/\n+/g, " "));
+        		}
+        		if (view.kind === "shell") {
+        			if (view.command) {
+        				parts.push(this.toolFence("bash", view.command));
+        			}
+        			if (view.output) {
+        				parts.push(omitted(view.outputOmitted) + this.toolFence("text", view.output));
+        			} else if (!this.toolViewRunning({ status: status }) && !view.error) {
+        				parts.push("*" + this.conversationText("noOutput") + "*");
+        			}
+        			if (view.stderr) {
+        				parts.push("stderr\n\n" + this.toolFence("text", view.stderr));
+        			}
+        			if (view.exitCode != null && Number(view.exitCode) !== 0) {
+        				parts.push("*" + this.conversationText("exitCode", { code: view.exitCode }) + "*");
+        			}
+        		} else if (view.kind === "read" || view.kind === "search") {
+        			if (view.output) {
+        				parts.push(omitted(view.outputOmitted) + this.toolFence(view.kind === "read" ? this.toolFenceLanguage(view.path) : "text", view.output));
+        			}
+        		} else if (view.kind === "web_search") {
+        			if (view.answer) {
+        				parts.push(view.answer);
+        			}
+        			if (view.sources && view.sources.length) {
+        				parts.push(view.sources.map((source: any) => "- " + this.toolMarkdownLink(source.title, source.url)).join("\n"));
+        			}
+        		} else if (view.kind === "web_fetch") {
+        			if (view.url) {
+        				parts.push(this.toolMarkdownLink(view.url, view.url) + (view.size ? " · " + this.conversationText("chars", { count: view.size }) : ""));
+        			}
+        			if (view.output) {
+        				parts.push(this.toolFence("text", view.output));
+        			}
+        		} else if (view.kind === "subagent") {
+        			if (view.task) {
+        				parts.push("> " + this.worklogTrim(view.task).replace(/\n+/g, " "));
+        			}
+        			if (view.output) {
+        				parts.push(view.output);
+        			}
+        		} else if (view.kind === "mcp" || view.kind === "browser" || view.kind === "other") {
+        			if (view.args && typeof view.args === "object" && Object.keys(view.args).length) {
+        				parts.push(this.conversationText("arguments") + "\n\n" + this.toolFence("json", JSON.stringify(view.args, null, 2)));
+        			}
+        			if (view.output) {
+        				parts.push(omitted(view.outputOmitted) + this.toolFence(view.json ? "json" : "text", view.output));
+        			}
+        		} else if ((view.kind === "edit" || view.kind === "write") && !(view.diffs && view.diffs.length) && !(view.patches && view.patches.length) && view.path) {
+        			parts.push(this.shortenAgentPath(view.path));
+        		}
+        		return parts.join("\n\n");
+        	}
+        	public callHasBody(call) {
+        		return !!call && ((call.detail && ("" + call.detail).trim().length > 0) || this.toolViewDiffHtml(call).length > 0);
+        	}
+        	public toolViewDiffHtml(call) {
+        		// The changes of an edit as Vibe lays them out (its rules, Apache-2.0): line numbers, - and + rows on a tinted band,
+        		// a "⋯" row between hunks, a file name above each file when there are several. Built once per view.
+        		var view = call && call.view;
+        		if (!view || typeof view !== "object" || (!(view.diffs && view.diffs.length) && !(view.patches && view.patches.length))) {
+        			return "";
+        		}
+        		if (typeof view.diffHtml === "string") {
+        			return view.diffHtml;
+        		}
+        		var esc = (text: any) => ("" + (text == null ? "" : text)).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        		var row = (type: string, number: any, text: any) => {
+        			var css = type === "+" ? "is-add" : (type === "-" ? "is-del" : (type === "…" ? "is-gap" : "is-ctx"));
+        			var sign = type === "+" ? "+" : (type === "-" ? "−" : "");
+        			return "<div class=\"agent-diff-row " + css + "\"><span class=\"agent-diff-no\">" + esc(number) + "</span><span class=\"agent-diff-sign\">" + sign + "</span><span class=\"agent-diff-text\">" + (type === "…" ? "⋯" : esc(text)) + "</span></div>";
+        		};
+        		var html: any[] = [];
+        		var diffs = view.diffs || [];
+        		var paths = diffs.map((diff: any) => diff && diff.path).filter((path: any, index: number, all: any[]) => path && all.indexOf(path) === index);
+        		var lastPath = "";
+        		for (var i = 0; i < diffs.length; i++) {
+        			var diff = diffs[i] || {};
+        			var rows = this.toolDiffRows(diff.oldText, diff.newText, diff.startLine);
+        			if (!rows.length) {
+        				continue;
+        			}
+        			if (paths.length > 1 && diff.path && diff.path !== lastPath) {
+        				html.push("<div class=\"agent-diff-file\">" + esc(this.shortenAgentPath(diff.path)) + "</div>");
+        				lastPath = diff.path;
+        			} else if (html.length) {
+        				html.push(row("…", "", ""));
+        			}
+        			rows.forEach((r: any) => html.push(row(r.t, r.t === "-" ? r.o : r.n, r.text)));
+        			if (diff.truncated) {
+        				html.push(row("…", "", ""));
+        			}
+        		}
+        		(view.patches || []).forEach((patch: any) => {
+        			html.push("<div class=\"agent-diff-file\">" + esc(this.shortenAgentPath(patch && patch.path)) + "</div>");
+        			var oldNo = 0, newNo = 0;
+        			("" + (patch && patch.diff || "")).split("\n").forEach((line: string) => {
+        				var hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+        				if (hunk) {
+        					if (oldNo || newNo) {
+        						html.push(row("…", "", ""));
+        					}
+        					oldNo = Number(hunk[1]);
+        					newNo = Number(hunk[2]);
+        				} else if (/^(\+\+\+|---) /.test(line) || /^(diff |index )/.test(line)) {
+        					return;
+        				} else if (line.charAt(0) === "+") {
+        					html.push(row("+", newNo ? newNo++ : "", line.substring(1)));
+        				} else if (line.charAt(0) === "-") {
+        					html.push(row("-", oldNo ? oldNo++ : "", line.substring(1)));
+        				} else if (line.charAt(0) === " ") {
+        					html.push(row(" ", newNo ? newNo : "", line.substring(1)));
+        					oldNo = oldNo ? oldNo + 1 : 0;
+        					newNo = newNo ? newNo + 1 : 0;
+        				}
+        			});
+        		});
+        		if (view.diffsOmitted) {
+        			html.push(row("…", "", ""));
+        		}
+        		view.diffHtml = html.length ? "<div class=\"agent-diff-rows\">" + html.join("") + "</div>" : "";
+        		return view.diffHtml;
+        	}
         	public describeProgressToolCall(call) {
+        		var fromView = this.describeToolView(call && call.view, call);
+        		if (fromView) {
+        			return fromView;
+        		}
         		var title = this.worklogTrim(call && (call.rawTitle || call.title || call.text));
         		var lower = title.toLowerCase();
         		var kind = "other";
@@ -8842,10 +9639,7 @@ scriptContent:
         				running = true;
         			}
         		}
-        		var parts = [];
-        		for (var k = 0; k < order.length; k++) {
-        			parts.push(this.progressToolWord(order[k], counts[order[k]]));
-        		}
+        		var parts = [this.toolGroupTitle(calls)];
         		var prefix = [];
         		if (running) {
         			prefix.push(this.t("Agent_Progress_Status_Running", "en cours"));
@@ -8878,7 +9672,7 @@ scriptContent:
         			if (status === "running" || status === "in_progress" || status === "failed" || status === "error") {
         				parts.push(label);
         			}
-        			parts.push(call.label);
+        			parts.push(this.toolCallLine(call));
         			var duration = this.formatToolDuration(call.durationMs);
         			if (duration.length) {
         				parts.push(duration);
@@ -18140,6 +18934,48 @@ title: Tigo
                   - xmlizable: 
                     - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
                     - MobileSmartSourceType: script:item.time || ''
+            ↓UserAttachmentsIf [ngx.components.UIControlDirective-1797000000021]: 
+              directiveName: If
+              directiveSource: 
+                - xmlizable: 
+                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                  - MobileSmartSourceType: script:item && item.attachments && item.attachments.length
+              ↓UserAttachments [ngx.components.UIDynamicElement-1797000000023]: 
+                beanData: '{"ionBean":"DivTag"}'
+                comment: The files attached to the user's message, as chips under its bubble.
+                tagName: div
+                ↓Class [ngx.components.UIAttribute-1797000000025]: 
+                  attrName: class
+                  attrValue: 
+                    - xmlizable: 
+                      - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                      - MobileSmartSourceType: plain:agent-user-attachments
+                ↓AttachmentLoop [ngx.components.UIControlDirective-1797000000027]: 
+                  directiveItemName: attachment
+                  directiveSource: 
+                    - xmlizable: 
+                      - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                      - MobileSmartSourceType: script:item.attachments
+                  ↓Chip [ngx.components.UIDynamicElement-1797000000029]: 
+                    beanData: '{"ionBean":"DivTag"}'
+                    tagName: span
+                    ↓Class [ngx.components.UIAttribute-1797000000031]: 
+                      attrName: class
+                      attrValue: 
+                        - xmlizable: 
+                          - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                          - MobileSmartSourceType: plain:agent-user-attachment
+                    ↓Title [ngx.components.UIAttribute-1797000000033]: 
+                      attrName: '[title]'
+                      attrValue: 
+                        - xmlizable: 
+                          - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                          - MobileSmartSourceType: script:attachment
+                    ↓Text [ngx.components.UIText-1797000000035]: 
+                      textValue: 
+                        - xmlizable: 
+                          - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                          - MobileSmartSourceType: script:attachment
             ↓CopyUserMessage [ngx.components.UIDynamicElement-1793020000101]: 
               beanData: '{"ionBean":"DivTag"}'
               tagName: button
@@ -18340,7 +19176,7 @@ title: Tigo
                 attrValue: 
                   - xmlizable: 
                     - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                    - MobileSmartSourceType: script:true
+                    - MobileSmartSourceType: script:this.isWorklogOpen(item)
               ↓Flow [ngx.components.UIDynamicElement-1782146116475]: 
                 beanData: '{"ionBean":"DivTag"}'
                 tagName: div
@@ -18517,7 +19353,7 @@ title: Tigo
                           attrValue: 
                             - xmlizable: 
                               - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                              - MobileSmartSourceType: plain:agent-worklog-tool
+                              - MobileSmartSourceType: 'script:''agent-worklog-tool'' + (this.getProgressGroupView(step).single ? '' is-single'' : '''')'
                         ↓Summary [ngx.components.UIDynamicElement-1782245569900]: 
                           beanData: '{"ionBean":"DivTag"}'
                           tagName: summary
@@ -18703,7 +19539,7 @@ title: Tigo
                                 directiveSource: 
                                   - xmlizable: 
                                     - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                                    - MobileSmartSourceType: script:call && call.detail && ('' + call.detail).trim().length > 0
+                                    - MobileSmartSourceType: script:this.callHasBody(call)
                                 ↓CallDetails [ngx.components.UIDynamicElement-1782246849857]: 
                                   beanData: '{"ionBean":"DivTag"}'
                                   tagName: details
@@ -18713,6 +19549,12 @@ title: Tigo
                                       - xmlizable: 
                                         - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
                                         - MobileSmartSourceType: plain:agent-worklog-call-details
+                                  ↓OpenSingle [ngx.components.UIAttribute-1797000000041]: 
+                                    attrName: '[open]'
+                                    attrValue: 
+                                      - xmlizable: 
+                                        - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                        - MobileSmartSourceType: script:this.getProgressGroupView(step).single
                                   ↓Summary [ngx.components.UIDynamicElement-1782246849863]: 
                                     beanData: '{"ionBean":"DivTag"}'
                                     tagName: summary
@@ -18739,6 +19581,28 @@ title: Tigo
                                         - xmlizable: 
                                           - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
                                           - MobileSmartSourceType: plain:agent-worklog-call-body
+                                    ↓DiffIf [ngx.components.UIControlDirective-1797000000043]: 
+                                      directiveName: If
+                                      directiveSource: 
+                                        - xmlizable: 
+                                          - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                          - MobileSmartSourceType: script:this.toolViewDiffHtml(call)
+                                      ↓Diff [ngx.components.UIDynamicElement-1797000000045]: 
+                                        beanData: '{"ionBean":"DivTag"}'
+                                        comment: The changes of an edit or a write, laid out as Vibe does - line numbers, removed and added rows on a tinted band, a gap row between hunks.
+                                        tagName: div
+                                        ↓Class [ngx.components.UIAttribute-1797000000047]: 
+                                          attrName: class
+                                          attrValue: 
+                                            - xmlizable: 
+                                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                              - MobileSmartSourceType: plain:agent-diff
+                                        ↓Html [ngx.components.UIAttribute-1797000000049]: 
+                                          attrName: '[innerHTML]'
+                                          attrValue: 
+                                            - xmlizable: 
+                                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                              - MobileSmartSourceType: script:this.toolViewDiffHtml(call)
                                     ↓CallMd [ngx.components.UIUseShared-1782246849912]: 
                                       sharedcomponent: lib_ConvertigoAssistant.Application.NgxApp.MdReader
                                       ↓data [ngx.components.UIUseVariable-1782246854853]: 
@@ -18751,7 +19615,7 @@ title: Tigo
                                 directiveSource: 
                                   - xmlizable: 
                                     - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                                    - MobileSmartSourceType: script:!call || !call.detail || !('' + call.detail).trim().length
+                                    - MobileSmartSourceType: script:!this.callHasBody(call)
                                 ↓CallLine [ngx.components.UIDynamicElement-1782246854857]: 
                                   beanData: '{"ionBean":"DivTag"}'
                                   tagName: div
@@ -19306,7 +20170,7 @@ title: Tigo
                           attrValue: 
                             - xmlizable: 
                               - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                              - MobileSmartSourceType: 'script:''agent-worklog-tool-summary agent-worklog-tool-line agent-group-line'' + (step && (step.status === ''failed'' || step.status === ''error'') ? '' is-failed'' : '''') + (step && step.current === true ? '' is-running'' : '''')'
+                              - MobileSmartSourceType: 'script:''agent-worklog-tool-summary agent-worklog-tool-line agent-group-line'' + (step && (step.status === ''failed'' || step.status === ''error'') ? '' is-failed'' : '''') + (step && step.current === true ? '' is-running'' : '''') + (this.getProgressGroupView(step).single ? '' is-single'' : '''')'
                         ↓Kind [ngx.components.UIDynamicElement-1792254377911]: 
                           beanData: '{"ionBean":"DivTag"}'
                           tagName: span
@@ -19453,6 +20317,301 @@ title: Tigo
                                   - xmlizable: 
                                     - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
                                     - MobileSmartSourceType: script:this.getProgressGroupView(step).duration
+              ↓LiveAnswerIf [ngx.components.UIControlDirective-1797000000001]: 
+                directiveName: If
+                directiveSource: 
+                  - xmlizable: 
+                    - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                    - MobileSmartSourceType: script:item && item.writing === true && !!item.liveAnswer
+                ↓LiveAnswer [ngx.components.UIDynamicElement-1797000000003]: 
+                  beanData: '{"ionBean":"DivTag"}'
+                  comment: The message the agent is writing, shown as it comes - a narration moves into the work log when a tool call follows, the last one becomes the answer when the turn ends.
+                  tagName: div
+                  ↓Class [ngx.components.UIAttribute-1797000000005]: 
+                    attrName: class
+                    attrValue: 
+                      - xmlizable: 
+                        - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                        - MobileSmartSourceType: plain:agent-live-answer
+                  ↓LiveAnswerMd [ngx.components.UIUseShared-1797000000007]: 
+                    sharedcomponent: lib_ConvertigoAssistant.Application.NgxApp.MdReader
+                    ↓data [ngx.components.UIUseVariable-1797000000009]: 
+                      varValue: 
+                        - xmlizable: 
+                          - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                          - MobileSmartSourceType: script:item.liveAnswer
+              ↓InteractionLoop [ngx.components.UIControlDirective-1797000000301]: 
+                directiveItemName: interaction
+                directiveSource: 
+                  - xmlizable: 
+                    - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                    - MobileSmartSourceType: script:this.panelInteractionsOf(item)
+                ↓InteractionCard [ngx.components.UIDynamicElement-1797000000303]: 
+                  beanData: '{"ionBean":"DivTag"}'
+                  comment: A question of the agent (its options and a free answer) or a permission it asks for (the command or the change, and its options), waiting for the user while the turn runs.
+                  tagName: div
+                  ↓Class [ngx.components.UIAttribute-1797000000305]: 
+                    attrName: class
+                    attrValue: 
+                      - xmlizable: 
+                        - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                        - MobileSmartSourceType: 'script:''agent-interaction is-'' + interaction.kind + (interaction.answered ? '' is-answered'' : '''')'
+                  ↓Role [ngx.components.UIAttribute-1797000000307]: 
+                    attrName: role
+                    attrValue: 
+                      - xmlizable: 
+                        - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                        - MobileSmartSourceType: plain:group
+                  ↓Title [ngx.components.UIDynamicElement-1797000000309]: 
+                    beanData: '{"ionBean":"DivTag"}'
+                    tagName: div
+                    ↓Class [ngx.components.UIAttribute-1797000000311]: 
+                      attrName: class
+                      attrValue: 
+                        - xmlizable: 
+                          - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                          - MobileSmartSourceType: plain:agent-interaction-title
+                    ↓Text [ngx.components.UIText-1797000000313]: 
+                      textValue: 
+                        - xmlizable: 
+                          - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                          - MobileSmartSourceType: script:this.interactionTitle(interaction)
+                  ↓DetailIf [ngx.components.UIControlDirective-1797000000315]: 
+                    directiveName: If
+                    directiveSource: 
+                      - xmlizable: 
+                        - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                        - MobileSmartSourceType: script:this.interactionDetailMarkdown(interaction)
+                    ↓DetailMd [ngx.components.UIUseShared-1797000000317]: 
+                      sharedcomponent: lib_ConvertigoAssistant.Application.NgxApp.MdReader
+                      ↓data [ngx.components.UIUseVariable-1797000000319]: 
+                        varValue: 
+                          - xmlizable: 
+                            - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                            - MobileSmartSourceType: script:this.interactionDetailMarkdown(interaction)
+                  ↓DiffIf [ngx.components.UIControlDirective-1797000000321]: 
+                    directiveName: If
+                    directiveSource: 
+                      - xmlizable: 
+                        - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                        - MobileSmartSourceType: script:this.interactionDiffHtml(interaction)
+                    ↓Diff [ngx.components.UIDynamicElement-1797000000323]: 
+                      beanData: '{"ionBean":"DivTag"}'
+                      tagName: div
+                      ↓Class [ngx.components.UIAttribute-1797000000325]: 
+                        attrName: class
+                        attrValue: 
+                          - xmlizable: 
+                            - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                            - MobileSmartSourceType: plain:agent-diff
+                      ↓Html [ngx.components.UIAttribute-1797000000327]: 
+                        attrName: '[innerHTML]'
+                        attrValue: 
+                          - xmlizable: 
+                            - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                            - MobileSmartSourceType: script:this.interactionDiffHtml(interaction)
+                  ↓QuestionLoop [ngx.components.UIControlDirective-1797000000329]: 
+                    directiveItemName: question
+                    directiveSource: 
+                      - xmlizable: 
+                        - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                        - MobileSmartSourceType: script:this.interactionQuestions(interaction)
+                    ↓Question [ngx.components.UIDynamicElement-1797000000331]: 
+                      beanData: '{"ionBean":"DivTag"}'
+                      tagName: div
+                      ↓Class [ngx.components.UIAttribute-1797000000333]: 
+                        attrName: class
+                        attrValue: 
+                          - xmlizable: 
+                            - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                            - MobileSmartSourceType: plain:agent-interaction-question
+                      ↓Label [ngx.components.UIDynamicElement-1797000000335]: 
+                        beanData: '{"ionBean":"DivTag"}'
+                        tagName: div
+                        ↓Class [ngx.components.UIAttribute-1797000000337]: 
+                          attrName: class
+                          attrValue: 
+                            - xmlizable: 
+                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                              - MobileSmartSourceType: plain:agent-interaction-label
+                        ↓Text [ngx.components.UIText-1797000000339]: 
+                          textValue: 
+                            - xmlizable: 
+                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                              - MobileSmartSourceType: script:question.label
+                      ↓HelpIf [ngx.components.UIControlDirective-1797000000341]: 
+                        directiveName: If
+                        directiveSource: 
+                          - xmlizable: 
+                            - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                            - MobileSmartSourceType: script:question.help
+                        ↓Help [ngx.components.UIDynamicElement-1797000000343]: 
+                          beanData: '{"ionBean":"DivTag"}'
+                          tagName: div
+                          ↓Class [ngx.components.UIAttribute-1797000000345]: 
+                            attrName: class
+                            attrValue: 
+                              - xmlizable: 
+                                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                - MobileSmartSourceType: plain:agent-interaction-help
+                          ↓Text [ngx.components.UIText-1797000000347]: 
+                            textValue: 
+                              - xmlizable: 
+                                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                - MobileSmartSourceType: script:question.help
+                      ↓Options [ngx.components.UIDynamicElement-1797000000349]: 
+                        beanData: '{"ionBean":"DivTag"}'
+                        tagName: div
+                        ↓Class [ngx.components.UIAttribute-1797000000351]: 
+                          attrName: class
+                          attrValue: 
+                            - xmlizable: 
+                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                              - MobileSmartSourceType: plain:agent-interaction-options
+                        ↓OptionLoop [ngx.components.UIControlDirective-1797000000353]: 
+                          directiveItemName: option
+                          directiveSource: 
+                            - xmlizable: 
+                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                              - MobileSmartSourceType: script:question.options
+                          ↓Option [ngx.components.UIDynamicElement-1797000000355]: 
+                            beanData: '{"ionBean":"DivTag"}'
+                            tagName: button
+                            ↓Class [ngx.components.UIAttribute-1797000000357]: 
+                              attrName: class
+                              attrValue: 
+                                - xmlizable: 
+                                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                  - MobileSmartSourceType: 'script:''agent-interaction-option'' + (this.interactionChosen(interaction, question, option) ? '' is-chosen'' : '''')'
+                            ↓Type [ngx.components.UIAttribute-1797000000359]: 
+                              attrName: type
+                              attrValue: 
+                                - xmlizable: 
+                                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                  - MobileSmartSourceType: plain:button
+                            ↓Disabled [ngx.components.UIAttribute-1797000000361]: 
+                              attrName: '[disabled]'
+                              attrValue: 
+                                - xmlizable: 
+                                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                  - MobileSmartSourceType: script:!!interaction.answered || interaction.busy
+                            ↓Click [ngx.components.UIAttribute-1797000000363]: 
+                              attrName: (click)
+                              attrValue: 
+                                - xmlizable: 
+                                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                  - MobileSmartSourceType: script:this.chooseInteractionOption(interaction, question, option)
+                            ↓Text [ngx.components.UIText-1797000000365]: 
+                              textValue: 
+                                - xmlizable: 
+                                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                  - MobileSmartSourceType: script:option.title
+                      ↓Other [ngx.components.UIDynamicElement-1797000000367]: 
+                        beanData: '{"ionBean":"DivTag"}'
+                        tagName: textarea
+                        ↓Class [ngx.components.UIAttribute-1797000000369]: 
+                          attrName: class
+                          attrValue: 
+                            - xmlizable: 
+                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                              - MobileSmartSourceType: plain:agent-interaction-other
+                        ↓Rows [ngx.components.UIAttribute-1797000000371]: 
+                          attrName: rows
+                          attrValue: 
+                            - xmlizable: 
+                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                              - MobileSmartSourceType: plain:1
+                        ↓Placeholder [ngx.components.UIAttribute-1797000000373]: 
+                          attrName: '[placeholder]'
+                          attrValue: 
+                            - xmlizable: 
+                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                              - MobileSmartSourceType: script:this.conversationText('otherAnswer')
+                        ↓Disabled [ngx.components.UIAttribute-1797000000375]: 
+                          attrName: '[disabled]'
+                          attrValue: 
+                            - xmlizable: 
+                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                              - MobileSmartSourceType: script:!!interaction.answered || interaction.busy
+                        ↓Input [ngx.components.UIAttribute-1797000000377]: 
+                          attrName: (input)
+                          attrValue: 
+                            - xmlizable: 
+                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                              - MobileSmartSourceType: script:this.setInteractionOther(interaction, question, $event)
+                  ↓StatusIf [ngx.components.UIControlDirective-1797000000379]: 
+                    directiveName: If
+                    directiveSource: 
+                      - xmlizable: 
+                        - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                        - MobileSmartSourceType: script:interaction.answered || interaction.error
+                    ↓Status [ngx.components.UIDynamicElement-1797000000381]: 
+                      beanData: '{"ionBean":"DivTag"}'
+                      tagName: div
+                      ↓Class [ngx.components.UIAttribute-1797000000383]: 
+                        attrName: class
+                        attrValue: 
+                          - xmlizable: 
+                            - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                            - MobileSmartSourceType: 'script:''agent-interaction-status'' + (interaction.error ? '' is-error'' : '''')'
+                      ↓Text [ngx.components.UIText-1797000000385]: 
+                        textValue: 
+                          - xmlizable: 
+                            - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                            - MobileSmartSourceType: script:interaction.error || interaction.answered
+                  ↓ActionsIf [ngx.components.UIControlDirective-1797000000387]: 
+                    directiveName: If
+                    directiveSource: 
+                      - xmlizable: 
+                        - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                        - MobileSmartSourceType: script:!interaction.answered
+                    ↓Actions [ngx.components.UIDynamicElement-1797000000389]: 
+                      beanData: '{"ionBean":"DivTag"}'
+                      tagName: div
+                      ↓Class [ngx.components.UIAttribute-1797000000391]: 
+                        attrName: class
+                        attrValue: 
+                          - xmlizable: 
+                            - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                            - MobileSmartSourceType: plain:agent-interaction-actions
+                      ↓ActionLoop [ngx.components.UIControlDirective-1797000000393]: 
+                        directiveItemName: action
+                        directiveSource: 
+                          - xmlizable: 
+                            - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                            - MobileSmartSourceType: script:this.interactionActions(interaction)
+                        ↓Action [ngx.components.UIDynamicElement-1797000000395]: 
+                          beanData: '{"ionBean":"DivTag"}'
+                          tagName: button
+                          ↓Class [ngx.components.UIAttribute-1797000000397]: 
+                            attrName: class
+                            attrValue: 
+                              - xmlizable: 
+                                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                - MobileSmartSourceType: 'script:''agent-interaction-action'' + (action.primary ? '' is-primary'' : '''') + (action.danger ? '' is-danger'' : '''')'
+                          ↓Type [ngx.components.UIAttribute-1797000000399]: 
+                            attrName: type
+                            attrValue: 
+                              - xmlizable: 
+                                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                - MobileSmartSourceType: plain:button
+                          ↓Disabled [ngx.components.UIAttribute-1797000000401]: 
+                            attrName: '[disabled]'
+                            attrValue: 
+                              - xmlizable: 
+                                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                - MobileSmartSourceType: script:action.disabled || interaction.busy
+                          ↓Click [ngx.components.UIAttribute-1797000000403]: 
+                            attrName: (click)
+                            attrValue: 
+                              - xmlizable: 
+                                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                - MobileSmartSourceType: script:this.runInteractionAction(interaction, action)
+                          ↓Text [ngx.components.UIText-1797000000405]: 
+                            textValue: 
+                              - xmlizable: 
+                                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                                - MobileSmartSourceType: script:action.label
               ↓LiveIf [ngx.components.UIControlDirective-1792254383271]: 
                 directiveName: If
                 directiveSource: 
@@ -19730,6 +20889,33 @@ title: Tigo
               - xmlizable: 
                 - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
                 - MobileSmartSourceType: script:item && ((item.type == 'assistant' || item.type == 'image') && item.writing !== true && !item.progressDetails)
+            ↓AnswerErrorIf [ngx.components.UIControlDirective-1797000000011]: 
+              directiveName: If
+              directiveSource: 
+                - xmlizable: 
+                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                  - MobileSmartSourceType: script:item && !!item.errorKind
+              ↓AnswerError [ngx.components.UIDynamicElement-1797000000013]: 
+                beanData: '{"ionBean":"DivTag"}'
+                comment: Above an answer that ends a failed or stopped turn - a red (failed) or amber (stopped) line, so it does not read as a normal answer.
+                tagName: div
+                ↓Class [ngx.components.UIAttribute-1797000000015]: 
+                  attrName: class
+                  attrValue: 
+                    - xmlizable: 
+                      - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                      - MobileSmartSourceType: 'script:''agent-answer-error is-'' + item.errorKind'
+                ↓Role [ngx.components.UIAttribute-1797000000017]: 
+                  attrName: role
+                  attrValue: 
+                    - xmlizable: 
+                      - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                      - MobileSmartSourceType: plain:status
+                ↓Text [ngx.components.UIText-1797000000019]: 
+                  textValue: 
+                    - xmlizable: 
+                      - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                      - MobileSmartSourceType: script:this.answerErrorLabel(item)
             ↓AssistantMessage [ngx.components.UIUseShared-1773100000008]: 
               sharedcomponent: lib_ConvertigoAssistant.Application.NgxApp.AssistantMessageComponent
               ↓message [ngx.components.UIUseVariable-1773100000009]: 
@@ -22996,6 +24182,7 @@ title: Tigo
             				if (callId.length && existing.callId === callId) {
             					existing.status = call.status || existing.status;
             					existing.detail = call.detail || existing.detail;
+            					existing.view = call.view || existing.view || null;
             					existing.reasoning = call.reasoning || existing.reasoning || null;
             					existing.current = call.current === true;
             					existing.text = call.text || existing.text;
@@ -23098,6 +24285,12 @@ title: Tigo
             					} else if (detail.length) {
             						detail = formatToolOutput(detail);
             					}
+            					// The call''s structured view (lot 2) gives its body, as Vibe shows it: command and output, file, matches, sources.
+            					var callView = page.toolCallView ? page.toolCallView(eventItem) : null;
+            					var viewDetail = callView && page.toolViewMarkdown ? page.toolViewMarkdown(callView, status) : "";
+            					if (viewDetail.length) {
+            						detail = viewDetail;
+            					}
             					var call = {
             						callId: trimText(eventItem.callId || eventItem.key || ""),
             						text: text,
@@ -23108,6 +24301,7 @@ title: Tigo
             						completedAt: Number(eventItem.completedAt || 0),
             						detail: detail,
             						input: trimText(eventItem.input || ""),
+            						view: callView,
             						reasoning: eventItem.reasoning || null,
             						status: status,
             						current: writing === true && (eventItem.current === true || status === "running" || status === "in_progress")
@@ -23552,6 +24746,11 @@ title: Tigo
             			active.target.progressTitle = progressTitle(false);
             			active.target.progressNow = progressNow;
             			active.target.reasoningLive = state.reasoningLive || aiData.reasoningLive || null;
+            			// The message the agent is writing, shown as it comes (Vibe streams it): a narration leaves it for the work log
+            			// when a tool call follows, and the last one becomes the answer when the turn ends.
+            			active.target.liveAnswer = aiData && aiData.explanation != null ? trimText(aiData.explanation) : "";
+            			// The agent''s questions and permission requests waiting for the user: cards in the work log (panelInteractionsOf).
+            			active.target.interactions = aiData && aiData.interactions ? asArray(aiData.interactions) : [];
             			if (page.getAgentPlanView) {
             				active.target.planView = page.getAgentPlanView(state.plan, progressRunKey, true);
             				// The run shows its plan in its own work log: the reopened conversation''s last plan is no longer needed.
@@ -23656,6 +24855,7 @@ title: Tigo
                         target.tag3 = "Progression";
                         target.status = "";
                         target.writing = false;
+                        target.liveAnswer = "";
                         page.local.LastProgressSummaryRunId = key;
                         page.local.StreamingIndex = null;
                     };
@@ -23772,6 +24972,8 @@ title: Tigo
             			target.tag2 = "Run";
             			target.tag3 = status.length ? status : "failed";
             		}
+            		// A failed turn''s answer gets a red line above it, a stopped one an amber line: it does not read as a normal answer.
+            		target.errorKind = isFailed ? (status === "cancelled" ? "stopped" : "failed") : "";
             		page.local.StreamingIndex = null;
             		page.local.IsProcessing = false;
             		page.local.AgentProgressHistory = [];
@@ -24943,10 +26145,8 @@ title: Tigo
                         				attachmentNames.push(("" + file.name).trim());
                         			}
                         		}
+                        		// The attached files show as chips under the user''s bubble (attachments), not as a list added to the text.
                         		var messageForDisplay = message;
-                        		if (attachmentNames.length) {
-                        			messageForDisplay = message + "\n\nAttached files:\n- " + attachmentNames.join("\n- ");
-                        		}
                         		if (!this.local) {
                         			this.local = {};
                         		}
@@ -24983,7 +26183,8 @@ title: Tigo
                         			msg: messageForDisplay,
                         			type: "user",
                         			author: "You",
-                        			time: hh + ":" + mm
+                        			time: hh + ":" + mm,
+                        			attachments: attachmentNames
                         		});
                         		this.local.Messages.push({
                         			msg: "",
@@ -30513,3 +31714,185 @@ title: Tigo
             color: var(--ion-color-primary, #0e7490);
           }
           '
+↓TigoConversationFormatStyle [ngx.components.UIStyle-1797000000101]: 
+  styleContent: 
+    - xmlizable: 
+      - ↑classname: com.twinsoft.convertigo.beans.common.FormatedContent
+      - com.twinsoft.convertigo.beans.common.FormatedContent: 
+        →: |
+          '/* Conversation formatting after Mistral Vibe''s terminal UI (its rules, Apache-2.0, rewritten here as CSS):
+             the answer streams in the work log, a finished turn folds under one line, a failed or stopped turn says so. */
+          .agent-live-answer {
+            border-left: 2px solid color-mix(in srgb, var(--modern-accent, #06b6d4) 55%, transparent);
+            font-size: 15px;
+            line-height: 1.6;
+            margin: 6px 0 10px;
+            padding: 2px 0 2px 12px;
+          }
+          .agent-answer-error {
+            align-items: center;
+            border: 1px solid color-mix(in srgb, #dc2626 35%, transparent);
+            border-radius: 10px;
+            color: #b42318;
+            display: flex;
+            font-size: 13px;
+            font-weight: 600;
+            gap: 8px;
+            margin: 4px 0 6px;
+            padding: 6px 10px;
+            background: color-mix(in srgb, #dc2626 9%, transparent);
+          }
+          .agent-answer-error::before { content: "✕"; font-weight: 700; }
+          .agent-answer-error.is-stopped {
+            border-color: color-mix(in srgb, #f59e0b 45%, transparent);
+            color: #92400e;
+            background: color-mix(in srgb, #f59e0b 12%, transparent);
+          }
+          .agent-answer-error.is-stopped::before { content: "■"; font-size: 11px; }
+          @media (prefers-color-scheme: dark) {
+          :host-context(html:not(.force-light)) .agent-answer-error { color: #f87171; }
+          :host-context(html:not(.force-light)) .agent-answer-error.is-stopped { color: #fbbf24; }
+          }
+          :host-context(.force-dark) .agent-answer-error { color: #f87171; }
+          :host-context(.force-dark) .agent-answer-error.is-stopped { color: #fbbf24; }
+          /* The files attached to a user message: chips under its bubble, right-aligned like it. */
+          .agent-user-attachments {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            justify-content: flex-end;
+            margin: 6px 0 2px;
+          }
+          .agent-user-attachment {
+            border: 1px solid var(--modern-border, rgba(148, 163, 184, 0.45));
+            border-radius: 999px;
+            color: var(--modern-muted, #64748b);
+            font-size: 12px;
+            line-height: 20px;
+            max-width: 240px;
+            overflow: hidden;
+            padding: 1px 10px;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+          }
+          .agent-user-attachment::before { content: "📎 "; }
+          /* A lone tool call is one light line, its own words ("Ran npm test", "Edited pca.js +12 −3"): Vibe keeps the card of
+             a group for two calls or more. A failed call keeps the red of its line. */
+          .agent-worklog-tool.is-single,
+          .agent-worklog-tool-line.agent-group-line.is-single {
+            background: transparent;
+            border-color: transparent;
+            margin: 2px 0;
+          }
+          .agent-worklog-tool.is-single > .agent-worklog-tool-summary,
+          .agent-group-line.is-single { padding-bottom: 4px; padding-top: 4px; }
+          .agent-worklog-tool.is-single[open] {
+            background: color-mix(in srgb, var(--modern-surface, #ffffff) 70%, var(--modern-bg, #f8fafc) 30%);
+            border-color: var(--modern-border, #cbd5e1);
+          }
+          .agent-worklog-tool.is-single .agent-group-title,
+          .agent-group-line.is-single .agent-group-title { font-weight: 500; }
+          /* The changes of an edit, after Vibe''s diff layout: the line number, the sign, the code; removed rows on a red band,
+             added rows on a green one, a gap row between hunks. The rows come as HTML, hence ::ng-deep. */
+          .agent-diff {
+            border: 1px solid var(--modern-border, #cbd5e1);
+            border-radius: 8px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 12px;
+            line-height: 1.55;
+            margin: 2px 0 8px;
+            max-height: 420px;
+            overflow: auto;
+            overscroll-behavior: contain;
+          }
+          .agent-diff ::ng-deep .agent-diff-file {
+            border-bottom: 1px solid var(--modern-border, #cbd5e1);
+            color: var(--modern-muted, #64748b);
+            font-weight: 600;
+            padding: 4px 10px;
+          }
+          .agent-diff ::ng-deep .agent-diff-file:not(:first-child) { border-top: 1px solid var(--modern-border, #cbd5e1); }
+          .agent-diff ::ng-deep .agent-diff-row { display: grid; grid-template-columns: minmax(3.2em, auto) 1.4em minmax(0, 1fr); }
+          .agent-diff ::ng-deep .agent-diff-no { color: var(--modern-muted, #94a3b8); padding: 0 6px 0 8px; text-align: right; user-select: none; }
+          .agent-diff ::ng-deep .agent-diff-sign { text-align: center; user-select: none; }
+          .agent-diff ::ng-deep .agent-diff-text { color: var(--modern-text, #0f172a); overflow-wrap: anywhere; padding-right: 10px; white-space: pre-wrap; }
+          .agent-diff ::ng-deep .agent-diff-row.is-ctx .agent-diff-text { color: var(--modern-muted, #64748b); }
+          .agent-diff ::ng-deep .agent-diff-row.is-add { background: color-mix(in srgb, #16a34a 16%, transparent); }
+          .agent-diff ::ng-deep .agent-diff-row.is-del { background: color-mix(in srgb, #dc2626 13%, transparent); }
+          .agent-diff ::ng-deep .agent-diff-row.is-add .agent-diff-sign,
+          .agent-diff ::ng-deep .agent-diff-row.is-add .agent-diff-no { color: #15803d; }
+          .agent-diff ::ng-deep .agent-diff-row.is-del .agent-diff-sign,
+          .agent-diff ::ng-deep .agent-diff-row.is-del .agent-diff-no { color: #b91c1c; }
+          .agent-diff ::ng-deep .agent-diff-row.is-gap { color: var(--modern-muted, #94a3b8); }
+          @media (prefers-color-scheme: dark) {
+          :host-context(html:not(.force-light)) .agent-diff ::ng-deep .agent-diff-row.is-add { background: color-mix(in srgb, #22c55e 11%, transparent); }
+          :host-context(html:not(.force-light)) .agent-diff ::ng-deep .agent-diff-row.is-del { background: color-mix(in srgb, #ef4444 11%, transparent); }
+          :host-context(html:not(.force-light)) .agent-diff ::ng-deep .agent-diff-row.is-add .agent-diff-sign,
+          :host-context(html:not(.force-light)) .agent-diff ::ng-deep .agent-diff-row.is-add .agent-diff-no { color: #4ade80; }
+          :host-context(html:not(.force-light)) .agent-diff ::ng-deep .agent-diff-row.is-del .agent-diff-sign,
+          :host-context(html:not(.force-light)) .agent-diff ::ng-deep .agent-diff-row.is-del .agent-diff-no { color: #f87171; }
+          }
+          :host-context(.force-dark) .agent-diff ::ng-deep .agent-diff-row.is-add { background: color-mix(in srgb, #22c55e 11%, transparent); }
+          :host-context(.force-dark) .agent-diff ::ng-deep .agent-diff-row.is-del { background: color-mix(in srgb, #ef4444 11%, transparent); }
+          :host-context(.force-dark) .agent-diff ::ng-deep .agent-diff-row.is-add .agent-diff-sign,
+          :host-context(.force-dark) .agent-diff ::ng-deep .agent-diff-row.is-add .agent-diff-no { color: #4ade80; }
+          :host-context(.force-dark) .agent-diff ::ng-deep .agent-diff-row.is-del .agent-diff-sign,
+          :host-context(.force-dark) .agent-diff ::ng-deep .agent-diff-row.is-del .agent-diff-no { color: #f87171; }
+          /* An opened lone call shows its body at once: its own row would repeat the line above, and "✓ 1" says nothing. */
+          .agent-worklog-tool.is-single .agent-worklog-call-details > summary { display: none; }
+          .agent-worklog-tool.is-single .agent-group-ok,
+          .agent-group-line.is-single .agent-group-ok { display: none; }
+          /* A question of the agent or a permission it asks for, waiting for the user in the work log: options as chips, a free
+             answer, then the actions (Vibe''s question and approval boxes, as cards). */
+          .agent-interaction {
+            background: color-mix(in srgb, var(--modern-accent, #06b6d4) 7%, var(--modern-surface, #ffffff));
+            border: 1px solid color-mix(in srgb, var(--modern-accent, #06b6d4) 45%, transparent);
+            border-radius: 12px;
+            margin: 10px 0;
+            padding: 12px 14px;
+          }
+          .agent-interaction.is-permission { border-color: color-mix(in srgb, #f59e0b 55%, transparent); background: color-mix(in srgb, #f59e0b 7%, var(--modern-surface, #ffffff)); }
+          .agent-interaction.is-answered { opacity: 0.75; }
+          .agent-interaction-title { color: var(--modern-text, #0f172a); font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+          .agent-interaction-question { margin: 8px 0 10px; }
+          .agent-interaction-label { color: var(--modern-text, #0f172a); font-size: 14px; margin-bottom: 6px; }
+          .agent-interaction-help { color: var(--modern-muted, #64748b); font-size: 12px; margin: -2px 0 6px; }
+          .agent-interaction-options { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+          .agent-interaction-option,
+          .agent-interaction-action {
+            background: transparent;
+            border: 1px solid var(--modern-border, #cbd5e1);
+            border-radius: 999px;
+            color: var(--modern-text, #0f172a);
+            cursor: pointer;
+            font: inherit;
+            font-size: 13px;
+            padding: 4px 12px;
+          }
+          .agent-interaction-option.is-chosen { background: var(--modern-accent, #06b6d4); border-color: var(--modern-accent, #06b6d4); color: #ffffff; }
+          .agent-interaction-option:disabled,
+          .agent-interaction-action:disabled { cursor: default; opacity: 0.55; }
+          .agent-interaction-other {
+            background: var(--modern-surface, #ffffff);
+            border: 1px solid var(--modern-border, #cbd5e1);
+            border-radius: 8px;
+            box-sizing: border-box;
+            color: var(--modern-text, #0f172a);
+            font: inherit;
+            font-size: 13px;
+            padding: 6px 10px;
+            width: 100%;
+          }
+          .agent-interaction-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+          .agent-interaction-action.is-primary { background: var(--modern-accent, #06b6d4); border-color: var(--modern-accent, #06b6d4); color: #ffffff; font-weight: 600; }
+          .agent-interaction-action.is-danger { border-color: color-mix(in srgb, #dc2626 55%, transparent); color: #b42318; }
+          .agent-interaction-status { color: var(--modern-muted, #64748b); font-size: 13px; margin-top: 8px; }
+          .agent-interaction-status.is-error { color: #b42318; }
+          @media (prefers-color-scheme: dark) {
+          :host-context(html:not(.force-light)) .agent-interaction-action.is-danger,
+          :host-context(html:not(.force-light)) .agent-interaction-status.is-error { color: #f87171; }
+          }
+          :host-context(.force-dark) .agent-interaction-action.is-danger,
+          :host-context(.force-dark) .agent-interaction-status.is-error { color: #f87171; }
+          textarea.agent-interaction-other { min-height: 32px; resize: vertical; }
+          .agent-interaction-other::placeholder { color: var(--modern-muted, #94a3b8); }'

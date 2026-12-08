@@ -24,6 +24,7 @@
   ↓AgentFeedback [sequences.GenericSequence]: 🗏 sequences/AgentFeedback.yaml
   ↓AgentFlashForm [sequences.GenericSequence]: 🗏 sequences/AgentFlashForm.yaml
   ↓AgentHostRequestResult [sequences.GenericSequence]: 🗏 sequences/AgentHostRequestResult.yaml
+  ↓AgentInteractionAnswer [sequences.GenericSequence]: 🗏 sequences/AgentInteractionAnswer.yaml
   ↓AgentListConversations [sequences.GenericSequence]: 🗏 sequences/AgentListConversations.yaml
   ↓AgentMarkConversation [sequences.GenericSequence]: 🗏 sequences/AgentMarkConversation.yaml
   ↓AgentNoCodeContextCatalog [sequences.GenericSequence]: 🗏 sequences/AgentNoCodeContextCatalog.yaml
