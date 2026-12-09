@@ -8821,19 +8821,21 @@ scriptContent:
         	public agentEditProfileText(key) {
         		// The edit profile of a conversation ("/profil"), in the four Assistant languages.
         		var texts: any = {
-        			fr: { title: "Profil d''édition", help: "Profil d''édition de cette conversation (mesure A/B) : yaml, html ou mcp", hint: "yaml | html | mcp", yaml: "YAML : l''agent modifie les fichiers YAML du projet, sans les outils d''édition du MCP.", html: "HTML : l''agent modifie les fichiers générés des pages NGX puis les importe.", mcp: "MCP : l''agent modifie le projet avec les outils du MCP (par défaut).", next: "S''applique à partir du prochain message de cette conversation (Vibe redémarre sur sa session).", current: "Profil de cette conversation : {profile}.", unknownCommand: "Profils : /profil yaml, /profil html ou /profil mcp.", unavailable: "Le profil d''édition ne s''applique qu''aux conversations Vibe du Studio.", hintYaml: "yaml | mcp", htmlUnavailable: "Le profil html n''existe que dans un Studio 8.5 dont le moteur a l''import Ionic (round-trip).", checking: "Vérification du moteur..." },
-        			en: { title: "Edit profile", help: "Edit profile of this conversation (A/B measure): yaml, html or mcp", hint: "yaml | html | mcp", yaml: "YAML: the agent edits the project''s YAML files, without the MCP edit tools.", html: "HTML: the agent edits the generated files of the NGX pages, then imports them.", mcp: "MCP: the agent changes the project with the MCP tools (default).", next: "Applies from the next message of this conversation (Vibe restarts on its session).", current: "Profile of this conversation: {profile}.", unknownCommand: "Profiles: /profile yaml, /profile html or /profile mcp.", unavailable: "The edit profile applies to the Studio''s Vibe conversations only.", hintYaml: "yaml | mcp", htmlUnavailable: "The html profile needs an 8.5 Studio whose engine has the Ionic round-trip import.", checking: "Checking the engine..." },
-        			it: { title: "Profilo di modifica", help: "Profilo di modifica di questa conversazione (misura A/B): yaml, html o mcp", hint: "yaml | html | mcp", yaml: "YAML: l''agente modifica i file YAML del progetto, senza gli strumenti di modifica del MCP.", html: "HTML: l''agente modifica i file generati delle pagine NGX, poi li importa.", mcp: "MCP: l''agente modifica il progetto con gli strumenti del MCP (predefinito).", next: "Si applica dal prossimo messaggio di questa conversazione (Vibe riparte sulla sua sessione).", current: "Profilo di questa conversazione: {profile}.", unknownCommand: "Profili: /profilo yaml, /profilo html o /profilo mcp.", unavailable: "Il profilo di modifica si applica solo alle conversazioni Vibe dello Studio.", hintYaml: "yaml | mcp", htmlUnavailable: "Il profilo html richiede uno Studio 8.5 il cui motore ha l''import Ionic (round-trip).", checking: "Verifica del motore..." },
-        			es: { title: "Perfil de edición", help: "Perfil de edición de esta conversación (medida A/B): yaml, html o mcp", hint: "yaml | html | mcp", yaml: "YAML: el agente edita los archivos YAML del proyecto, sin las herramientas de edición del MCP.", html: "HTML: el agente edita los archivos generados de las páginas NGX y luego los importa.", mcp: "MCP: el agente modifica el proyecto con las herramientas del MCP (por defecto).", next: "Se aplica desde el próximo mensaje de esta conversación (Vibe se reinicia en su sesión).", current: "Perfil de esta conversación: {profile}.", unknownCommand: "Perfiles: /perfil yaml, /perfil html o /perfil mcp.", unavailable: "El perfil de edición solo se aplica a las conversaciones Vibe del Studio.", hintYaml: "yaml | mcp", htmlUnavailable: "El perfil html requiere un Studio 8.5 cuyo motor tenga la importación Ionic (round-trip).", checking: "Comprobando el motor..." }
+        			fr: { title: "Profil d''édition", help: "Profil d''édition de cette conversation (mesure A/B) : yaml, html ou mcp", hint: "yaml | html | mcp", yaml: "YAML : l''agent modifie les fichiers YAML du projet, sans les outils d''édition du MCP.", html: "HTML : l''agent modifie les fichiers générés des pages NGX puis les importe.", mcp: "MCP : l''agent modifie le projet avec les outils du MCP (par défaut).", next: "S''applique à partir du prochain message de cette conversation (l''agent redémarre sur sa session).", current: "Profil de cette conversation : {profile}.", unknownCommand: "Profils : /profil yaml, /profil html ou /profil mcp.", unavailable: "Le profil d''édition ne s''applique qu''aux conversations Vibe, Codex et Claude du Studio.", hintYaml: "yaml | mcp", htmlUnavailable: "Le profil html n''existe que dans un Studio 8.5 dont le moteur a l''import Ionic (round-trip).", checking: "Vérification du moteur..." },
+        			en: { title: "Edit profile", help: "Edit profile of this conversation (A/B measure): yaml, html or mcp", hint: "yaml | html | mcp", yaml: "YAML: the agent edits the project''s YAML files, without the MCP edit tools.", html: "HTML: the agent edits the generated files of the NGX pages, then imports them.", mcp: "MCP: the agent changes the project with the MCP tools (default).", next: "Applies from the next message of this conversation (the agent restarts on its session).", current: "Profile of this conversation: {profile}.", unknownCommand: "Profiles: /profile yaml, /profile html or /profile mcp.", unavailable: "The edit profile applies to the Studio''s Vibe, Codex and Claude conversations only.", hintYaml: "yaml | mcp", htmlUnavailable: "The html profile needs an 8.5 Studio whose engine has the Ionic round-trip import.", checking: "Checking the engine..." },
+        			it: { title: "Profilo di modifica", help: "Profilo di modifica di questa conversazione (misura A/B): yaml, html o mcp", hint: "yaml | html | mcp", yaml: "YAML: l''agente modifica i file YAML del progetto, senza gli strumenti di modifica del MCP.", html: "HTML: l''agente modifica i file generati delle pagine NGX, poi li importa.", mcp: "MCP: l''agente modifica il progetto con gli strumenti del MCP (predefinito).", next: "Si applica dal prossimo messaggio di questa conversazione (l''agente riparte sulla sua sessione).", current: "Profilo di questa conversazione: {profile}.", unknownCommand: "Profili: /profilo yaml, /profilo html o /profilo mcp.", unavailable: "Il profilo di modifica si applica solo alle conversazioni Vibe, Codex e Claude dello Studio.", hintYaml: "yaml | mcp", htmlUnavailable: "Il profilo html richiede uno Studio 8.5 il cui motore ha l''import Ionic (round-trip).", checking: "Verifica del motore..." },
+        			es: { title: "Perfil de edición", help: "Perfil de edición de esta conversación (medida A/B): yaml, html o mcp", hint: "yaml | html | mcp", yaml: "YAML: el agente edita los archivos YAML del proyecto, sin las herramientas de edición del MCP.", html: "HTML: el agente edita los archivos generados de las páginas NGX y luego los importa.", mcp: "MCP: el agente modifica el proyecto con las herramientas del MCP (por defecto).", next: "Se aplica desde el próximo mensaje de esta conversación (el agente se reinicia en su sesión).", current: "Perfil de esta conversación: {profile}.", unknownCommand: "Perfiles: /perfil yaml, /perfil html o /perfil mcp.", unavailable: "El perfil de edición solo se aplica a las conversaciones Vibe, Codex y Claude del Studio.", hintYaml: "yaml | mcp", htmlUnavailable: "El perfil html requiere un Studio 8.5 cuyo motor tenga la importación Ionic (round-trip).", checking: "Comprobando el motor..." }
         		};
         		var table = texts[this.agentUiLanguage()] || texts.en;
         		return table[key] != null ? table[key] : (texts.en[key] != null ? texts.en[key] : key);
         	}
         	public editProfileAvailable() {
-        		// A Studio conversation run by Vibe: the Bridge writes the profile in its home (never No Code, nor the other harnesses).
-        		if (this.getAgentSkillProfile && this.getAgentSkillProfile() === "nocode") {
-        			return false;
-        		}
+        		// A Studio conversation run by Vibe, or by Codex or Claude (yaml: its home gets the c8o command): the Bridge writes the
+        		// profile in its home (never No Code).
+        		return !(this.getAgentSkillProfile && this.getAgentSkillProfile() === "nocode");
+        	}
+        	public editProfileHtmlAllowed() {
+        		// html is Vibe''s: a Codex or Claude conversation has yaml (its c8o command) or the default
         		var provider = ("" + (this.getAgentProvider ? this.getAgentProvider() : "")).toLowerCase();
         		return provider !== "codex" && provider !== "claude";
         	}
@@ -8877,7 +8879,9 @@ scriptContent:
         	public agentEditProfile() {
         		// Sent with each message while the profile asked by "/profil" is not yet the one of the conversation: the server keeps
         		// it in the conversation record ("mcp" puts the default back).
-        		return this.local && this.local.AgentEditProfilePending ? "" + this.local.AgentEditProfilePending : "";
+        		// html asked under Vibe is not sent once the conversation runs on Codex
+        		var pending = this.local && this.local.AgentEditProfilePending ? "" + this.local.AgentEditProfilePending : "";
+        		return pending === "html" && !this.editProfileHtmlAllowed() ? "" : pending;
         	}
         	public agentEditProfileShown() {
         		// The profile of the open conversation as the server last gave it ("" for the default), or the one asked for it.
@@ -8926,7 +8930,7 @@ scriptContent:
         			var self: any = this;
         			var chosen = choices[arg];
         			var apply = function () {
-        				var offered = Array.isArray(self.local.AgentEditProfiles) ? self.local.AgentEditProfiles : ["yaml"];
+        				var offered = self.editProfileHtmlAllowed() && Array.isArray(self.local.AgentEditProfiles) ? self.local.AgentEditProfiles : ["yaml"];
         				if (chosen !== "mcp" && offered.indexOf(chosen) < 0) {
         					card.state = "error";
         					card.message = self.agentEditProfileText("htmlUnavailable");
@@ -8954,7 +8958,7 @@ scriptContent:
         		var self: any = this;
         		var confirm = this.writeConfirmAvailable();
         		var editProfile = !!(this.editProfileAvailable && this.editProfileAvailable());
-        		var editProfileHtml = editProfile && (this.editProfileOptions ? this.editProfileOptions() || [] : []).indexOf("html") >= 0;
+        		var editProfileHtml = editProfile && this.editProfileHtmlAllowed() && (this.editProfileOptions ? this.editProfileOptions() || [] : []).indexOf("html") >= 0;
         		if (self.localSlashCommandsCache && self.localSlashCommandsLanguage === language && self.localSlashCommandsConfirm === confirm && self.localSlashCommandsEditProfile === editProfile + "|" + editProfileHtml) {
         			return self.localSlashCommandsCache;
         		}
