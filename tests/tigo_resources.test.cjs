@@ -764,3 +764,33 @@ test("No Code users never get an agent profile from skills", () => {
   );
   assert.equal(f.api.agentProfile({ threadid: "c1", userId: "user@example.com" }), "");
 });
+// Toulouse, 01/12 (feedback group 70a49e2a): a skill made in the panel has the id custom-<time> in its key, its directory
+// and the name of its SKILL.md, and Tigo spoke of "custom-mw0fsptm" instead of the skill's title. The turn says to name it
+// by its title.
+test("a panel skill is named by its title in the turn, its custom- id said to be internal", () => {
+  const f = withProjects(fixture());
+  const d = data("custom-mw0fsptm", "skill");
+  d.translations.en.title = "Page templates";
+  d.translations.en.body = "---\nname: \"custom-mw0fsptm\"\ndescription: \"Page templates\"\n---\nDuplicate the template page.";
+  delete d.translations.fr;
+  const s = save(f, "skill", d);
+  const turn = f.api.prepare({ threadid: "t1", provider: "convertigo", projectId: "Demo", language: "en" });
+  assert.match(turn.text, /Custom skill: Page templates\nName it to the user by its title, "Page templates": custom-mw0fsptm \(in its key, its directory and the name in its SKILL\.md\) is an internal id, never to be shown\.\nSource: /);
+  assert.ok(turn.text.indexOf(s.key) > 0, "the key stays for the tools");
+  assert.deepEqual(plain(turn.applied.map((x) => x.title)), ["Page templates"]);
+  // a project skill whose title is its folder name gets no such line
+  projectSkill(f, "Demo", "page-rules");
+  const project = f.api.prepare({ threadid: "t2", provider: "convertigo", projectId: "Demo", language: "en" });
+  assert.match(project.text, /Follow page-rules/);
+  assert.doesNotMatch(project.text, /Name it to the user by its title, "page-rules"/);
+});
+test("a panel skill only pointed at (past the budget of default skills) is named by its title too", () => {
+  const f = withProjects(fixture());
+  const d = data("custom-mw0big00", "skill");
+  d.translations.en.title = "Client standards";
+  d.translations.en.body = "---\nname: \"custom-mw0big00\"\ndescription: \"Client standards\"\n---\n" + "Rule. ".repeat(9000);
+  delete d.translations.fr;
+  save(f, "skill", d);
+  const turn = f.api.prepare({ threadid: "t1", provider: "convertigo", projectId: "Demo", language: "en" });
+  assert.match(turn.text, /Skill, not included here: Client standards\nName it to the user by its title, "Client standards": custom-mw0big00 /);
+});
