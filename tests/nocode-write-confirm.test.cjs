@@ -273,6 +273,21 @@ test('the summary words every kind of change', () => {
     assert.equal(panel({ language }).view.writeConfirmItemText({ action: 'publish_workflow', target: 'Leave', version: 1, forms: 2, names: ['New request', 'Review'] }), text, language);
   }
   assert.equal(panel({ language: 'en' }).view.writeConfirmItemText({ action: 'create_workflow_step_form', target: 'Leave', name: 'Review' }), 'create the form of the step “Review” of the workflow “Leave”');
+  // the groups of No Code Studio (lib_ConvertigoMCP nocode-group-create and nocode-group-member-add, always on a card):
+  // the group and its members, the creator first
+  assert.equal(line({ action: 'create_group', target: 'Modérateurs', names: ['greg@example.com', 'anne@example.com'] }), 'créer le groupe « Modérateurs » : greg@example.com, anne@example.com');
+  assert.equal(line({ action: 'add_group_members', target: 'Modérateurs', names: ['anne@example.com'] }), 'ajouter au groupe « Modérateurs » : anne@example.com');
+  for (const [language, created, added] of [['en', 'create the group “Moderators” : a@example.com', 'add to the group “Moderators” : b@example.com'],
+    ['it', 'creare il gruppo «Moderators» : a@example.com', 'aggiungere al gruppo «Moderators» : b@example.com'],
+    ['es', 'crear el grupo «Moderators» : a@example.com', 'añadir al grupo «Moderators» : b@example.com']]) {
+    const other = panel({ language }).view;
+    assert.equal(other.writeConfirmItemText({ action: 'create_group', target: 'Moderators', names: ['a@example.com'] }), created, language);
+    assert.equal(other.writeConfirmItemText({ action: 'add_group_members', target: 'Moderators', names: ['b@example.com'] }), added, language);
+  }
+  assert.equal(view.writeConfirmSummary({ tool: 'nocode-group-create', formName: 'Modérateurs', items: [{ action: 'create_group', target: 'Modérateurs', names: ['greg@example.com'] }] }),
+    'Tigo veut créer :\n• créer le groupe « Modérateurs » : greg@example.com');
+  assert.equal(view.writeConfirmSummary({ tool: 'nocode-group-member-add', formName: 'Modérateurs', items: [{ action: 'add_group_members', target: 'Modérateurs', names: ['anne@example.com'] }] }),
+    'Tigo veut modifier « Modérateurs » :\n• ajouter au groupe « Modérateurs » : anne@example.com');
   assert.equal(view.writeConfirmSummary({ tool: 'nocode-workflow-create', formName: 'Congés', items: [{ action: 'create_workflow', target: 'Congés', detail: 'template' }] }), 'Tigo veut créer :\n• créer le workflow « Congés » à partir d’un modèle');
   assert.equal(view.writeConfirmSummary({ tool: 'nocode-workflow-form-create', formName: 'Congés', items: [{ action: 'create_workflow_start_form', target: 'Congés' }] }), 'Tigo veut créer :\n• créer le formulaire de départ du workflow « Congés »');
   assert.equal(view.writeConfirmSummary({ tool: 'nocode-workflow-publish', formName: 'Congés', items: [{ action: 'publish_workflow', target: 'Congés', version: 1, forms: 1, names: ['Nouvelle demande'] }] }),
