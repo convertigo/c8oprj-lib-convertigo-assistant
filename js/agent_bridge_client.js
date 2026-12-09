@@ -5031,21 +5031,6 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return false;
   }
 
-  function markEmptyConversationDeleted(record) {
-    try {
-      if (!record || record.deleted === true || !record.conversationDir) {
-        return;
-      }
-      var file = conversationRecordFile(new File(String(record.conversationDir)));
-      var stored = readJsonFile(file) || record;
-      stored.deleted = true;
-      stored.status = "deleted";
-      stored.deletedReason = "empty_prompt";
-      stored.updatedAt = java.lang.System.currentTimeMillis();
-      writeJsonFile(file, stored);
-    } catch (_ignoreEmptyConversationCleanup) {}
-  }
-
   function codexHomeForRecord(record) {
     var explicitHome = sanitizeCodexHome(record && record.codexHome);
     if (explicitHome.length) {
@@ -5296,7 +5281,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         resourceContext = savedNoCodeContext(live);
       }
     }
-    // The conversation list shows a record's preview and progress: masked, records written before the masking too.
+    // One conversation (create, resume, rename, mark) with its preview and progress: masked, records written before the
+    // masking too. The lists carry conversationSummary instead.
     var secrets = { secretValues: [] };
     var preview = maskSecretText(secrets, String(record.lastAnswerPreview || ""));
     var progress = maskSecretText(secrets, String(record.progress || ""));
@@ -5395,36 +5381,303 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         if (!conversationMatchesSkillProfile(record, effectiveSkillProfile)) {
           continue;
         }
+        // a conversation without a prompt of the user is left out (reads write nothing: it is no longer marked deleted)
         if (!conversationHasUserPrompt(record)) {
-          if (includeDeleted !== true) {
-            markEmptyConversationDeleted(record);
-          }
           continue;
         }
         records.push(record);
       }
     }
-    records.sort(function (a, b) {
-      var score = conversationActivityScore(b) - conversationActivityScore(a);
-      if (score !== 0) {
-        return score;
-      }
-      var updated = Number(b.updatedAt || 0) - Number(a.updatedAt || 0);
-      if (updated !== 0) {
-        return updated;
-      }
-      return Number(b.createdAt || 0) - Number(a.createdAt || 0);
-    });
+    records.sort(compareConversationActivity);
     return records;
   }
 
-  function publicConversations(workspaceRoot, userKey, projectFilter, includeDeleted, provider, skillProfile) {
-    var records = conversationRecords(workspaceRoot, userKey, projectFilter, includeDeleted, provider, skillProfile);
-    var conversations = [];
-    for (var i = 0; i < records.length; i++) {
-      conversations.push(publicConversation(records[i]));
+  function compareConversationActivity(a, b) {
+    var score = conversationActivityScore(b) - conversationActivityScore(a);
+    if (score !== 0) {
+      return score;
     }
-    return conversations;
+    var updated = Number(b.updatedAt || 0) - Number(a.updatedAt || 0);
+    if (updated !== 0) {
+      return updated;
+    }
+    return Number(b.createdAt || 0) - Number(a.createdAt || 0);
+  }
+
+  // The lists of conversations: the panel's history, its home, the list beside a wide conversation, and the entry points
+  // that hand a list back (create, resume, delete, rename, settings). Each conversation is a summary of what they show,
+  // sort, search and filter on, and of what a resume sends back. The turn log (progressEvents, progress, phase), the
+  // session details and every server path stay in the record: resumeConversation reads them when one conversation opens.
+  // Listing writes nothing. A summary is kept in memory per record file, as long as the file keeps its date and size,
+  // so a list reads only the records written since the previous one.
+  var CONVERSATION_LIST_TEXT = 160;
+  var CONVERSATION_LIST_CACHE = "lib_ConvertigoAssistant.conversationList.v1";
+  var CONVERSATION_LIST_CACHE_MAX = 20000;
+
+  function conversationListText(value) {
+    var text = trim(value);
+    return text.length > CONVERSATION_LIST_TEXT ? text.substring(0, CONVERSATION_LIST_TEXT) : text;
+  }
+
+  // What a list shows of a conversation. The texts are masked as the full conversation's are, with the secrets that the
+  // events of a record written before the masking hold, then cut short.
+  function conversationSummary(record, resourceContext) {
+    record = record || {};
+    var secrets = { secretValues: [] };
+    var preview = maskSecretText(secrets, String(record.lastAnswerPreview || ""));
+    var question = maskSecretText(secrets, String(record.lastUserMessage || ""));
+    var events = record.progressEvents || [];
+    var known = secrets.secretValues.length;
+    for (var i = 0; i < events.length; i++) {
+      if (events[i] && events[i].secretsMasked !== true) {
+        maskSecretFields(secrets, events[i], true);
+      }
+    }
+    if (secrets.secretValues.length > known) {
+      preview = maskKnownSecrets(preview, secrets.secretValues);
+      question = maskKnownSecrets(question, secrets.secretValues);
+    }
+    return {
+      conversationId: String(record.conversationId || record.threadid || ""),
+      title: conversationTitleForRecord(record),
+      provider: String(record.provider || "vibe"),
+      skillProfile: conversationSkillProfile(record),
+      nocodeContext: resourceContext || null,
+      status: String(record.status || ""),
+      primaryProject: String(record.primaryProject || record.projectId || ""),
+      projectNames: record.projectNames || [],
+      createdAt: Number(record.createdAt || 0),
+      updatedAt: Number(record.updatedAt || 0),
+      lastUserMessage: conversationListText(question),
+      lastAnswerPreview: conversationListText(preview),
+      model: String(record.model || ""),
+      pinned: record.pinned === true,
+      archived: record.archived === true
+    };
+  }
+
+  // A record as the lists filter and sort it, with its summary. live: its No Code context comes from the user's live
+  // session (a record older than the saved context), which the record's date does not follow: not kept in memory.
+  function conversationListEntry(record, providerFilter) {
+    var provider = normalizeProvider(record.provider || providerFilter);
+    var resourceContext = savedNoCodeContext(record);
+    var live = false;
+    // Older records can still have structured context in this user's live session.
+    if (!resourceContext && normalizeSkillProfile(record) === "nocode") {
+      var state = readState(String(record.conversationId || record.threadid || ""));
+      if (state && String(state.userKey || "") === String(record.userKey || "") && normalizeProvider(state.provider) === provider) {
+        resourceContext = savedNoCodeContext(state);
+        live = resourceContext !== null;
+      }
+    }
+    var summary = conversationSummary(record, resourceContext);
+    var projects = [summary.primaryProject].concat(summary.projectNames || []);
+    if (resourceContext && resourceContext.formId) {
+      projects.push(resourceContext.formId);
+    }
+    var search = [summary.title, summary.lastUserMessage, summary.lastAnswerPreview, projects.join(" "), providerLabel(provider), provider, summary.model,
+      resourceContext ? [resourceContext.formName, resourceContext.pageName, resourceContext.elementName].join(" ") : ""].join(" ").toLowerCase();
+    return {
+      live: live,
+      deleted: record.deleted === true,
+      provider: provider,
+      // the fields conversationMatchesSkillProfile reads
+      profile: {
+        skillProfile: record.skillProfile || "",
+        agentProfile: record.agentProfile || "",
+        assistantContext: record.assistantContext || "",
+        userId: record.userId || "",
+        primaryProject: record.primaryProject || "",
+        projectId: record.projectId || ""
+      },
+      hasPrompt: record.deleted !== true && conversationHasUserPrompt(record),
+      activity: conversationActivityScore(record),
+      projects: projects,
+      search: search,
+      summary: summary
+    };
+  }
+
+  function conversationListCache() {
+    try {
+      var storage = sharedStorage();
+      if (storage === null || !storage.get) {
+        return null;
+      }
+      var cache = storage.get(CONVERSATION_LIST_CACHE);
+      if (cache === null || typeof cache === "undefined" || typeof cache.put !== "function") {
+        cache = new java.util.concurrent.ConcurrentHashMap();
+        if (storage.set) {
+          storage.set(CONVERSATION_LIST_CACHE, cache);
+        } else {
+          storage.put(CONVERSATION_LIST_CACHE, cache);
+        }
+      }
+      if (cache.size() > CONVERSATION_LIST_CACHE_MAX) {
+        cache.clear();
+      }
+      return cache;
+    } catch (_ignoreListCache) {
+      return null;
+    }
+  }
+
+  // Every conversation of the user under the providers asked, as list entries (deleted ones only with includeDeleted).
+  function conversationListEntries(workspaceRoot, userKey, provider, includeDeleted) {
+    var cache = conversationListCache();
+    var entries = [];
+    var providers = providerSearchList(provider);
+    for (var p = 0; p < providers.length; p++) {
+      var providerFilter = providers[p];
+      var root = conversationsRoot(workspaceRoot, userKey, providerFilter);
+      var children = root.exists() ? root.listFiles() : null;
+      if (children === null) {
+        continue;
+      }
+      for (var i = 0; i < children.length; i++) {
+        var dir = children[i];
+        if (!dir || !dir.isDirectory()) {
+          continue;
+        }
+        var file = conversationRecordFile(dir);
+        var modified = Number(file.lastModified());
+        if (!modified) {
+          continue;
+        }
+        var size = Number(file.length());
+        var key = String(file.getAbsolutePath());
+        var entry = null;
+        if (cache !== null) {
+          try {
+            var cached = cache.get(key);
+            if (cached !== null && typeof cached !== "undefined") {
+              var held = JSON.parse(String(cached));
+              if (held.m === modified && held.l === size) {
+                entry = held.e;
+              }
+            }
+          } catch (_ignoreCachedEntry) {
+            entry = null;
+          }
+        }
+        if (entry === null) {
+          var record = readJsonFile(file);
+          if (!record) {
+            continue;
+          }
+          entry = conversationListEntry(record, providerFilter);
+          if (cache !== null && entry.live !== true) {
+            try {
+              cache.put(key, JSON.stringify({ m: modified, l: size, e: entry }));
+            } catch (_ignoreCachePut) {}
+          }
+        }
+        if ((entry.deleted === true && includeDeleted !== true) || entry.provider !== providerFilter) {
+          continue;
+        }
+        entries.push(entry);
+      }
+    }
+    return entries;
+  }
+
+  // the order of conversationRecords, on list entries
+  function compareEntryActivity(a, b) {
+    var score = Number(b.activity || 0) - Number(a.activity || 0);
+    if (score !== 0) {
+      return score;
+    }
+    var updated = Number(b.summary.updatedAt || 0) - Number(a.summary.updatedAt || 0);
+    if (updated !== 0) {
+      return updated;
+    }
+    return Number(b.summary.createdAt || 0) - Number(a.summary.createdAt || 0);
+  }
+
+  function compareConversationRecent(a, b) {
+    var pinned = (b.summary.pinned === true ? 1 : 0) - (a.summary.pinned === true ? 1 : 0);
+    if (pinned !== 0) {
+      return pinned;
+    }
+    var when = Number(b.summary.updatedAt || b.summary.createdAt || 0) - Number(a.summary.updatedAt || a.summary.createdAt || 0);
+    if (when !== 0) {
+      return when;
+    }
+    return a.summary.conversationId < b.summary.conversationId ? -1 : (a.summary.conversationId > b.summary.conversationId ? 1 : 0);
+  }
+
+  function nonNegativeInteger(value) {
+    var number = Math.floor(Number(trim(value)));
+    return isFinite(number) && number > 0 ? number : 0;
+  }
+
+  // The conversations of a list. criteria: project (the project, or the No Code application, it names), query (in the
+  // title, the last messages, the projects, the agent, the model and the No Code context), archived ("true": only those,
+  // "false": without them, "" all), conversationId (that conversation only), and limit/offset for a page. Without a
+  // limit, every matching conversation, latest activity first (the order of the former list). With one, the order the
+  // panel shows (pinned first, then latest change) and the page asked; total counts the matching conversations, totalAll
+  // and archivedCount the user's conversations whatever the criteria.
+  function listConversationSummaries(workspaceRoot, userKey, provider, skillProfile, includeDeleted, criteria) {
+    criteria = criteria || {};
+    var effectiveSkillProfile = userKey === "studio" ? "all" : skillProfile;
+    var project = trim(criteria.project);
+    var query = trim(criteria.query).toLowerCase();
+    var archived = trim(criteria.archived).toLowerCase();
+    var conversationId = normalizeConversationId(criteria.conversationId);
+    var limit = nonNegativeInteger(criteria.limit);
+    var offset = limit ? nonNegativeInteger(criteria.offset) : 0;
+    var entries = conversationListEntries(workspaceRoot, userKey, provider, includeDeleted);
+    var matches = [];
+    var totalAll = 0;
+    var archivedCount = 0;
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i];
+      // as the former list: never a conversation without a prompt of the user (a deleted one has none)
+      if (entry.hasPrompt !== true) {
+        continue;
+      }
+      if (!conversationMatchesSkillProfile(entry.profile, effectiveSkillProfile)) {
+        continue;
+      }
+      totalAll++;
+      if (entry.summary.archived === true) {
+        archivedCount++;
+      }
+      if (conversationId.length && entry.summary.conversationId !== conversationId) {
+        continue;
+      }
+      if (project.length && !hasArrayValue(entry.projects, project)) {
+        continue;
+      }
+      if ((archived === "true" && entry.summary.archived !== true) || (archived === "false" && entry.summary.archived === true)) {
+        continue;
+      }
+      if (query.length && String(entry.search || "").indexOf(query) === -1) {
+        continue;
+      }
+      matches.push(entry);
+    }
+    matches.sort(limit ? compareConversationRecent : compareEntryActivity);
+    var page = limit ? matches.slice(offset, offset + limit) : matches;
+    var conversations = [];
+    for (var j = 0; j < page.length; j++) {
+      conversations.push(page[j].summary);
+    }
+    var end = offset + page.length;
+    return {
+      conversations: conversations,
+      total: matches.length,
+      totalAll: totalAll,
+      archivedCount: archivedCount,
+      offset: offset,
+      limit: limit,
+      hasMore: end < matches.length,
+      nextOffset: end < matches.length ? end : -1
+    };
+  }
+
+  function publicConversations(workspaceRoot, userKey, projectFilter, includeDeleted, provider, skillProfile) {
+    return listConversationSummaries(workspaceRoot, userKey, provider, skillProfile, includeDeleted, { project: projectFilter }).conversations;
   }
 
   function latestConversationRecord(workspaceRoot, userKey, projectFilter, provider, skillProfile) {
@@ -13332,17 +13585,29 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     var workspaceRoot = resolveWorkspaceRoot(options);
     var userKey = normalizeUserKey(options.userId);
     var provider = trim(options.provider).length ? normalizeProvider(options.provider) : "all";
-    var root = provider === "all" ? agentsDirectory(workspaceRoot) : conversationsRoot(workspaceRoot, userKey, provider);
     var includeDeleted = boolValue(options.includeDeleted, false);
-    var projectFilter = trim(options.targetProject || options.projectName || options.projectId);
-    var conversations = publicConversations(workspaceRoot, userKey, projectFilter, includeDeleted, provider, normalizeSkillProfile(options));
+    // Summaries only, no server path. Without a limit every conversation, as older panels ask; with one, a page and its
+    // counts (listConversationSummaries).
+    var list = listConversationSummaries(workspaceRoot, userKey, provider, normalizeSkillProfile(options), includeDeleted, {
+      project: trim(options.targetProject || options.projectName || options.projectId),
+      query: options.query,
+      archived: options.archived,
+      conversationId: options.conversationId,
+      limit: options.limit,
+      offset: options.offset
+    });
     return {
       ok: true,
       provider: provider,
       userKey: userKey,
-      workspaceRoot: workspaceRoot,
-      conversationsRoot: filePath(root),
-      conversations: conversations
+      conversations: list.conversations,
+      total: list.total,
+      totalAll: list.totalAll,
+      archivedCount: list.archivedCount,
+      offset: list.offset,
+      limit: list.limit,
+      hasMore: list.hasMore,
+      nextOffset: list.nextOffset
     };
   };
 

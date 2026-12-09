@@ -1,4 +1,4 @@
-comment: List durable local agent conversations for one Studio/NoCode user.
+comment: List the conversations of one Studio/NoCode user as summaries, all of them or a page (limit, offset) with its counts.
 ↓Run [steps.SimpleStep-1781602411844]: 
   expression: |
     'include("js/tigo_request_logs.js");
@@ -15,7 +15,12 @@ comment: List durable local agent conversations for one Studio/NoCode user.
       userId: typeof userId === "undefined" ? "" : userId,
       includeDeleted: typeof includeDeleted === "undefined" ? "" : includeDeleted,
       agentProfile: typeof agentProfile === "undefined" ? "" : agentProfile,
-      skillProfile: typeof skillProfile === "undefined" ? "" : skillProfile
+      skillProfile: typeof skillProfile === "undefined" ? "" : skillProfile,
+      query: typeof query === "undefined" ? "" : query,
+      archived: typeof archived === "undefined" ? "" : archived,
+      conversationId: typeof conversationId === "undefined" ? "" : conversationId,
+      limit: typeof limit === "undefined" ? "" : limit,
+      offset: typeof offset === "undefined" ? "" : offset
     });'
 ↓result [steps.JsonToXmlStep-1781602411871]: 
   jsonObject: 
@@ -54,3 +59,18 @@ comment: List durable local agent conversations for one Studio/NoCode user.
 ↓skillProfile [variables.RequestableVariable-1782831324385]: 
   comment: Optional skill profile, for example nocode.
   description: Optional skill profile, for example nocode.
+↓limit [variables.RequestableVariable-1797310000101]: 
+  comment: Optional page size. Empty for every conversation, latest activity first. Set for one page, pinned first then latest change, with total, totalAll, archivedCount, hasMore and nextOffset.
+  description: Optional page size. Empty for every conversation, latest activity first. Set for one page, pinned first then latest change, with total, totalAll, archivedCount, hasMore and nextOffset.
+↓offset [variables.RequestableVariable-1797310000102]: 
+  comment: Optional start of the page, with limit.
+  description: Optional start of the page, with limit.
+↓query [variables.RequestableVariable-1797310000103]: 
+  comment: Optional search in the title, the last messages, the projects, the agent, the model and the No Code context.
+  description: Optional search in the title, the last messages, the projects, the agent, the model and the No Code context.
+↓archived [variables.RequestableVariable-1797310000104]: 
+  comment: Optional. true for the archived conversations only, false without them, empty for all.
+  description: Optional. true for the archived conversations only, false without them, empty for all.
+↓conversationId [variables.RequestableVariable-1797310000105]: 
+  comment: Optional. That conversation only.
+  description: Optional. That conversation only.
