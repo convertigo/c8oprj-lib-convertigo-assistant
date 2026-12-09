@@ -221,10 +221,11 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   // The edit profile of a Studio conversation, for the A/B of the surfaces an agent changes a project with: "" (the
   // default, the MCP edit tools), "yaml" (the project's YAML files, no MCP edit tool) or "html" (the generated NGX files,
   // imported back). The panel sets it with "/profil yaml|html|mcp"; the conversation keeps it in its record. The Bridge
-  // applies it to a Vibe conversation (MCP header X-Convertigo-Edit-Profile, file tool permissions, AGENTS.md section).
+  // applies it to a Vibe conversation (MCP header X-Convertigo-Edit-Profile, file tool permissions, AGENTS.md section),
+  // and yaml to a Codex one (the c8o command); the way to change a project is in that section, which knows about c8o.
   var EDIT_PROFILES = { yaml: true, html: true };
   var EDIT_PROFILE_PROMPT_LINES = {
-    yaml: "- Edit profile of this conversation: yaml. Change projects by editing their YAML files (c8oProject.yaml, _c8oProject/**, js/**) with your file tools, then project-reload; the MCP edit tools are not available. Read convertigo://guides/yaml-editing first.",
+    yaml: "- Edit profile of this conversation: yaml. Change projects through their YAML files (c8oProject.yaml, _c8oProject/**, js/**) the way the edit profile section of your instructions says, with the `c8o` command when it has it; the MCP edit tools are not available.",
     html: "- Edit profile of this conversation: html. Visual changes of existing NGX pages and shared components are made in their generated files (mobile-builder-open lists them as ionicFiles), then imported with project-reload(fromIonic:true, ionicTarget); read convertigo://guides/html-roundtrip first. This replaces, for those files only, the rule against editing generated folders."
   };
 
@@ -296,7 +297,13 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       return true;
     }
     var value = normalizeEditProfile(typeof profile === "undefined" ? state && state.editProfile : profile);
-    return providerHarness(provider) === "codex" && (value === "yaml" || value === "mcp" || !value.length);
+    // the Agent Bridge gives a Codex home the yaml profile only with the c8o command, which
+    // -Dconvertigo.agent.legacyCli=false takes away: the conversation is then the default one
+    var legacyCliOff = false;
+    try {
+      legacyCliOff = trim(System.getProperty("convertigo.agent.legacyCli")).toLowerCase() === "false";
+    } catch (_ignoreLegacyCliSwitch) {}
+    return providerHarness(provider) === "codex" && !legacyCliOff && (value === "yaml" || value === "mcp" || !value.length);
   }
 
   function optionsWithRequestFallbacks(options) {
@@ -11803,13 +11810,19 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     var isVibeProvider = isVibeHarness(normalizedProvider);
     var promptMcpEndpoint = trim(options.mcpEndpoint);
     promptParts.push("- MCP endpoint: " + (promptMcpEndpoint.length ? promptMcpEndpoint : "managed by Agent Bridge"));
-    if (normalizedProvider === "codex" && !isNoCodeSurface) {
+    var codexPlaywrightLine = "- Managed JxBrowser proof routes are `tools.mcp__playwright__browser_tabs`, `tools.mcp__playwright__browser_find`, and `tools.mcp__playwright__browser_evaluate`. Call them directly and do not enumerate Playwright metadata.";
+    if (normalizedProvider === "codex" && !isNoCodeSurface && promptEditProfile === "yaml") {
+      // the yaml profile: the c8o command and the edit profile section of the agent's home replace the Convertigo MCP
+      // routes (its edit tools are not offered); the Playwright proof routes stay
+      promptParts.push(codexPlaywrightLine);
+    }
+    if (normalizedProvider === "codex" && !isNoCodeSurface && promptEditProfile !== "yaml") {
       promptParts.push("- Codex callable routes for the standard Convertigo path are already known: `tools.mcp__convertigo__project_list`, `tools.mcp__convertigo__marketplace_import`, `tools.mcp__convertigo__mobile_builder_open`, `tools.mcp__convertigo__upsert_crud`, `tools.mcp__convertigo__crud_proof`, `tools.mcp__convertigo__ngx_page_create`, `tools.mcp__convertigo__databaseobject_tree_get`, `tools.mcp__convertigo__databaseobject_tree_apply`, `tools.mcp__convertigo__palette_list`, `tools.mcp__convertigo__palette_describe`, and `tools.mcp__convertigo__batch_call`. Call these directly through `exec`; do not query `ALL_TOOLS` to locate or inspect them.");
       promptParts.push("- For a new standard NGX application, the canonical bootstrap call is `tools.mcp__convertigo__marketplace_import({project:\"template_ngxBuilderIonic\", importedProjectName:\"<targetProject>\"})`. Use the derived target name exactly once, then continue against that imported project.");
       promptParts.push("- Treat the callable MCP schemas and named recipes as authoritative. Do not run shell, PowerShell, `rg`, or workspace searches to rediscover MCP tool names, signatures, or examples; after an argument error, correct the call from its schema or the named recipe.");
       promptParts.push("- Never recursively search a drive root, user profile, workspace root, or generated frontend tree for builder/browser diagnostics. Use `mobile_builder_open`, `log_view`, and the managed Playwright target.");
       promptParts.push("- For a new UI project, launch `mobile_builder_open({project:\"<targetProject>\",wait:false})` once immediately after import; do not call it with `stateOnly:true` before launch. If the launch reports Node download, npm install, or a cold Angular build, finish useful mutations and use one `stateOnly:true,wait:true,timeoutSec:180` readiness call instead of repeated 30-second polls.");
-      promptParts.push("- Managed JxBrowser proof routes are `tools.mcp__playwright__browser_tabs`, `tools.mcp__playwright__browser_find`, and `tools.mcp__playwright__browser_evaluate`. Call them directly and do not enumerate Playwright metadata.");
+      promptParts.push(codexPlaywrightLine);
       promptParts.push("- Named Convertigo resources are read directly with `read_mcp_resource({server:\"convertigo\",uri:...})`; do not enumerate resource catalogs first.");
     }
     if (normalizedProvider === "claude" && !isNoCodeSurface) {

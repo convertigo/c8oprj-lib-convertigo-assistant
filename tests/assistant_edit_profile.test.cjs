@@ -19,8 +19,8 @@ const javaProxy = new Proxy(function () {}, {
   construct() { return javaProxy; }
 });
 
-function serverApi() {
-  const sandbox = { Packages: javaProxy, context: javaProxy, request: javaProxy, log: javaProxy, C8O: {}, java: javaProxy };
+function serverApi(packages) {
+  const sandbox = { Packages: packages || javaProxy, context: javaProxy, request: javaProxy, log: javaProxy, C8O: {}, java: javaProxy };
   let source = fs.readFileSync(path.join(root, 'js/agent_bridge_client.js'), 'utf8');
   source = source.replace(/\}\(\)\);\s*$/, 'C8O.assistantAgentBridge._editProfileTest = { normalizeEditProfile, editProfileApplies, effectiveEditProfile, availableEditProfiles, agentStartPayload, agentSetupPayload, buildSequencePrompt, EDIT_PROFILE_PROMPT_LINES, setHtml: function (v) { htmlEditProfileCache = v; } };}());');
   vm.runInNewContext(source, sandbox, { filename: 'agent_bridge_client.js' });
@@ -122,13 +122,23 @@ test('the turn prompt says the profile; the default prompt is unchanged', () => 
   assert.equal(api.buildSequencePrompt('Add a sequence', Object.assign({}, base, { editProfile: '' })), plain);
   const yaml = api.buildSequencePrompt('Add a sequence', Object.assign({}, base, { editProfile: 'yaml' }));
   assert.ok(yaml.indexOf(api.EDIT_PROFILE_PROMPT_LINES.yaml) >= 0);
-  assert.match(api.EDIT_PROFILE_PROMPT_LINES.yaml, /convertigo:\/\/guides\/yaml-editing/);
+  // the way to change a project is the edit profile section of the agent's home (with c8o or without it)
+  assert.match(api.EDIT_PROFILE_PROMPT_LINES.yaml, /the edit profile section of your instructions says, with the `c8o` command when it has it/);
+  assert.doesNotMatch(api.EDIT_PROFILE_PROMPT_LINES.yaml, /file tools|project-reload|guides\/yaml-editing/);
   assert.match(api.EDIT_PROFILE_PROMPT_LINES.html, /convertigo:\/\/guides\/html-roundtrip/);
   const html = api.buildSequencePrompt('Show the city', Object.assign({}, base, { editProfile: 'html' }));
   assert.ok(html.indexOf(api.EDIT_PROFILE_PROMPT_LINES.html) >= 0);
   assert.match(api.EDIT_PROFILE_PROMPT_LINES.html, /fromIonic:true/);
   // the prompt with a profile is the default one plus its line
   assert.equal(yaml.replace('\n' + api.EDIT_PROFILE_PROMPT_LINES.yaml, ''), plain);
+  // Codex in yaml: no Convertigo MCP route (the c8o command replaces them), the Playwright proof routes stay
+  const codexBase = Object.assign({}, base, { provider: 'codex' });
+  const codexPlain = api.buildSequencePrompt('Add a sequence', codexBase);
+  const codexYaml = api.buildSequencePrompt('Add a sequence', Object.assign({}, codexBase, { editProfile: 'yaml' }));
+  assert.match(codexPlain, /tools\.mcp__convertigo__databaseobject_tree_get/);
+  assert.doesNotMatch(codexYaml, /tools\.mcp__convertigo__|marketplace_import|mobile_builder_open/);
+  assert.match(codexYaml, /tools\.mcp__playwright__browser_tabs/);
+  assert.ok(codexYaml.indexOf(api.EDIT_PROFILE_PROMPT_LINES.yaml) >= 0);
   // never in No Code
   const noCode = api.buildSequencePrompt('x', { rawUserQuestion: 'x', userId: 'person@example.invalid', provider: 'vibe', editProfile: 'yaml' });
   assert.doesNotMatch(noCode, /Edit profile of this conversation/);
@@ -274,4 +284,20 @@ test('/profil html where the engine does not offer it (8.4, or 8.5 without the m
   assert.equal(lastCard(offered).state, 'ready');
   assert.equal(offered.agentEditProfile(), 'html');
   assert.ok(offered.localSlashCommands().some((c) => c.name === 'profil' && c.hint === 'yaml | html | mcp'));
+});
+
+test('with -Dconvertigo.agent.legacyCli=false a Codex conversation stays in the default profile; Vibe keeps it', () => {
+  const switchOff = new Proxy(function () {}, {
+    get(_target, property) {
+      if (property === 'getProperty') return (name) => (name === 'convertigo.agent.legacyCli' ? 'false' : null);
+      return property === Symbol.toPrimitive ? () => '' : switchOff;
+    },
+    apply() { return switchOff; },
+    construct() { return switchOff; }
+  });
+  const off = serverApi(switchOff);
+  assert.equal(off.editProfileApplies(studioState({ provider: 'codex' }), { userId: 'studio' }, 'yaml'), false);
+  assert.equal(off.editProfileApplies(studioState({ provider: 'codex', editProfile: 'yaml' }), { userId: 'studio' }), false);
+  assert.equal(off.editProfileApplies(studioState(), { userId: 'studio' }, 'yaml'), true, 'Vibe keeps its yaml profile without c8o');
+  assert.equal(api.editProfileApplies(studioState({ provider: 'codex' }), { userId: 'studio' }, 'yaml'), true, 'switch on');
 });
