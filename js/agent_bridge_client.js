@@ -281,8 +281,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return { status: "ok", profiles: availableEditProfiles(), defaultProfile: "mcp" };
   };
 
-  // A Studio conversation (never No Code) run by Vibe: the only harness whose home the profile is written in.
-  function editProfileApplies(state, options) {
+  // A Studio conversation (never No Code) run by Vibe, or by Codex for the yaml profile (its home gets the c8o command):
+  // the harnesses whose home the profile is written in.
+  function editProfileApplies(state, options, profile) {
     var userId = trim((options && options.userId) || (state && state.userId)).toLowerCase();
     if (userId.length && userId !== "studio") {
       return false;
@@ -290,7 +291,12 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     if (normalizeSkillProfile(state || {}) === "nocode") {
       return false;
     }
-    return isVibeHarness(trim(state && state.provider).toLowerCase());
+    var provider = trim(state && state.provider).toLowerCase();
+    if (isVibeHarness(provider)) {
+      return true;
+    }
+    var value = normalizeEditProfile(typeof profile === "undefined" ? state && state.editProfile : profile);
+    return providerHarness(provider) === "codex" && (value === "yaml" || value === "mcp" || !value.length);
   }
 
   function optionsWithRequestFallbacks(options) {
@@ -4283,6 +4289,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         skillProfile: state.skillProfile || options.skillProfile || options.agentProfile || "",
         assistantContext: state.assistantContext || options.assistantContext || "",
         assistantSurface: state.assistantSurface || options.assistantSurface || "",
+        // the yaml profile gives the Codex home the c8o command (editProfileApplies)
+        editProfile: editProfileApplies(state, options) ? effectiveEditProfile(state.editProfile) : "",
         codexPath: trim(options.codexPath || options.commandPath),
         install: installRequested ? "true" : "false",
         nodeVersion: trim(options.nodeVersion),
@@ -10782,6 +10790,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         skillProfile: state.skillProfile || options.skillProfile || options.agentProfile || "",
         assistantContext: state.assistantContext || options.assistantContext || "",
         assistantSurface: state.assistantSurface || options.assistantSurface || "",
+        // as the start: a setup that writes the conversation's home keeps its c8o command
+        editProfile: editProfileApplies(state, options) ? effectiveEditProfile(state.editProfile) : "",
         codexPath: trim(options.codexPath || options.commandPath),
         install: install ? "true" : "false",
         codexLogin: typeof options.codexLogin === "undefined" ? (typeof options.login === "undefined" ? "" : options.login) : options.codexLogin,
@@ -12286,7 +12296,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       }
       // The edit profile the panel asks for this conversation ("mcp" puts the default back): a Studio Vibe conversation only.
       var requestedEditProfile = trim(options.editProfile).toLowerCase();
-      if (requestedEditProfile.length && editProfileApplies(state, options)
+      if (requestedEditProfile.length && editProfileApplies(state, options, requestedEditProfile)
           && (requestedEditProfile === "mcp" || effectiveEditProfile(requestedEditProfile).length)) {
         state.editProfile = normalizeEditProfile(requestedEditProfile);
       }
