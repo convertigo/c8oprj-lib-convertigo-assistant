@@ -17,8 +17,8 @@ if (typeof C8O === "undefined") {
 //   readers      the projects that read it
 //   advanced     shown with the advanced symbols only
 //   label, description   { en, fr, es, it, "zh-CN" }
-// Never a value: the page reads the values itself. Names read under assistant. that are not for the page are in leftOut,
-// with why. The levels are proposals for the product owner (a security choice).
+// Never a value: the page reads the values itself. Every name the code reads under assistant. is listed: C8Oforms shows a
+// defined name it does not know as unknown. The levels are the product owner's choice (a security choice).
 C8O.assistantSymbolsCatalog = (function () {
   var LIBRARY = "lib_ConvertigoAssistant";
   var PREFIX = "assistant.";
@@ -167,12 +167,39 @@ C8O.assistantSymbolsCatalog = (function () {
       "Nome host del servizio TigoAccess di Convertigo, che riporta il credito della chiave del gateway del server e riceve le segnalazioni. Riceve quella chiave: cambiarlo solo per un servizio di test fornito da Convertigo.",
       "Convertigo 的 TigoAccess 服务主机名，用于报告服务器网关密钥的额度并接收反馈报告。它会收到该密钥：仅在使用 Convertigo 提供的测试服务时才更改。"));
 
-  // Names read under assistant. that the page must not offer, and why.
-  var LEFT_OUT = {
-    "assistant.tigo.portal_url": "Studio only: a server never shows the TigoAccess portal link (AgentQuota).",
-    "assistant.lrag.host.url": "The hosted Assistant's own knowledge base (assistant.convertigo.com); a server relays to it without the symbol.",
-    "assistant.lrag.apikey.secret": "The key of that knowledge base, on the hosted Assistant only."
-  };
+  // ---- Studio and hosted Assistant only: listed so that a server that has them does not show them as unknown -----------
+  // server: a link shown to the users of a Studio; no effect on a server (AgentQuota sends none there).
+  s("assistant.tigo.portal_url", "url", "https://backend-apps.convertigo.net/convertigo/projects/TigoAccess/DisplayObjects/mobile/home", { advanced: true },
+    texts("TigoAccess portal (Studio)", "Portail TigoAccess (Studio)", "Portal de TigoAccess (Studio)", "Portale TigoAccess (Studio)", "TigoAccess 门户（Studio）"),
+    texts(
+      "Studio only, no effect on a server: the address of the TigoAccess portal the usage gauge of a Studio links to. https only, without query or fragment; any other value hides the link.",
+      "Studio seulement, sans effet sur un serveur : l'adresse du portail TigoAccess vers lequel pointe la jauge d'usage d'un Studio. https uniquement, sans paramètres ni ancre ; toute autre valeur masque le lien.",
+      "Solo Studio, sin efecto en un servidor: la dirección del portal TigoAccess al que enlaza el indicador de uso de un Studio. Solo https, sin parámetros ni ancla; cualquier otro valor oculta el enlace.",
+      "Solo Studio, nessun effetto su un server: l'indirizzo del portale TigoAccess a cui rimanda l'indicatore di utilizzo di uno Studio. Solo https, senza parametri né ancora; qualsiasi altro valore nasconde il collegamento.",
+      "仅限 Studio，对服务器无效：Studio 用量指示器链接到的 TigoAccess 门户地址。仅限 https，且不含查询参数或片段；其他值会隐藏该链接。"));
+  // server: the address receives the key of the knowledge base.
+  s("assistant.lrag.host.url", "url", null, { advanced: true },
+    texts("Knowledge base address (hosted Assistant)", "Adresse de la base de connaissances (Assistant hébergé)", "Dirección de la base de conocimiento (Assistant alojado)", "Indirizzo della base di conoscenza (Assistant ospitato)", "知识库地址（托管 Assistant）"),
+    texts(
+      "Hosted Assistant only (assistant.convertigo.com): the address of its LightRAG knowledge base, which receives the knowledge base key. Empty, as on any other server: the questions to the knowledge base are relayed to the hosted Assistant.",
+      "Assistant hébergé seulement (assistant.convertigo.com) : l'adresse de sa base de connaissances LightRAG, qui reçoit la clé de cette base. Vide, comme sur tout autre serveur : les questions à la base de connaissances sont relayées à l'Assistant hébergé.",
+      "Solo Assistant alojado (assistant.convertigo.com): la dirección de su base de conocimiento LightRAG, que recibe la clave de esa base. Vacío, como en cualquier otro servidor: las preguntas a la base de conocimiento se reenvían al Assistant alojado.",
+      "Solo Assistant ospitato (assistant.convertigo.com): l'indirizzo della sua base di conoscenza LightRAG, che riceve la chiave di questa base. Vuoto, come su qualsiasi altro server: le domande alla base di conoscenza vengono inoltrate all'Assistant ospitato.",
+      "仅限托管 Assistant（assistant.convertigo.com）：其 LightRAG 知识库的地址，该地址会收到知识库密钥。留空（其他服务器均如此）：对知识库的提问会转发给托管 Assistant。"));
+  // server: a secret.
+  s("assistant.lrag.apikey.secret", "secret", null, { advanced: true },
+    texts("Knowledge base key (hosted Assistant)", "Clé de la base de connaissances (Assistant hébergé)", "Clave de la base de conocimiento (Assistant alojado)", "Chiave della base di conoscenza (Assistant ospitato)", "知识库密钥（托管 Assistant）"),
+    texts(
+      "Hosted Assistant only: the key sent to its LightRAG knowledge base, at the knowledge base address. Not used on any other server. Never shown.",
+      "Assistant hébergé seulement : la clé envoyée à sa base de connaissances LightRAG, à l'adresse de la base de connaissances. Inutilisée sur tout autre serveur. Jamais affichée.",
+      "Solo Assistant alojado: la clave enviada a su base de conocimiento LightRAG, en la dirección de la base de conocimiento. No se usa en ningún otro servidor. Nunca se muestra.",
+      "Solo Assistant ospitato: la chiave inviata alla sua base di conoscenza LightRAG, all'indirizzo della base di conoscenza. Non usata su nessun altro server. Mai mostrata.",
+      "仅限托管 Assistant：发送到其 LightRAG 知识库（知识库地址）的密钥。其他服务器不使用。从不显示。"));
+
+  // Names read under assistant. that the page must not offer, and why: none today. A server that defines a name under
+  // assistant. that the catalog does not describe shows it as unknown, so a symbol the code reads is listed here only
+  // when it must never appear on the page.
+  var LEFT_OUT = {};
 
   function copy(value) {
     return JSON.parse(JSON.stringify(value));

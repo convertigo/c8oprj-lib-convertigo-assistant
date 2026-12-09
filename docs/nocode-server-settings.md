@@ -143,9 +143,10 @@ administrator only), `effect` (`now`, or `run` for the agents started next), `re
 
 The Assistant's part covers the quota and its visibility, the agent, model, effort and « confirm before modifying »
 default of the No Code server, the form contract in the instructions (read by the Bridge), the update channel and
-self-update policy, the feedback policy, the folder of the agents and the TigoAccess host. Left out, with the reason
-in `js/symbols_catalog.js`: `assistant.tigo.portal_url` (Studio only) and the knowledge base symbols of the hosted
-Assistant (`assistant.lrag.*`). `agents.tool_policy` belongs to the engine.
+self-update policy, the feedback policy, the folder of the agents and the TigoAccess host. It also lists, as advanced
+server symbols, `assistant.tigo.portal_url` (Studio only) and the knowledge base symbols of the hosted Assistant
+(`assistant.lrag.*`): C8Oforms shows a defined `assistant.` name it does not know as unknown. `agents.tool_policy`
+belongs to the engine.
 
 When the code starts reading a new `assistant.` symbol, add it to `js/symbols_catalog.js` or to its `leftOut` list:
 `tests/symbols_catalog.test.cjs` fails otherwise, and when a default or a choice no longer matches the code.

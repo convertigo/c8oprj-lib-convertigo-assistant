@@ -151,8 +151,37 @@ test('levels: secrets, addresses that receive a secret, costs, installs and data
     'assistant.stack.selfupdate': 'server',
     'assistant.feedback.policy': 'server',
     'assistant.agents.directory': 'server',
-    'assistant.tigo.access.host': 'server'
+    'assistant.tigo.access.host': 'server',
+    'assistant.tigo.portal_url': 'server',
+    'assistant.lrag.host.url': 'server',
+    'assistant.lrag.apikey.secret': 'server'
   });
+});
+
+test('Studio and hosted Assistant only: listed, advanced, with the defaults their readers write', () => {
+  const portal = entry('assistant.tigo.portal_url');
+  const quota = read('_c8oProject/sequences/AgentQuota.yaml');
+  const written = /symbolsGetValue\("assistant\.tigo\.portal_url"\);url=url==null\?"([^"]+)":String\(url\);/.exec(quota);
+  assert.ok(written, 'AgentQuota reads the portal url with its default');
+  assert.equal(portal.def, written[1]);
+  assert.match(quota, /if\(noCodeQuota!==null\)\{[^}]*response\.portalUrl="";/, 'a server never sends the portal link');
+  assert.match(portal.description.en, /^Studio only, no effect on a server/);
+
+  const host = entry('assistant.lrag.host.url');
+  const key = entry('assistant.lrag.apikey.secret');
+  const query = read('_c8oProject/sequences/LRagQuery.yaml') + read('_c8oProject/connectors/LightRAG.yaml');
+  // ${name=} everywhere: no default written, the knowledge base of the hosted Assistant only
+  assert.deepEqual([...new Set([...query.matchAll(/\$\{(assistant\.lrag\.[a-z.]+)(=[^}]*)?\}/g)].map(m => m[1] + (m[2] || '')))].sort(),
+    ['assistant.lrag.apikey.secret=', 'assistant.lrag.host.url=']);
+  assert.equal(host.def, null);
+  assert.equal(key.def, null);
+  assert.equal(key.type, 'secret');
+  for (const s of [portal, host, key]) {
+    assert.equal(s.advanced, true, s.name);
+    assert.equal(s.level, 'server', s.name);
+  }
+  assert.match(host.description.en, /^Hosted Assistant only/);
+  assert.match(key.description.en, /^Hosted Assistant only/);
 });
 
 test('quota of a No Code server: modes and visibility as noCodeTigoQuota reads them', () => {
