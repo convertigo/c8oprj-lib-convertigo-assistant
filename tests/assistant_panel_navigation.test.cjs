@@ -109,7 +109,11 @@ test('in the No Code Studio the list reads the open application as its project, 
 
 test('the list opened from the toolbar is read again', async () => {
   const calls = [];
-  const p = methods(['reloadAgentConversationList'], {});
+  // its first page (tests/assistant_conversation_pages.test.cjs)
+  const LIST = ['reloadAgentConversationList', 'loadAgentConversationPage', 'agentConversationUser', 'agentConversationPage', 'withAgentConversationPage',
+    'agentConversationCriteria', 'agentConversationKey', 'rememberAgentConversationPage'];
+  const p = methods(LIST, {});
+  p.historyCurrentProject = () => '';
   p.local = { AgentConversations: [] };
   p.tick = () => {};
   p.isAgentBridgeMode = () => true;
@@ -123,9 +127,10 @@ test('the list opened from the toolbar is read again', async () => {
   await new Promise(r => setTimeout(r, 0));
   assert.equal(calls[0][0], 'lib_ConvertigoAssistant.AgentListConversations');
   assert.equal(calls[0][1].provider, 'convertigo');
+  assert.deepEqual([calls[0][1].limit, calls[0][1].offset], ['30', '0']);
   assert.deepEqual(p.local.AgentConversations, [{ conversationId: 'x' }]);
   assert.equal(p.local.AgentConversationsLoading, false);
-  const anonymous = methods(['reloadAgentConversationList'], {});
+  const anonymous = methods(LIST, {});
   anonymous.local = {}; anonymous.tick = () => {}; anonymous.isAgentBridgeMode = () => true;
   anonymous.getAgentContextUserId = () => 'nocode-anonymous'; anonymous.getAgentSkillProfile = () => 'nocode';
   anonymous.c8o = { callJsonObject: () => { throw new Error('no call without a No Code user'); } };

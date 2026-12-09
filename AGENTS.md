@@ -362,6 +362,21 @@ rediscovering the same context.
   days, states and pages in both; there `historyText` takes the C8Oforms labels and
   `historyCurrentProject` is the open application (`NoCodeSelectedFormId`). The
   No Code home keeps its three recent conversations (`getFormsHistoryItems`).
+- The lists of conversations carry summaries (`conversationSummary` in `js/agent_bridge_client.js`): id, title, agent,
+  model, status, projects, No Code context, dates, pins and archives, and the last messages cut to 160 characters,
+  masked. Never the turn log (`progressEvents`, `progress`, `phase`), the session details or a server path: one
+  conversation's details come with its resume. `AgentListConversations` without `limit` lists every conversation
+  (latest activity first, as older panels ask); with `limit`/`offset` it answers a page in the order the history
+  shows (pinned first, then latest change) with `total`, `totalAll`, `archivedCount`, `hasMore` and `nextOffset`, and
+  filters by `query`, `targetProject` (projects and No Code application) and `archived`. Listing writes nothing.
+  A summary is kept in memory (`sharedStorage`, `CONVERSATION_LIST_CACHE`) per record file while the file keeps its
+  date and size: bump the key's version when the summary or the list entry changes. The panel reads its first 30 when
+  it starts and when the toolbar opens the list, the next 30 at the end of the history (`getHistoryItems`), the
+  server's first page for a search, the project filter or the archived ones (`scheduleAgentConversationReload`),
+  and the latest three of a No Code application or a reloaded conversation when the page lacks them
+  (`agentRecentConversations`, `agentConversationById`). `AgentConversationsPage` describes the list it was read
+  with: a whole list another call hands back (create, resume, delete, rename, settings) is complete again. Cover
+  with `node --test tests/assistant_conversation_list.test.cjs tests/assistant_conversation_pages.test.cjs`.
 - The Windows diagnostic is hidden while the checks pass, even with the agents
   directory figures, and otherwise shows one line
   (`getAgentWindowsDiagnosticSummary`) with its figures and steps under Details.

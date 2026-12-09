@@ -1035,6 +1035,19 @@ scriptContent:
                     var text = [item.title, context.formName, context.pageName, context.elementName].join(" ").toLocaleLowerCase();
                     return !query || text.indexOf(query) !== -1;
                 }).sort(function(a, b) { return ((b.pinned === true ? 1 : 0) - (a.pinned === true ? 1 : 0)) || Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0); });
+                if (recent && this.agentConversationPage && this.agentConversationPage()) {
+                    // the page read holds part of the conversations, or those of a search: the latest three asked of the server
+                    var page: any = this.agentConversationPage();
+                    if (page.key !== this.agentConversationKey({ query: "", project: "", archived: "false" }) || (page.hasMore === true && list.length < 3)) {
+                        var held = this.agentRecentConversations(formId) || [];
+                        var seen: any = {};
+                        list = list.concat(held).filter(function(item) {
+                            if (!item || seen[item.conversationId] || item.archived === true || (formId && String((item.nocodeContext || {}).formId || "") !== formId)) { return false; }
+                            seen[item.conversationId] = true;
+                            return true;
+                        }).sort(function(a, b) { return ((b.pinned === true ? 1 : 0) - (a.pinned === true ? 1 : 0)) || Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0); });
+                    }
+                }
                 return recent ? list.slice(0, 3) : list;
             }
             public getFormsConversationMeta(conversation) {
@@ -1428,7 +1441,7 @@ scriptContent:
         		var attempt = () => {
         			var local: any = this.local || {};
         			var list = Array.isArray(local.AgentConversations) ? local.AgentConversations : [];
-        			var conversation = list.filter((item) => item && item.conversationId === id)[0] || null;
+        			var conversation = list.filter((item) => item && item.conversationId === id)[0] || (this.agentConversationById ? this.agentConversationById(id) : null) || null;
         			// when a click on Resume could open it: the start of the page answered (AgentCreateConversationRouter sets its own
         			// conversation, AgentStartupDone), the history loaded, no conversation, resume or turn running, the settings closed;
         			// twice in a row, the start of the page settled
@@ -3952,36 +3965,164 @@ scriptContent:
             }
             return this.isPanelConversationOpen() ? "conversation" : "home";
         }
-        // The list of conversations read again when the toolbar opens it, in every frame.
-        public reloadAgentConversationList() {
+        // The list of conversations comes a page at a time (AgentListConversations limit and offset, summaries only): the
+        // first 30 of the order the history shows when the panel starts and when the toolbar opens the list, the next 30 when
+        // the history reaches its end (getHistoryItems). While the list holds part of the conversations, the server answers
+        // the search, the project filter and the archived ones, and gives the counts. AgentConversationsPage describes the
+        // list it was read with: a whole list another call hands back (create, resume, delete, rename) is complete again.
+        public agentConversationCriteria() {
+            var local: any = this.local || {};
+            return {
+                query: ("" + (local.HistoryQuery || "")).trim(),
+                project: local.HistoryProjectOnly === true ? this.historyCurrentProject() : "",
+                archived: local.HistoryShowArchived === true ? "true" : "false"
+            };
+        }
+        public agentConversationKey(criteria) {
+            return JSON.stringify([criteria.query || "", criteria.project || "", criteria.archived || ""]);
+        }
+        public agentConversationPage() {
+            var local: any = this.local || {};
+            var page: any = local.AgentConversationsPage;
+            return page && page.list === local.AgentConversations ? page : null;
+        }
+        // The parameters of AgentListConversations for a page of the list (offset 0: the first one).
+        public withAgentConversationPage(params, offset?) {
+            var criteria = this.agentConversationCriteria();
+            params.targetProject = criteria.project;
+            params.query = criteria.query;
+            params.archived = criteria.archived;
+            params.limit = "30";
+            params.offset = "" + (Number(offset) || 0);
+            return params;
+        }
+        // Keeps the page the server answered (after the pages already read for a next one) and what it tells of the rest.
+        public rememberAgentConversationPage(result, params) {
             if (!this.local) { this.local = {}; }
-            if (!(this.isAgentBridgeMode && this.isAgentBridgeMode())) { return; }
+            var conversations = result && result.conversations && result.conversations.length != null ? result.conversations : [];
+            var page: any = this.agentConversationPage();
+            var list = conversations;
+            if (Number(params && params.offset) > 0 && page) {
+                var known: any = {};
+                list = (this.local.AgentConversations || []).slice();
+                for (var i = 0; i < list.length; i++) { if (list[i]) { known[list[i].conversationId] = true; } }
+                for (var j = 0; j < conversations.length; j++) {
+                    if (conversations[j] && !known[conversations[j].conversationId]) { list.push(conversations[j]); }
+                }
+            }
+            this.local.AgentConversations = list;
+            this.local.AgentConversationsPage = result && result.hasMore != null && Number(result.limit) > 0 ? {
+                list: list, key: this.agentConversationKey({ query: params.query, project: params.targetProject, archived: params.archived }),
+                total: Number(result.total) || 0, totalAll: Number(result.totalAll) || 0, archivedCount: Number(result.archivedCount) || 0,
+                hasMore: result.hasMore === true || result.hasMore === "true", nextOffset: Number(result.nextOffset) || 0
+            } : null;
+            this.local.AgentConversationsRecent = null;
+            this.local.AgentConversationFetched = null;
+        }
+        public agentConversationUser() {
             var clean = (value) => ("" + (value == null ? "" : value)).trim();
             var provider = "", userId = "studio", profile = "";
             try { provider = clean(this.getConfiguredAgentProvider ? this.getConfiguredAgentProvider() : ""); } catch (e1) {}
             try { userId = clean(this.getAgentContextUserId ? this.getAgentContextUserId() : "studio") || "studio"; } catch (e2) {}
             try { profile = clean(this.getAgentSkillProfile ? this.getAgentSkillProfile() : ""); } catch (e3) {}
-            if (profile === "nocode" && (!userId.length || userId === "studio" || userId === "nocode-anonymous")) { return; }
+            if (profile === "nocode" && (!userId.length || userId === "studio" || userId === "nocode-anonymous")) { return null; }
+            return { provider: provider, userId: userId, agentProfile: profile, skillProfile: profile, projectName: "", includeDeleted: "" };
+        }
+        // more: the next page of the list read (nothing when it has no more, or while the next one is read).
+        public loadAgentConversationPage(more?) {
+            if (!this.local) { this.local = {}; }
+            if (!(this.isAgentBridgeMode && this.isAgentBridgeMode())) { return; }
+            var user: any = this.agentConversationUser();
+            if (!user) { return; }
+            var page: any = this.agentConversationPage();
             var token = "" + Date.now() + "-" + Math.random();
-            this.local.AgentConversationListLoadToken = token;
-            if (!(this.local.AgentConversations && this.local.AgentConversations.length)) { this.local.AgentConversationsLoading = true; }
-            this.local.HistoryLimit = 30;
+            if (more) {
+                if (!page || page.hasMore !== true || !(page.nextOffset > 0) || page.loading === true || Number(page.retryAt || 0) > Date.now()) { return; }
+                page.loading = true;
+                // a next page belongs to the list being read: a first page asked meanwhile drops it
+                token = this.local.AgentConversationListLoadToken;
+            } else {
+                this.local.AgentConversationListLoadToken = token;
+                if (!(this.local.AgentConversations && this.local.AgentConversations.length)) { this.local.AgentConversationsLoading = true; }
+            }
+            user.__context = "agent_conversations_" + token;
+            var params: any = this.withAgentConversationPage(user, more ? page.nextOffset : 0);
             this.tick();
-            this.c8o.callJsonObject("lib_ConvertigoAssistant.AgentListConversations", {
-                provider: provider, userId: userId, agentProfile: profile, skillProfile: profile,
-                targetProject: "", projectName: "", includeDeleted: "", __context: "agent_conversations_" + token
-            }).async().then((response) => {
-                if (!this.local || this.local.AgentConversationListLoadToken !== token) { return; }
+            this.c8o.callJsonObject("lib_ConvertigoAssistant.AgentListConversations", params).async().then((response) => {
+                if (page) { page.loading = false; }
+                if (!this.local || this.local.AgentConversationListLoadToken !== token || (more && this.agentConversationPage() !== page)) { return; }
                 var result: any = response && response.result ? response.result : (response || {});
-                var conversations = result.conversations || [];
-                this.local.AgentConversations = conversations && conversations.length != null ? conversations : [];
+                this.rememberAgentConversationPage(result, params);
                 this.local.AgentConversationsLoading = false;
                 this.tick();
             }).catch(() => {
+                if (page) { page.loading = false; page.retryAt = Date.now() + 5000; }
                 if (!this.local || this.local.AgentConversationListLoadToken !== token) { return; }
-                this.local.AgentConversationsLoading = false;
+                if (!more) { this.local.AgentConversationsLoading = false; }
                 this.tick();
             });
+        }
+        // A search typed, the project filter or the archived ones while the list holds part of the conversations: the
+        // server's first page for them, once the typing pauses.
+        public scheduleAgentConversationReload() {
+            var self: any = this;
+            var key = this.agentConversationKey(this.agentConversationCriteria());
+            if (self.agentConversationReloadTimer && self.agentConversationReloadKey === key) { return; }
+            if (self.agentConversationReloadTimer) { clearTimeout(self.agentConversationReloadTimer); }
+            self.agentConversationReloadKey = key;
+            self.agentConversationReloadTimer = setTimeout(() => {
+                self.agentConversationReloadTimer = null;
+                var page: any = this.agentConversationPage();
+                if (page && page.key !== this.agentConversationKey(this.agentConversationCriteria())) { this.loadAgentConversationPage(false); }
+            }, 350);
+        }
+        // The latest three conversations of a No Code application, for its home, when the page read does not hold them.
+        public agentRecentConversations(formId) {
+            if (!this.local) { this.local = {}; }
+            var held: any = this.local.AgentConversationsRecent;
+            if (held && held.formId === formId) { return held.list; }
+            var user: any = this.agentConversationUser();
+            if (!user) { return null; }
+            held = this.local.AgentConversationsRecent = { formId: formId, list: null };
+            user.targetProject = formId; user.query = ""; user.archived = "false"; user.limit = "3"; user.offset = "0";
+            user.__context = "agent_conversations_recent";
+            setTimeout(() => {
+                this.c8o.callJsonObject("lib_ConvertigoAssistant.AgentListConversations", user).async().then((response) => {
+                    var result: any = response && response.result ? response.result : (response || {});
+                    if (this.local && this.local.AgentConversationsRecent === held) {
+                        held.list = result.conversations && result.conversations.length != null ? result.conversations : [];
+                        this.tick();
+                    }
+                }).catch(() => {});
+            }, 0);
+            return null;
+        }
+        // A conversation the page read does not hold (No Code Studio reloaded on an older one), asked of the server once.
+        public agentConversationById(id) {
+            var local: any = this.local || {};
+            if (!id || !this.agentConversationPage() || local.AgentConversationsLoading !== false) { return null; }
+            var held: any = local.AgentConversationFetched;
+            if (held && held.id === id) { return held.item || null; }
+            var user: any = this.agentConversationUser();
+            if (!user) { return null; }
+            held = local.AgentConversationFetched = { id: id, item: null };
+            user.conversationId = id; user.limit = "1"; user.offset = "0"; user.__context = "agent_conversations_restore";
+            this.c8o.callJsonObject("lib_ConvertigoAssistant.AgentListConversations", user).async().then((response) => {
+                var result: any = response && response.result ? response.result : (response || {});
+                held.item = result.conversations && result.conversations.length ? result.conversations[0] : null;
+            }).catch(() => {});
+            return null;
+        }
+        // The user's conversations: the server's count while the list holds part of them.
+        public agentConversationCount() {
+            var page: any = this.agentConversationPage();
+            return page ? Number(page.totalAll) || 0 : ((this.local && this.local.AgentConversations) || []).length;
+        }
+        // The list of conversations read again when the toolbar opens it, in every frame: its first page.
+        public reloadAgentConversationList() {
+            if (!this.local) { this.local = {}; }
+            this.local.HistoryLimit = 30;
+            this.loadAgentConversationPage(false);
         }
         // Escape leaves the settings and the list as their way back does (never while typing in a field or in a popover).
         public bindPanelLanguageRefresh() {
@@ -7232,6 +7373,18 @@ scriptContent:
         			return text.indexOf(query) !== -1;
         		}).sort((a: any, b: any) => ((b.pinned === true ? 1 : 0) - (a.pinned === true ? 1 : 0)) || when(b) - when(a));
         		var shown = matches.slice(0, limit);
+        		// while the list holds part of the conversations: the server's first page for other criteria, its next page at
+        		// the end of the list, its count of the matching ones
+        		var page: any = this.agentConversationPage ? this.agentConversationPage() : null;
+        		var serverMatches = -1;
+        		if (page) {
+        			if (page.key !== this.agentConversationKey(this.agentConversationCriteria())) {
+        				this.scheduleAgentConversationReload();
+        			} else {
+        				serverMatches = Number(page.total) || 0;
+        				if (shown.length < limit && page.hasMore === true) { setTimeout(() => this.loadAgentConversationPage(true), 0); }
+        			}
+        		}
         		var days: any = {};
         		var lastDay = "";
         		for (var i = 0; i < shown.length; i++) {
@@ -7242,7 +7395,7 @@ scriptContent:
         			}
         		}
         		self.historyDays = days;
-        		self.historyMatches = matches.length;
+        		self.historyMatches = Math.max(matches.length, serverMatches);
         		self.historyCacheList = list;
         		self.historyCacheKey = key;
         		self.historyCache = shown;
@@ -7282,6 +7435,11 @@ scriptContent:
         		var before = conversation[mark] === true;
         		var apply = (value) => {
         			conversation[mark] = value;
+        			var page: any = this.agentConversationPage ? this.agentConversationPage() : null;
+        			if (page && mark === "archived" && value !== before) {
+        				page.archivedCount = Math.max(0, (Number(page.archivedCount) || 0) + (value ? 1 : -1));
+        				page.total = Math.max(0, (Number(page.total) || 0) + ((value ? 1 : -1) * (this.local.HistoryShowArchived === true ? 1 : -1)));
+        			}
         			this.local.HistoryMarksVersion = (Number(this.local.HistoryMarksVersion) || 0) + 1;
         			this.tick();
         		};
@@ -7296,6 +7454,8 @@ scriptContent:
         		} catch (e) { apply(before); }
         	}
         	public historyArchivedCount() {
+        		var page: any = this.agentConversationPage ? this.agentConversationPage() : null;
+        		if (page) { return Number(page.archivedCount) || 0; }
         		var list = (this.local && this.local.AgentConversations) || [];
         		var count = 0;
         		for (var i = 0; i < list.length; i++) { if (list[i] && list[i].archived === true) { count++; } }
@@ -7349,7 +7509,7 @@ scriptContent:
         	public historySummary() {
         		// "99 conversations", "30 of 99" while pages remain, "22 of 99" for a search or a project filter.
         		var self: any = this;
-        		var total = ((this.local && this.local.AgentConversations) || []).length;
+        		var total = this.agentConversationCount ? this.agentConversationCount() : ((this.local && this.local.AgentConversations) || []).length;
         		var shown = this.getHistoryItems().length;
         		var count = Number(self.historyMatches || 0) < total ? Number(self.historyMatches || 0) : shown;
         		return count === total ? (total === 1 ? this.historyText("one") : this.historyText("count").replace("{total}", "" + total)) : this.historyText("countSome").replace("{shown}", "" + count).replace("{total}", "" + total);
@@ -12409,7 +12569,7 @@ title: Tigo
                   textValue: 
                     - xmlizable: 
                       - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                      - MobileSmartSourceType: 'script:(this.shouldBlockRemoteStudioAgent && this.shouldBlockRemoteStudioAgent()) ? this.t(''Agent_Open_Assistants_Menu'', ''Ouvrir le menu des assistants'') : ((this.local && this.local.AgentConversationsLoading === true) ? this.t(''Agent_Conversations_Loading'', ''Récupération des conversations précédentes'') : ((this.local && this.local.AgentConversations && this.local.AgentConversations.length > 0) ? (this.local.AgentConversations.length === 1 ? this.t(''Agent_Resume_One_Conversation'', ''Reprendre la conversation précédente'') : this.t(''Agent_Resume_N_Conversations'', ''Reprendre une des {count} conversations'').replace(''{count}'', '''' + this.local.AgentConversations.length)) : this.t(''Agent_Resume_Conversation'', ''Reprendre une conversation'')))'
+                      - MobileSmartSourceType: 'script:(this.shouldBlockRemoteStudioAgent && this.shouldBlockRemoteStudioAgent()) ? this.t(''Agent_Open_Assistants_Menu'', ''Ouvrir le menu des assistants'') : ((this.local && this.local.AgentConversationsLoading === true) ? this.t(''Agent_Conversations_Loading'', ''Récupération des conversations précédentes'') : ((this.local && this.local.AgentConversations && this.local.AgentConversations.length > 0) ? (this.agentConversationCount() === 1 ? this.t(''Agent_Resume_One_Conversation'', ''Reprendre la conversation précédente'') : this.t(''Agent_Resume_N_Conversations'', ''Reprendre une des {count} conversations'').replace(''{count}'', '''' + this.agentConversationCount())) : this.t(''Agent_Resume_Conversation'', ''Reprendre une conversation'')))'
               ↓Meta [ngx.components.UIDynamicElement-1782748152209]: 
                 beanData: '{"ionBean":"Paragraph"}'
                 tagName: p
@@ -23246,7 +23406,7 @@ title: Tigo
                             page.tick();
                             return;
                         }
-                        page.c8o.callJsonObject(''lib_ConvertigoAssistant.AgentListConversations'', {
+                        var listParams = {
                             provider: provider,
                             userId: userId,
                             agentProfile: profile,
@@ -23255,13 +23415,20 @@ title: Tigo
                             projectName: '''',
                             includeDeleted: '''',
                             __context: ''agent_conversations_'' + loadToken + ''_'' + listAttempts
-                        }).async().then(function(response) {
+                        };
+                        if (page.withAgentConversationPage) {
+                            listParams = page.withAgentConversationPage(listParams, 0);
+                        }
+                        page.c8o.callJsonObject(''lib_ConvertigoAssistant.AgentListConversations'', listParams).async().then(function(response) {
                             if (!page.local || page.local.AgentConversationListLoadToken !== loadToken) {
                                 return;
                             }
                             var result = response && response.result ? response.result : (response || {});
                             var conversations = result.conversations || [];
                             page.local.AgentConversations = conversations && conversations.length != null ? conversations : [];
+                            if (page.rememberAgentConversationPage) {
+                                page.rememberAgentConversationPage(result, listParams);
+                            }
                             page.local.AgentConversationsLoading = false;
                             page.tick();
                         }).catch(function(error) {
