@@ -125,3 +125,28 @@ under every policy but `full` it gets the Convertigo MCP, its skills, a to-do li
 and nothing else (no shell, file writer, web or sub-agent). A conversation is not continued on a model of the other
 harness (`model_harness_changed`): the user starts a new one. Servers whose administrators chose the Claude Code
 agent itself keep its tools.
+
+## The Server symbols page of C8Oforms
+
+The « Server symbols » page of the C8Oforms administration lists the global symbols of the server, with a label,
+a description, a default and who may change each one. It knows Tigo through the private sequence `SymbolsCatalog`
+of each Tigo library, which it calls on the server only when the library is loaded and merges with its own catalog.
+Each library describes only the symbols under its own prefix (`assistant.` here, `agentbridge.` in
+lib_ConvertigoAgentBridge); C8Oforms refuses any other name from a library.
+
+`SymbolsCatalog` takes no variable and answers `{ library, version, symbols }`, never a value. Its entries are in
+`js/symbols_catalog.js`, in the format of the C8Oforms catalog: `name`, `topic` (`tigo`), `type` (`text`, `boolean`,
+`enum`, `url` or `secret`; a name ending in `.secret` is always a secret), `def` (the default the code applies, or
+`null`), `values` (an enum), `level` (`app`: a C8Oforms administrator may change it; `server`: the server
+administrator only), `effect` (`now`, or `run` for the agents started next), `readers`, `advanced` and a `label` and
+`description` in English, French, Spanish, Italian and Simplified Chinese.
+
+The Assistant's part covers the quota and its visibility, the agent, model, effort and « confirm before modifying »
+default of the No Code server, the form contract in the instructions (read by the Bridge), the update channel and
+self-update policy, the feedback policy, the folder of the agents and the TigoAccess host. It also lists, as advanced
+server symbols, `assistant.tigo.portal_url` (Studio only) and the knowledge base symbols of the hosted Assistant
+(`assistant.lrag.*`): C8Oforms shows a defined `assistant.` name it does not know as unknown. `agents.tool_policy`
+belongs to the engine.
+
+When the code starts reading a new `assistant.` symbol, add it to `js/symbols_catalog.js` or to its `leftOut` list:
+`tests/symbols_catalog.test.cjs` fails otherwise, and when a default or a choice no longer matches the code.
