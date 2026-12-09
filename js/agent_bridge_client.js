@@ -282,8 +282,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return { status: "ok", profiles: availableEditProfiles(), defaultProfile: "mcp" };
   };
 
-  // A Studio conversation (never No Code) run by Vibe, or by Codex for the yaml profile (its home gets the c8o command):
-  // the harnesses whose home the profile is written in.
+  // A Studio conversation (never No Code) run by Vibe, or by Codex or Claude for the yaml profile (its home gets the c8o
+  // command): the harnesses whose home the profile is written in.
   function editProfileApplies(state, options, profile) {
     var userId = trim((options && options.userId) || (state && state.userId)).toLowerCase();
     if (userId.length && userId !== "studio") {
@@ -297,13 +297,20 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       return true;
     }
     var value = normalizeEditProfile(typeof profile === "undefined" ? state && state.editProfile : profile);
-    // the Agent Bridge gives a Codex home the yaml profile only with the c8o command, which
+    // the Agent Bridge gives a Codex or Claude home the yaml profile only with the c8o command, which
     // -Dconvertigo.agent.legacyCli=false takes away: the conversation is then the default one
     var legacyCliOff = false;
     try {
       legacyCliOff = trim(System.getProperty("convertigo.agent.legacyCli")).toLowerCase() === "false";
     } catch (_ignoreLegacyCliSwitch) {}
-    return providerHarness(provider) === "codex" && !legacyCliOff && (value === "yaml" || value === "mcp" || !value.length);
+    var harness = providerHarness(provider);
+    // nor on a model of the Convertigo gateway for Claude Code: the key of the gateway would be in the environment of its
+    // commands, which get no other token than the c8o one (the Agent Bridge)
+    var model = trim((options && (options.model || options.agentModel)) || (state && state.model));
+    if (harness === "claude" && model.indexOf("/") > 0 && !/^claude-/.test(model)) {
+      return false;
+    }
+    return (harness === "codex" || harness === "claude") && !legacyCliOff && (value === "yaml" || value === "mcp" || !value.length);
   }
 
   function optionsWithRequestFallbacks(options) {
@@ -4341,6 +4348,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         skillProfile: state.skillProfile || options.skillProfile || options.agentProfile || "",
         assistantContext: state.assistantContext || options.assistantContext || "",
         assistantSurface: state.assistantSurface || options.assistantSurface || "",
+        // the yaml profile gives the Claude home the c8o command (editProfileApplies)
+        editProfile: editProfileApplies(state, options) ? effectiveEditProfile(state.editProfile) : "",
         claudePath: trim(options.claudePath || options.commandPath),
         install: installRequested ? "true" : "false",
         nodeVersion: trim(options.nodeVersion),
@@ -10759,6 +10768,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         skillProfile: state.skillProfile || options.skillProfile || options.agentProfile || "",
         assistantContext: state.assistantContext || options.assistantContext || "",
         assistantSurface: state.assistantSurface || options.assistantSurface || "",
+        // as the start: a setup that writes the conversation's home keeps its c8o command
+        editProfile: editProfileApplies(state, options) ? effectiveEditProfile(state.editProfile) : "",
         claudePath: trim(options.claudePath || options.commandPath),
         install: install ? "true" : "false",
         login: typeof options.login === "undefined" ? (typeof options.claudeLogin === "undefined" ? "" : options.claudeLogin) : options.login,
@@ -11826,7 +11837,11 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       promptParts.push("- Named Convertigo resources are read directly with `read_mcp_resource({server:\"convertigo\",uri:...})`; do not enumerate resource catalogs first.");
     }
     if (normalizedProvider === "claude" && !isNoCodeSurface) {
-      promptParts.push("- Convertigo MCP tools are exposed as `mcp__convertigo__<tool-name>` (for example `mcp__convertigo__project-list`, `mcp__convertigo__mobile-builder-open`, `mcp__convertigo__databaseobject-tree-apply`, `mcp__convertigo__batch-call`). Use them directly; do not search the filesystem for tool definitions.");
+      // the yaml profile: the c8o command and the edit profile section of CLAUDE.md replace the Convertigo MCP routes (the
+      // server refuses its edit tools); the Playwright proof routes stay
+      if (promptEditProfile !== "yaml") {
+        promptParts.push("- Convertigo MCP tools are exposed as `mcp__convertigo__<tool-name>` (for example `mcp__convertigo__project-list`, `mcp__convertigo__mobile-builder-open`, `mcp__convertigo__databaseobject-tree-apply`, `mcp__convertigo__batch-call`). Use them directly; do not search the filesystem for tool definitions.");
+      }
       promptParts.push("- Managed JxBrowser proof routes are `mcp__playwright__browser_tabs`, `mcp__playwright__browser_snapshot`, `mcp__playwright__browser_click`, and `mcp__playwright__browser_evaluate`, attached to the Studio viewer over CDP. Use them only after `mobile-builder-open` reports `browserDebugPortMatched:true` and `browserControlReady:true`, and never open another browser, tab, or page.");
     }
     var viewerControlReady = boolValue(options.browserControlReady, true);
