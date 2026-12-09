@@ -1065,6 +1065,10 @@ rediscovering the same context.
   `C8O.tigoServerGatewayKey` in `js/agent_storage.js`, the same as lib_ConvertigoMCP's. See
   `docs/nocode-server-settings.md`.
 - Run `node --test tests/tigo_budget_gate.test.cjs`.
+- The « Server symbols » page of the C8Oforms administration shows the `assistant.` symbols through the private
+  sequence `SymbolsCatalog` (`js/symbols_catalog.js`: `{ library, version, symbols }`, never a value, labels and
+  descriptions in en, fr, es, it, zh-CN). A new `assistant.` symbol read by the code goes into that catalog or its
+  `leftOut` list. Run `node --test tests/symbols_catalog.test.cjs`. See `docs/nocode-server-settings.md`.
 
 ## Server settings request contract
 

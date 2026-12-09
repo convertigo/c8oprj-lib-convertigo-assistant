@@ -55,6 +55,7 @@
   ↓LRagQuery [sequences.GenericSequence]: 🗏 sequences/LRagQuery.yaml
   ↓ReadResponse [sequences.GenericSequence]: 🗏 sequences/ReadResponse.yaml
   ↓SendMessage [sequences.GenericSequence]: 🗏 sequences/SendMessage.yaml
+  ↓SymbolsCatalog [sequences.GenericSequence]: 🗏 sequences/SymbolsCatalog.yaml
   ↓TigoAccessBootstrap [sequences.GenericSequence]: 🗏 sequences/TigoAccessBootstrap.yaml
   ↓TigoAccessStatus [sequences.GenericSequence]: 🗏 sequences/TigoAccessStatus.yaml
   ↓TigoServerQuota [sequences.GenericSequence]: 🗏 sequences/TigoServerQuota.yaml
