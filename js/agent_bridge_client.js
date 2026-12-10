@@ -461,7 +461,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         lines.push("  " + outline[o]);
       }
     }
-    var projectLines = noCodeProjectContext(currentFormId);
+    var projectLines = noCodeProjectContext(currentFormId, options);
     if (projectLines.length) {
       lines.push(projectLines);
     }
@@ -7848,18 +7848,23 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   }
 
   // The lines of the list of requests of the user for the open application, its open cards and what this message
-  // answers (a click leaves its line in the list, taken here once): 2,000 characters at most, never the text of an
-  // attachment, only its name.
-  function noCodeProjectContext(formId) {
+  // answers: 2,000 characters at most, never the text of an attachment, only its name. A click leaves its line in the
+  // list; a send takes it once and keeps it on its options (projectMessageLines), for a send builds its prompt more
+  // than once (the outline is added after the first build: bench 11/12, the line of a click never reached the model).
+  function noCodeProjectContext(formId, options) {
     var id = trim(formId);
     if (isLocalStudio() || !/^[0-9]{1,20}$/.test(id)) {
       return "";
     }
     try {
       var pm = projectModule();
-      return pm.engine(C8O.assistantAgentBridge.noCodeProjectHost()).update(id, function (project) {
-        return pm.contextLines(project, pm.takePending(project));
-      }) || "";
+      var lists = pm.engine(C8O.assistantAgentBridge.noCodeProjectHost());
+      if (options && !Array.isArray(options.projectMessageLines)) {
+        options.projectMessageLines = lists.update(id, function (project) {
+          return pm.takePending(project);
+        }) || [];
+      }
+      return pm.contextLines(lists.read(id), options && Array.isArray(options.projectMessageLines) ? options.projectMessageLines : []) || "";
     } catch (_noList) {
       return "";
     }

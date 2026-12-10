@@ -56,7 +56,33 @@ test('the mode is declared for the MCP at the opening of the panel and at each m
 });
 
 test('the lines of the list go in the No Code context of the turn, before the language line, taken under the lock', () => {
-  assert.match(client, /var projectLines = noCodeProjectContext\(currentFormId\);\n\s+if \(projectLines\.length\) \{\n\s+lines\.push\(projectLines\);\n\s+\}\n\s+if \(language\.length\) \{/);
-  const context = client.slice(client.indexOf('function noCodeProjectContext('), client.indexOf('function noCodeProjectContext(') + 900);
-  assert.ok(context.includes('return pm.contextLines(project, pm.takePending(project));'));
+  assert.match(client, /var projectLines = noCodeProjectContext\(currentFormId, options\);\n\s+if \(projectLines\.length\) \{\n\s+lines\.push\(projectLines\);\n\s+\}\n\s+if \(language\.length\) \{/);
+});
+
+test('a send builds its prompt twice (the outline comes after the first build): the line of a click reaches the second (bench 11/12)', () => {
+  const pmBox = {};
+  vm.runInNewContext(read('js/nocode_project.js'), pmBox);
+  const real = pmBox.C8O.nocodeProject;
+  const project = real.empty('4521', Date.now());
+  real.applyCall(project, { tool: 'nocode-decision-ask', callId: 'c1', runId: 'r1', answer: { status: 'ok', id: 'd8sfie', question: 'Liste ?',
+    options: [{ label: 'Dans la liste fixe', recommended: true }, { label: 'Texte libre' }] } });
+  const click = real.click(project, { action: 'decide', decisionId: 'd8sfie', option: '1' });
+  let writes = 0;
+  const box = {
+    Engine: { isStudioMode: () => false, isDesktopStudio: () => false },
+    C8O: { assistantAgentBridge: { noCodeProjectHost: () => ({}) } },
+    projectModule: () => ({
+      engine: () => ({ update: (id, fn) => { writes++; return fn(project); }, read: () => project }),
+      takePending: p => real.takePending(p),
+      contextLines: (p, lines) => real.contextLines(p, lines)
+    })
+  };
+  vm.runInNewContext(backendParts(['trim', 'noCodeProjectContext']) + '\nthis.context = noCodeProjectContext;', box);
+  const options = {};
+  const first = box.context('4521', options);
+  const second = box.context('4521', options);
+  assert.ok(first.includes(click.line), 'first build');
+  assert.ok(second.includes(click.line), 'the build that is sent');
+  assert.equal(writes, 1, 'taken once per send');
+  assert.equal(box.context('4521', {}).includes(click.line), false, 'the next send does not repeat it');
 });
