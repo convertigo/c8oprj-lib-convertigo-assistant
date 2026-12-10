@@ -1151,6 +1151,23 @@ The thread follows the rules of Vibe's terminal UI (Apache-2.0; rules rewritten,
 - Prism languages (bash, JSON, YAML, TypeScript, Java, Python, SQL, diff) are loaded by the page once Prism is there
   (`loadPrismLanguages`). Never list them as component `build_scripts`: Convertigo does not keep their order, and a
   language running before Prism stops `scripts.js`.
+- Messages sent while a turn runs (queue, 10/12):
+  - The composer no longer drops them: during a turn its send (Enter or the send button, shown again while there is
+    text) calls `queueTigoMessage`. The message shows at once under the turn (`QueuedMessages` UICustom, Edit takes it
+    back to the composer, Cancel drops it), also before a new conversation has its id (`early`, queued at its first read).
+  - The server keeps them in `queue.json` beside the conversation (`AgentQueueMessage`: add while a turn runs, update,
+    remove, list), never in the conversation record, which its readers save all along the turn. Every change holds the
+    conversation's `send.lock`. An add when no turn runs answers `not_running`: the panel sends the message as usual.
+  - Every response shows the queue (`publicState.queuedMessages`); a read never drops what the page shows before the
+    server answers.
+  - The end of the reads of a turn (`StopMonitorProgress`, a stop included) and a conversation opened on an ended turn
+    (`noteTigoQueueFromResponse`) send the whole queue as ONE prompt (messages in order, a blank line between them)
+    through the composer's own send, marked `queued=true` by `page.call`; `sendMessage` takes the queue whole under the
+    send lock, so of two tabs one sends it (`queue_empty`, `turn_running` for the other, removed without trace). A
+    busy refusal puts the queue back; a stop during that send keeps the messages in the transcript.
+  - After a failed or expired turn the queue is held ("Send now"); a card of the turn (question, permission) keeps its
+    own fields, a message typed in the composer is never its answer. Attachments stay unavailable during a turn.
+  - Run `node --test tests/assistant_queued_messages.test.cjs tests/assistant_queued_panel.test.cjs`.
 - Agent questions and held permissions (Bridge contract "Panel interactions"):
   - The client sends `panelInteractions=questions,permissions` at Vibe start.
   - A Studio prompt in "Confirmer avant de modifier" or "Lecture seule" sends `permissionMode=ask`.

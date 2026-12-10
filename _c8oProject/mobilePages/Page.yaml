@@ -122,6 +122,7 @@ scriptContent:
             public recoverFailedTigoSend() {
                 if (!this.local) { this.local = {}; }
                 var local: any = this.local;
+                if (local.TigoQueueSendInFlight) { this.recoverFailedTigoQueueSend(); return; }
                 var messages = local.Messages || [];
                 var index = local.StreamingIndex;
                 var target = index != null && index >= 0 ? messages[index] : null;
@@ -142,6 +143,273 @@ scriptContent:
                     if (!current.trim().length) { local.Question = draft; this.chatfooter.setQuestionText(draft, false); }
                 }
                 this.tick();
+            }
+            // Messages typed while a turn runs (AgentQueueMessage, queue.json beside the conversation): they show under the turn
+            // with Edit and Cancel, and go as ONE prompt when the turn ends or its stop is done (the server takes the queue whole,
+            // so of two tabs one sends it). After a failed turn they wait for "Send now": the failure may need the user first.
+            // The cards of a turn (a question, a permission) keep their own fields: a message typed in the composer is never
+            // their answer. Text only: attachments stay unavailable during a turn.
+            public getQueuedTigoMessages() {
+                var local: any = this.local || {};
+                var queue: any = local.QueuedMessages || null;
+                // messages typed before a new conversation has its id (its first send still running) wait with no id
+                if (!queue || (String(queue.threadid || "") !== String(local.Conversation || "") && String(queue.threadid || "") !== "")) { return []; }
+                // the messages are on their way as the next prompt (a send that never went out shows them again after 20 s)
+                if (local.TigoQueueSending === true && Date.now() - Number(local.TigoQueueSendingAt || 0) < 20000) { return []; }
+                return queue.items || [];
+            }
+            public trackQueuedTigoMessage(index, item) {
+                return item && item.id ? item.id : index;
+            }
+            public tigoQueueText(key) {
+                var texts: any = {
+                    fr: { title: "Messages en attente", waiting: "En attente · part à la fin du tour", held: "En attente · le tour précédent a échoué", edit: "Modifier", cancel: "Annuler", send: "Envoyer maintenant", failed: "Le message n’a pas pu être mis en attente : il est revenu dans la zone de saisie." },
+                    en: { title: "Waiting messages", waiting: "Waiting · goes when the turn ends", held: "Waiting · the previous turn failed", edit: "Edit", cancel: "Cancel", send: "Send now", failed: "The message could not be queued: it is back in the composer." },
+                    it: { title: "Messaggi in attesa", waiting: "In attesa · parte alla fine del turno", held: "In attesa · il turno precedente non è riuscito", edit: "Modifica", cancel: "Annulla", send: "Invia ora", failed: "Il messaggio non è stato messo in attesa: è tornato nella casella di testo." },
+                    es: { title: "Mensajes en espera", waiting: "En espera · se envía al terminar el turno", held: "En espera · el turno anterior falló", edit: "Editar", cancel: "Cancelar", send: "Enviar ahora", failed: "El mensaje no se pudo poner en espera: ha vuelto al cuadro de texto." }
+                };
+                var table = texts[this.agentUiLanguage ? this.agentUiLanguage() : "en"] || texts.en;
+                return table[key] != null ? table[key] : (texts.en[key] != null ? texts.en[key] : key);
+            }
+            // The queue as the server answers it (an XML round trip may give one item as an object, none as a blank).
+            public applyQueuedTigoMessages(list, threadid) {
+                if (!this.local) { this.local = {}; }
+                var id = String(threadid || "");
+                if (!id.length) { return; }
+                var source: any[] = Array.isArray(list) ? list : (list && typeof list === "object" && list.id != null ? [list] : []);
+                var items: any[] = [];
+                var texts: any = {};
+                for (var i = 0; i < source.length; i++) {
+                    var item = source[i];
+                    if (item && item.id != null && String(item.text == null ? "" : item.text).trim().length) {
+                        items.push({ id: String(item.id), text: String(item.text), createdAt: Number(item.createdAt || 0) });
+                        texts[String(item.text)] = true;
+                    }
+                }
+                // what the page shows before the server answers (a read can come first) stays, unless the server has it
+                var current: any = this.local.QueuedMessages;
+                var early: any[] = [];
+                if (current && (current.threadid === id || current.threadid === "")) {
+                    (current.items || []).forEach((pending: any) => {
+                        if (pending && pending.pending === true && !texts[String(pending.text)]) {
+                            items.push(pending);
+                            if (pending.early === true) { early.push(pending); }
+                        }
+                    });
+                }
+                this.local.QueuedMessages = { threadid: id, items: items };
+                // typed before the conversation had its id: queued now that it has one
+                early.forEach((pending: any) => { pending.early = false; this.sendPendingTigoQueueItem(pending); });
+            }
+            public callTigoQueue(params) {
+                var page: any = this;
+                var local: any = page.local || {};
+                var payload: any = {
+                    threadid: String(local.Conversation || ""),
+                    provider: page.getAgentProvider ? page.getAgentProvider() : "",
+                    userId: page.getAgentContextUserId ? page.getAgentContextUserId() : "studio"
+                };
+                for (var key in (params || {})) { payload[key] = params[key]; }
+                return page.c8o.callJsonObject("lib_ConvertigoAssistant.AgentQueueMessage", payload).async().then((response: any) => {
+                    var result: any = response && response.result ? response.result : (response || {});
+                    if (result && result.threadid && result.status !== "not_found") { page.applyQueuedTigoMessages(result.queue, result.threadid); }
+                    page.tick();
+                    return result || {};
+                });
+            }
+            public dropPendingTigoQueueItem(id) {
+                var queue: any = this.local && this.local.QueuedMessages;
+                if (queue && queue.items) { queue.items = queue.items.filter((item: any) => item && item.id !== id); }
+            }
+            public restoreTigoComposerText(text) {
+                var message = String(text == null ? "" : text);
+                if (!message.trim().length || !this.chatfooter || !this.chatfooter.setQuestionText) { return; }
+                var current = this.chatfooter.getQuestionText ? String(this.chatfooter.getQuestionText() || "") : "";
+                var next = current.trim().length ? current.replace(/\s+$/, "") + "\n\n" + message : message;
+                // local.Question is bound two ways to the composer: set it too
+                this.local.Question = next;
+                this.chatfooter.setQuestionText(next, true);
+            }
+            public showTigoQueueNotice(text) {
+                var page: any = this;
+                page.local.TigoQueueNotice = text;
+                var at = Date.now();
+                page.local.TigoQueueNoticeAt = at;
+                setTimeout(() => { if (page.local && page.local.TigoQueueNoticeAt === at) { page.local.TigoQueueNotice = ""; page.tick(); } }, 6000);
+            }
+            // The composer during a turn: true when the message is taken (it shows waiting at once), false to leave it there.
+            public queueTigoMessage(text) {
+                var page: any = this;
+                if (!page.local) { page.local = {}; }
+                var message = String(text == null ? "" : text).trim();
+                var conversation = String(page.local.Conversation || "");
+                if (!message.length) { return false; }
+                // the first send of a new conversation has not answered yet: the message waits for its id
+                var early = !conversation.length;
+                if (early && page.local.IsProcessing !== true && page.local.SendPending !== true) { return false; }
+                var temp = { id: "pending-" + Date.now() + "-" + Math.floor(Math.random() * 100000), text: message, createdAt: Date.now(), pending: true, early: early };
+                var queue: any = page.local.QueuedMessages && page.local.QueuedMessages.threadid === conversation ? page.local.QueuedMessages : { threadid: conversation, items: [] };
+                queue.items = (queue.items || []).concat([temp]);
+                page.local.QueuedMessages = queue;
+                page.tick();
+                if (page.scrollChatBottom) { page.scrollChatBottom(0, true); }
+                if (!early) { page.sendPendingTigoQueueItem(temp); }
+                return true;
+            }
+            // A message shown waiting goes to the server queue; the panel shows what the server answers.
+            public sendPendingTigoQueueItem(temp) {
+                var page: any = this;
+                var message = String(temp.text);
+                var giveBack = () => {
+                    page.dropPendingTigoQueueItem(temp.id);
+                    page.restoreTigoComposerText(message);
+                    page.showTigoQueueNotice(page.tigoQueueText("failed"));
+                    page.tick();
+                };
+                page.callTigoQueue({ action: "add", text: message }).then((result: any) => {
+                    page.dropPendingTigoQueueItem(temp.id);
+                    if (result.status === "queued") { page.tick(); return; }
+                    if (result.status === "not_running" && page.local.IsProcessing !== true && page.local.SendPending !== true && page.chatfooter && page.chatfooter.RunQuestion) {
+                        // the turn ended meanwhile: a send as usual
+                        page.chatfooter.RunQuestion.emit({ question: message, images: [], attachments: [] });
+                        return;
+                    }
+                    giveBack();
+                }).catch(giveBack);
+            }
+            // Edit: the message leaves the queue and goes back to the composer, to be changed and sent again.
+            public editQueuedTigoMessage(item) {
+                var page: any = this;
+                if (!item || item.busy || item.pending) { return; }
+                item.busy = true;
+                page.callTigoQueue({ action: "remove", id: item.id }).then((result: any) => {
+                    if (result.status === "removed") {
+                        page.restoreTigoComposerText(item.text);
+                        if (page.focusQuestionInput) { page.focusQuestionInput(20); }
+                    }
+                }).catch(() => { item.busy = false; page.tick(); });
+            }
+            public removeQueuedTigoMessage(item) {
+                var page: any = this;
+                if (!item || item.busy || item.pending) { return; }
+                item.busy = true;
+                page.callTigoQueue({ action: "remove", id: item.id }).catch(() => { item.busy = false; page.tick(); });
+            }
+            public refreshQueuedTigoMessages() {
+                if (this.local && this.local.Conversation) { this.callTigoQueue({ action: "list" }).catch(() => {}); }
+            }
+            public sendQueuedTigoMessagesNow() {
+                this.dispatchQueuedTigoMessages("user");
+            }
+            // The end of a turn: the reads saw it end (StopMonitorProgress, a stop included), or a conversation opened on an
+            // ended turn. Its waiting messages go once the page has settled, unless the turn failed.
+            public afterTigoTurnEnded() {
+                var page: any = this;
+                setTimeout(() => page.maybeDispatchQueuedTigoMessages(), 400);
+            }
+            public maybeDispatchQueuedTigoMessages() {
+                var local: any = this.local || {};
+                if (local.IsProcessing === true || local.SendPending === true || !this.getQueuedTigoMessages().length) { return; }
+                var status = String(local.TigoLastRunStatus || "").toLowerCase();
+                if (status === "failed" || status === "expired") {
+                    local.TigoQueueHeld = true;
+                    this.tick();
+                    return;
+                }
+                this.dispatchQueuedTigoMessages("turn_end");
+            }
+            // The waiting messages go through the composer''s own send (the page''s send actions: its context, model,
+            // bubbles and reads), marked for page.call, which asks the server for its queue (queued=true).
+            public dispatchQueuedTigoMessages(reason) {
+                var page: any = this;
+                var local: any = page.local || {};
+                var items = page.getQueuedTigoMessages().filter((item: any) => item && !item.pending);
+                if (!items.length || local.IsProcessing === true || local.SendPending === true || !page.chatfooter || !page.chatfooter.RunQuestion) { return false; }
+                var text = items.map((item: any) => String(item.text).trim()).join("\n\n");
+                var draft = page.chatfooter.getQuestionText ? String(page.chatfooter.getQuestionText() || "") : "";
+                local.TigoQueueDispatch = { threadid: String(local.Conversation || ""), at: Date.now(), count: items.length, draft: draft, reason: reason || "" };
+                local.TigoQueueSending = true;
+                local.TigoQueueSendingAt = Date.now();
+                local.TigoQueueHeld = false;
+                page.chatfooter.RunQuestion.emit({ question: text, images: [], attachments: [] });
+                return true;
+            }
+            // page.call: the one send that carries the dispatch (within 15 s of it).
+            public takeTigoQueueDispatch() {
+                var local: any = this.local || {};
+                var dispatch = local.TigoQueueDispatch;
+                local.TigoQueueDispatch = null;
+                if (!dispatch || Date.now() - Number(dispatch.at || 0) > 15000) { return null; }
+                local.TigoQueueSendInFlight = dispatch;
+                return dispatch;
+            }
+            public restoreTigoQueueDraft(dispatch) {
+                var page: any = this;
+                var draft = dispatch && dispatch.draft ? String(dispatch.draft) : "";
+                if (!draft.trim().length) { return; }
+                // after the send actions empty the composer (ChatReset)
+                setTimeout(() => {
+                    var current = page.chatfooter && page.chatfooter.getQuestionText ? String(page.chatfooter.getQuestionText() || "") : "";
+                    if (!current.trim().length && page.chatfooter && page.chatfooter.setQuestionText) { page.local.Question = draft; page.chatfooter.setQuestionText(draft, false); }
+                }, 300);
+            }
+            public onTigoQueueSendAnswer(dispatch, response) {
+                var page: any = this;
+                var local: any = page.local || {};
+                var result: any = response && response.result ? response.result : (response || {});
+                if (result && result.status === "queue_empty") {
+                    // another tab sent them, or they were removed: this send never happened
+                    throw new Error("tigo_queue_empty");
+                }
+                local.TigoQueueSendInFlight = null;
+                local.TigoQueueSending = false;
+                var state: any = result && result.state ? result.state : null;
+                if (state && state.threadid) { page.applyQueuedTigoMessages(state.queuedMessages, state.threadid); }
+                // the user''s bubble says what the server sent (another tab may have changed the queue at the last moment)
+                var sent = result && typeof result.userQuestion === "string" ? result.userQuestion : "";
+                var messages = local.Messages || [];
+                for (var i = messages.length - 1; sent.length && i >= 0; i--) {
+                    if (messages[i] && messages[i].type === "user") { messages[i].msg = sent; break; }
+                }
+                page.restoreTigoQueueDraft(dispatch);
+            }
+            // A dispatch that failed: never its text back in the composer (the queue keeps it, or the conversation does).
+            public recoverFailedTigoQueueSend() {
+                var page: any = this;
+                var local: any = page.local || {};
+                var dispatch = local.TigoQueueSendInFlight || {};
+                var code = String(local.TigoQueueSendError || "");
+                local.TigoQueueSendInFlight = null;
+                local.TigoQueueSendError = "";
+                local.TigoQueueSending = false;
+                var messages = local.Messages || [];
+                var index = local.StreamingIndex;
+                if (/tigo_queue_empty|turn_running/.test(code) && index != null && index >= 1 && messages[index - 1] && messages[index - 1].type === "user") {
+                    messages.splice(index - 1, 2);
+                } else if (index != null && index >= 0 && messages[index] && messages[index].writing === true) {
+                    messages[index].writing = false;
+                    messages[index].status = "";
+                    messages[index].msg = local.AgentOperationError || page.t("Agent_Send_Failed", "Le message n’a pas pu être envoyé. Réessayez.");
+                }
+                local.IsProcessing = false;
+                local.SendPending = false;
+                local.spinner = false;
+                local.StreamingIndex = null;
+                local.AgentProgressFinishedAt = Date.now();
+                page.restoreTigoQueueDraft(dispatch);
+                page.refreshQueuedTigoMessages();
+                page.tick();
+            }
+            // The answers that open a conversation (a reload, the history, a project switch): its waiting messages, sent at
+            // once when its turn has ended.
+            public noteTigoQueueFromResponse(response) {
+                var result: any = response && response.result ? response.result : null;
+                var state: any = result ? (result.state || (result.AIData && result.AIData.state) || null) : null;
+                if (!state || !state.threadid) { return; }
+                this.applyQueuedTigoMessages(state.queuedMessages, state.threadid);
+                var status = String(state.status || "").toLowerCase();
+                this.local.TigoLastRunStatus = status;
+                if (["starting", "queued", "running", "in_progress"].indexOf(status) === -1) { this.afterTigoTurnEnded(); }
             }
             // The send of a message answers within seconds (the turn goes on through the reads): past 5 minutes the engine is
             // stuck on it, so the panel stops waiting and changes its contexts.
@@ -170,6 +438,10 @@ scriptContent:
                     page.local = page.local || {};
                     page.local.AgentOperationError = '''';
                     if (resume) { page.local.AgentResumePending = true; }
+                    // The send of the waiting messages (dispatchQueuedTigoMessages): the server takes its queue whole.
+                    var queuedSend = requestable === "lib_ConvertigoAssistant.AgentSendMessageRouter" && page.takeTigoQueueDispatch ? page.takeTigoQueueDispatch() : null;
+                    if (queuedSend) { args[1] = Object.assign({}, args[1] || {}, { queued: "true" }); }
+                    var opensConversation = /^lib_ConvertigoAssistant\.Agent(ResumeConversation|CreateConversationRouter|CreateConversation)$/.test(requestable);
                     page.tick();
                     var attempt = function() {
                         return Promise.resolve().then(function() { return original.apply(page, args); }).then(function(response) {
@@ -179,6 +451,11 @@ scriptContent:
                             if (resume && (!response || !response.result || !response.result.id || !response.result.state)) {
                                 throw new Error(''invalid_resume_response'');
                             }
+                            if (queuedSend && page.onTigoQueueSendAnswer) {
+                                page.onTigoQueueSendAnswer(queuedSend, response);
+                            } else if (opensConversation && page.noteTigoQueueFromResponse) {
+                                try { page.noteTigoQueueFromResponse(response); } catch (eq) {}
+                            }
                             return response;
                         });
                     };
@@ -186,6 +463,7 @@ scriptContent:
                     var task = recovery ? recovery(attempt) : attempt();
                     if (requestable === ''lib_ConvertigoAssistant.AgentSendMessageRouter'' && page.withTigoSendTimeout) { task = page.withTigoSendTimeout(task); }
                     return task.catch(function(error) {
+                        if (queuedSend) { page.local.TigoQueueSendError = String((error && (error.code || error.message)) || error || ""); }
                         var authentication = page.global && page.global.isStudioSessionAuthFailure
                             && page.global.isStudioSessionAuthFailure(error);
                         var sendTimeout = !!error && String(error.message || error) === ''agent_send_timeout'';
@@ -21465,6 +21743,9 @@ title: Tigo
                                 →: |
                                   		page.onFeedbackCta(props.stack.root.scope.item, props.stack.root.scope.cta);
                                   		resolve();
+        ↓QueuedMessages [ngx.components.UICustom-1797300000030]: 
+          comment: The messages sent while the turn runs (AgentQueueMessage), under it until it ends; Edit takes one back to the composer, Cancel drops it.
+          htmlTemplate: '<div class="tigo-queue-wrap"><p *ngIf="local?.TigoQueueNotice" class="tigo-queue-notice" role="status">{{local.TigoQueueNotice}}</p><div *ngIf="getQueuedTigoMessages().length" class="tigo-queue" role="list" [attr.aria-label]="tigoQueueText(''title'')"><div *ngFor="let q of getQueuedTigoMessages(); let last = last; trackBy: trackQueuedTigoMessage" class="tigo-queue-item" [class.is-pending]="q.pending" role="listitem"><div class="tigo-queue-label"><ion-icon name="time-outline" aria-hidden="true"></ion-icon><span>{{tigoQueueText(local?.TigoQueueHeld ? ''held'' : ''waiting'')}}</span></div><div class="tigo-queue-text">{{q.text}}</div><div class="tigo-queue-actions"><ion-button size="small" fill="clear" [disabled]="q.busy || q.pending" (click)="editQueuedTigoMessage(q)">{{tigoQueueText(''edit'')}}</ion-button><ion-button size="small" fill="clear" [disabled]="q.busy || q.pending" (click)="removeQueuedTigoMessage(q)">{{tigoQueueText(''cancel'')}}</ion-button><ion-button *ngIf="last && local?.IsProcessing !== true" size="small" fill="solid" [disabled]="q.busy || q.pending" (click)="sendQueuedTigoMessagesNow()">{{tigoQueueText(''send'')}}</ion-button></div></div></div></div>'
         ↓SpinnerWrap [ngx.components.UIDynamicElement-1773100000015]: 
           beanData: '{"ionBean":"DivTag"}'
           tagName: div
@@ -23667,6 +23948,9 @@ title: Tigo
             		var response = vars.response || {};
             		var aiData = vars.aiData || {};
             		var state = response.state || aiData.state || {};
+            		// The messages waiting for the end of this turn, as the server keeps them (AgentQueueMessage).
+            		if (state.threadid && page.applyQueuedTigoMessages) { page.applyQueuedTigoMessages(state.queuedMessages, state.threadid); }
+            		page.local.TigoLastRunStatus = status;
             		// Context gauge and "/" menu follow the conversation that answered (reset when it has no usage yet).
             		if (page.getAgentUsageView && state.threadid) {
             			page.local.AgentUsageView = page.getAgentUsageView(state.usage);
@@ -24858,6 +25142,10 @@ title: Tigo
                   		page.local.AgentBufferPollId = null;
                   		page.local.IsProcessing = false;
                   		page.tick();
+                  		// the messages typed during the turn go now (AgentQueueMessage)
+                  		if (page.afterTigoTurnEnded) {
+                  			page.afterTigoTurnEnded();
+                  		}
                   		resolve();
                   '
         ↓Log [ngx.components.UIDynamicAction-1744718216788]: 
@@ -31652,3 +31940,49 @@ title: Tigo
           :host-context(.force-dark) .agent-interaction-status.is-error { color: #f87171; }
           textarea.agent-interaction-other { min-height: 32px; resize: vertical; }
           .agent-interaction-other::placeholder { color: var(--modern-muted, #94a3b8); }'
+↓TigoQueueStyle [ngx.components.UIStyle-1797300000031]: 
+  comment: The messages sent while a turn runs (AgentQueueMessage).
+  styleContent: 
+    - xmlizable: 
+      - ↑classname: com.twinsoft.convertigo.beans.common.FormatedContent
+      - com.twinsoft.convertigo.beans.common.FormatedContent: 
+        →: |
+          '/* Messages sent while a turn runs: under the turn, on the side of the user''s messages, dashed until they are sent. */
+          .tigo-queue-wrap { display: contents; }
+          .tigo-queue {
+            align-items: flex-end;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            margin: 6px 16px 4px;
+          }
+          .tigo-queue-item {
+            background: color-mix(in srgb, var(--modern-accent, #06b6d4) 7%, var(--modern-surface, #ffffff));
+            border: 1px dashed color-mix(in srgb, var(--modern-accent, #06b6d4) 55%, transparent);
+            border-radius: 14px;
+            box-sizing: border-box;
+            color: var(--modern-text, #0f172a);
+            font-size: 13.5px;
+            line-height: 1.45;
+            max-width: min(86%, 560px);
+            padding: 8px 12px 2px;
+          }
+          .tigo-queue-item.is-pending { opacity: 0.7; }
+          .tigo-queue-label {
+            align-items: center;
+            color: var(--modern-muted, #64748b);
+            display: flex;
+            font-size: 11.5px;
+            font-weight: 600;
+            gap: 5px;
+            margin-bottom: 3px;
+          }
+          .tigo-queue-label ion-icon { font-size: 13px; }
+          .tigo-queue-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+          .tigo-queue-actions { display: flex; flex-wrap: wrap; gap: 2px; justify-content: flex-end; margin: 2px -6px 0 0; }
+          .tigo-queue-actions ion-button { --padding-end: 8px; --padding-start: 8px; font-size: 12px; height: 26px; text-transform: none; }
+          .tigo-queue-notice { color: #b42318; font-size: 12.5px; margin: 4px 16px 0; text-align: right; }
+          @media (prefers-color-scheme: dark) {
+          :host-context(html:not(.force-light)) .tigo-queue-notice { color: #f87171; }
+          }
+          :host-context(.force-dark) .tigo-queue-notice { color: #f87171; }'
