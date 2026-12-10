@@ -5107,10 +5107,12 @@ scriptContent:
           }
           .agent-quota-trigger::part(native) {
             padding: 2px;
+            overflow: visible;
           }
           .agent-quota-gauge {
             display: grid;
             place-items: center;
+            flex: 0 0 auto;
             width: 32px;
             height: 32px;
           }
@@ -5118,8 +5120,10 @@ scriptContent:
             grid-area: 1 / 1;
           }
           .agent-quota-gauge .agent-quota-arc {
-            width: 32px;
-            height: 32px;
+            /* the size of its gauge, whatever the width of the panel: a 32 px ring in the 28 px gauge of a narrow panel
+               overflowed its button, which cut it */
+            width: 100%;
+            height: 100%;
             -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px));
             mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px));
           }
@@ -5165,6 +5169,7 @@ scriptContent:
             :host-context(ion-footer.agent-footer-codex) .codex-prompt-send-btn { width: 32px; min-width: 32px; height: 32px; min-height: 32px; }
             :host-context(ion-footer.agent-footer-codex) .agent-quota-trigger { flex: 0 0 32px !important; width: 32px !important; min-width: 32px; height: 32px; }
             :host-context(ion-footer.agent-footer-codex) .agent-quota-gauge { width: 28px; height: 28px; }
+            :host-context(ion-footer.agent-footer-codex) .agent-quota-percent:not(.is-long) { font-size: 8px; letter-spacing: -0.3px; }
           }
           /* Under 430 px: the effort and the voice input go to the + menu, the model takes the room left. */
           .tigo-add-narrow { display: none; }

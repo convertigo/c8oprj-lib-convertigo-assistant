@@ -233,6 +233,8 @@
  "Agent_Progress_Summary_Short": "Steps and MCP calls",
  "Agent_Progress_Call": "Call {index}",
  "Agent_Thinking": "Thinking",
+ "Agent_Analyzing_Request": "I am analyzing the request.",
+ "Agent_Editing_Component": "editing {name}",
  "Agent_Final_Incomplete": "The agent finished, but its final answer is incomplete.",
  "Agent_Last_Observed_Action": "Last observed action:",
  "Agent_Tool_Attempt_Failed": "A tool attempt failed during processing.",

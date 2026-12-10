@@ -1688,6 +1688,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       }
     }
     var elements = flattenNoCodeFormElements(doc);
+    var tables = noCodeFormBaserowTables(doc);
     return {
       form: {
         id: trim(doc._id || doc.id || formId),
@@ -1699,11 +1700,97 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         publication: noCodeFormPublication(doc),
         pageCount: pages.length,
         elementCount: elements.length,
-        tableCount: noCodeFormBaserowTables(doc).length
+        tableCount: tables.length,
+        // its lists and whether a detail page opens their rows (the suggestion "add a detail page")
+        lists: noCodeFormLists(doc, map)
       },
       pages: pages,
-      elements: elements
+      elements: elements,
+      tables: tables
     };
+  }
+
+  // The lists of a draft (its grids, with their page) and whether it has a detail page: a page, a flow or a button named
+  // as one, as nocode-app-create and the users name them ("Détail de l'abonnement", "Voir le détail", "Details").
+  var NOCODE_DETAIL_NAME = /d[\u00e9e]tail|\bdetails?\b|dettagli|detalle|\bfiche\b/i;
+  function noCodeFormLists(doc, pageMap) {
+    var items = catalogArray(doc && doc.formulaire);
+    var lists = [];
+    var detail = false;
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i] || {};
+      var type = trim(item.type || item.ctype).toLowerCase();
+      var config = item.config && typeof item.config === "object" ? item.config : {};
+      if (/^(grid|datagrid|data_grid|list)$/.test(type)) {
+        var page = pageMap[trim(config.page)] || {};
+        lists.push(trim(page.name || config.page || item.name));
+      } else if (/button/.test(type) && NOCODE_DETAIL_NAME.test(trim(config.label || config.text || config.title || item.label || item.name))) {
+        detail = true;
+      }
+    }
+    for (var key in pageMap) {
+      if (Object.prototype.hasOwnProperty.call(pageMap, key) && NOCODE_DETAIL_NAME.test(key + " " + trim(pageMap[key].name))) {
+        detail = true;
+      }
+    }
+    var flows = catalogArray(doc && doc.flows);
+    for (var f = 0; f < flows.length; f++) {
+      if (flows[f] && NOCODE_DETAIL_NAME.test(trim(flows[f].name))) {
+        detail = true;
+      }
+    }
+    return { count: lists.length, page: lists.length ? lists[0] : "", detail: detail };
+  }
+
+  // What the suggestions of the state of the open application read besides its document, once per catalog read (its
+  // opening, another selection, the end of a turn that wrote), never per turn: the health of its draft as the editor of
+  // C8Oforms checks it (APIV2_GetFormHealth, scope draft, kept by revision for the session) and the rows of its bound
+  // tables (at most three, one row asked each, through the user's Baserow account). An older C8Oforms or a user without
+  // Baserow leaves them out: the rules do without.
+  function addNoCodeFormState(form, tables, options) {
+    form.health = noCodeFormHealth(form.id);
+    form.tables = noCodeTableRows(tables, options);
+  }
+
+  function noCodeFormHealth(formId) {
+    try {
+      var payload = sequencePayload(callLocalSequence("C8Oforms", "APIV2_GetFormHealth", { id: formId, scope: "draft" }));
+      var worst = trim(findCatalogValue(payload, ["worst"], 0));
+      if (!worst.length) {
+        return null;
+      }
+      var counts = findCatalogValue(payload, ["counts"], 0) || {};
+      return { worst: worst, problems: (Number(counts.blocking) || 0) + (Number(counts.error) || 0) };
+    } catch (_noFormHealth) {
+      return null;
+    }
+  }
+
+  function noCodeTableRows(tables, options) {
+    var out = [];
+    if (!tables || !tables.length) {
+      return out;
+    }
+    var handle = noCodeMcpTokenHandle(options);
+    var token = handle.length ? sharedSecretGet(handle) : "";
+    if (!token.length) {
+      return out;
+    }
+    for (var i = 0; i < tables.length && i < 3; i++) {
+      try {
+        var payload = sequencePayload(callLocalSequence("lib_ConvertigoMCP", "tools_nocode_baserow_rows_list", {
+          token: token,
+          table: String(tables[i].id),
+          size: "1",
+          __nolog: "true"
+        }));
+        var total = findCatalogValue(payload, ["total"], 0);
+        if (trim(findCatalogValue(payload, ["status"], 0)) === "ok" && total !== null && String(total).length && isFinite(Number(total))) {
+          out.push({ id: tables[i].id, name: trim(tables[i].name), rows: Number(total) });
+        }
+      } catch (_noTableRows) {}
+    }
+    return out;
   }
 
   // The publication of a draft, as C8Oforms keeps it on the document: { status: never | published | changed, version }.
@@ -1800,6 +1887,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       var publication = noCodeSelectedFormPublication(details.form, forms);
       if (details.form && publication) {
         details.form.publication = publication;
+      }
+      if (details.form) {
+        addNoCodeFormState(details.form, details.tables || [], options);
       }
     } catch (formDetailsError) {
       errors.push({
@@ -6208,6 +6298,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
           msg: content,
           author: role === "user" ? "You" : "Assistant",
           time: transcriptTime(item.time),
+          // the instant itself: the panel shows it in the time zone where it runs (the engine's is UTC on a server)
+          at: Number(item.time) || 0,
           id: item.runid || i
         };
         if (role === "assistant") {
@@ -7156,6 +7248,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     if (toolName.length && !isOpaqueCallId(toolName)) {
       state.toolCalls[callId].toolName = toolName;
     }
+    // its start gives the arguments, its end often only the status: a call that writes in No Code is known from the start
+    if (namesNoCodeWriteTool(toolName) || namesNoCodeWriteTool(title) || namesNoCodeWriteTool(toolInputText(data))) {
+      state.toolCalls[callId].nocodeWrite = true;
+    }
   }
 
   function isSuccessfulToolStatus(status) {
@@ -7167,6 +7263,29 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   function isNoCodeFormMutationTool(value) {
     var normalized = trim(value).toLowerCase().replace(/[^a-z0-9]+/g, "_");
     return /(?:^|_)nocode_(?:form_(?:create|edit|update|get)|app_create)$/.test(normalized);
+  }
+  // A No Code tool that writes: a form or an app, its publication, its Baserow tables or rows, a workflow, a report.
+  // Named as the tool, or in the code of a run_typescript call (Vibe 3.2 reaches the MCP tools only from there).
+  var NOCODE_WRITE_TOOL = /(?:^|[^a-z0-9])nocode[_-](?:form[_-](?:create|edit|update|publish|version[_-]create|generate)|app[_-]create|baserow[_-](?:schema[_-]apply|rows[_-](?:create|update|upsert|delete|import))|workflow[_-](?:create|update|publish|form[_-]create)|report[_-]create)(?![a-z0-9_-])/i;
+  function namesNoCodeWriteTool(value) {
+    return value != null && NOCODE_WRITE_TOOL.test(String(value));
+  }
+  // The whole arguments of a call (toolInputPreview cuts them at 1,500 characters, a run_typescript code is longer).
+  function toolInputText(data) {
+    var candidates = [
+      data && data.update && (data.update.rawInput || data.update.raw_input),
+      data && (data.rawInput || data.raw_input),
+      data && data.item && data.item.arguments,
+      data && data.arguments,
+      data && data.input
+    ];
+    var text = "";
+    for (var i = 0; i < candidates.length; i++) {
+      var value = candidates[i];
+      if (value == null || value === "") { continue; }
+      try { text += " " + (typeof value === "string" ? value : JSON.stringify(value)); } catch (_ignoreInputText) { text += " " + String(value); }
+    }
+    return text;
   }
 
   function noCodeFormToolResult(value, depth) {
@@ -7460,6 +7579,33 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       return null;
     }
     return next.steps.slice(0);
+  }
+
+  // A turn that wrote in No Code (state.nocodeWrites, for its run only): at its end the panel reads the open app again,
+  // its publication and its tables, for the suggestions of its state. It counts the writes the form detection below
+  // misses: a run_typescript call, an answer without the form, a Baserow table, a publication.
+  function markNoCodeTurnWrite(state, event, data, type) {
+    if (!state || type !== "tool/update" || !isSuccessfulToolStatus(eventToolStatus(data))) {
+      return;
+    }
+    var callId = toolCallId(data);
+    var remembered = callId.length && state.toolCalls && state.toolCalls[callId] ? state.toolCalls[callId] : {};
+    if (remembered.nocodeWrite !== true && !namesNoCodeWriteTool(toolNameFromData(data)) &&
+      !namesNoCodeWriteTool(eventToolTitle(event, data)) && !namesNoCodeWriteTool(toolInputText(data))) {
+      return;
+    }
+    var runid = String(state.runid || "");
+    var previous = state.nocodeWrites && String(state.nocodeWrites.runid || "") === runid ? Number(state.nocodeWrites.count) || 0 : 0;
+    state.nocodeWrites = { runid: runid, count: previous + 1, at: now() };
+  }
+
+  // The No Code writes of the run the state holds now, for the page: null for another run or none.
+  function turnNoCodeWrites(state) {
+    var writes = state && state.nocodeWrites;
+    if (!writes || String(writes.runid || "") !== String(state.runid || "")) {
+      return null;
+    }
+    return { count: writes.count, at: writes.at };
   }
 
   function markSuccessfulNoCodeFormMutation(state, event, data, type) {
@@ -10121,6 +10267,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     });
     markSuccessfulNoCodeFormMutation(state, event, data, type);
     rememberNextSteps(state, event, data, type, preview);
+    markNoCodeTurnWrite(state, event, data, type);
     state.lastStatusText = label;
   }
 
@@ -11316,6 +11463,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       usage: state.usage || null,
       commands: agentCommandsFor(state),
       formMutation: state.formMutation || null,
+      nocodeWrites: turnNoCodeWrites(state),
       nocodeContext: savedNoCodeContext(state),
       sandbox: publicSessionSandbox(state.sandbox),
       setupRequired: state.setupRequired === true,
@@ -11397,6 +11545,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         progressEvents: progressShown.events,
         reasoningLive: panelLiveReasoning(state),
         formMutation: state.formMutation || null,
+        nocodeWrites: turnNoCodeWrites(state),
         setupRequired: state.setupRequired === true,
         setup: state.setupReport || null,
         warnings: panelWarnings(state, state.warnings || []),
@@ -13387,6 +13536,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       };
       state.nocodeContext = normalizeSkillProfile(state) === "nocode" ? noCodeConversationContext(state.hostFormContext) : null;
       state.formMutation = null;
+      state.nocodeWrites = null;
       state.setupRequired = false;
       state.setupReport = null;
       state.userQuestion = rawUserQuestion;

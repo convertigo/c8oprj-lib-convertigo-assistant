@@ -13,6 +13,14 @@
     "fr": {
       "title": "Créer une application",
       "description": "Prompt No Code livré avec Tigo."
+    },
+    "it": {
+      "title": "Creare un’applicazione",
+      "description": "Prompt No Code fornito con Tigo."
+    },
+    "es": {
+      "title": "Crear una aplicación",
+      "description": "Prompt No Code incluido con Tigo."
     }
   }
 }

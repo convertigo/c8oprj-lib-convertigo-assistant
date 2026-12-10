@@ -1,1 +1,1 @@
-Lis l’application actuelle avec les outils No Code et explique son objectif et ses principaux parcours utilisateur. Ne modifie rien.
+Explique-moi ce que fait cette application et ses principaux parcours, sans rien modifier.

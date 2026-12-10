@@ -13,6 +13,14 @@
     "fr": {
       "title": "Connecter des données",
       "description": "Prompt No Code livré avec Tigo."
+    },
+    "it": {
+      "title": "Collegare dei dati",
+      "description": "Prompt No Code fornito con Tigo."
+    },
+    "es": {
+      "title": "Conectar datos",
+      "description": "Prompt No Code incluido con Tigo."
     }
   }
 }
