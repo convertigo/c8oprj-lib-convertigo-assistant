@@ -272,7 +272,12 @@ test('the go card says access as section 3.5: names and "et N autres", "personne
   assert.equal(live.reach, '12 comptes, 2 groupes');
   assert.equal(p.pmAccessView(PUBLISH, []).losing, '7 comptes', 'reopened: the list keeps the numbers only');
   const first = p.pmAccessView({ ...PUBLISH, access: { status: 'computed', firstPublication: true, losingCount: 0, reach: { users: 3, anyone: true } } }, []);
-  assert.deepEqual(plain(first), { computed: true, losing: 'personne', gaining: '', reach: '3 comptes, toute personne qui a le lien' });
+  assert.deepEqual(plain(first), { computed: true, losing: '', gaining: '', reach: '3 comptes, toute personne qui a le lien' }, 'a first publication takes access from nobody');
+  // bench 11/12: a first publication that reaches no account showed "Perd l'acc\u00e8s : personne" and no reach
+  const alone = p.pmAccessView({ ...PUBLISH, access: { status: 'computed', firstPublication: true, losingCount: 0, reach: { users: 0, groups: 0, anyone: false } } }, []);
+  assert.deepEqual(plain(alone), { computed: true, losing: '', gaining: '', reach: 'ses auteurs seulement' });
+  const template = read('_c8oProject/mobilePages/Page.yaml');
+  assert.ok(template.includes('<p *ngIf="access.losing" class="is-losing">'), 'no losing line when there is none to say');
   const unavailable = p.pmAccessView({ ...PUBLISH, access: { status: 'unavailable', reason: 'unsupported', settingsChanged: true } }, []);
   assert.deepEqual(plain(unavailable), { computed: false, online: 'En ligne : avec connexion', settingsChanged: 'Les r\u00e9glages d\u2019acc\u00e8s ont chang\u00e9 depuis la v2.' });
   const go = p.pmGoView(PUBLISH);
