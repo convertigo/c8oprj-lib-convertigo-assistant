@@ -378,7 +378,9 @@ test('every text of Flash exists in the four languages of the panel', () => {
     'Switch_Used', 'Switch_First_Only', 'Badge', 'Badge_Agent', 'Badge_Title', 'Badge_Agent_Title'];
   // every key is used by the Flash methods, and they use no other one
   const flashSource = members.filter(m => /^flash|^runFlash|^onFlashCta|^answerSource/.test(m.name.getText(pageAst))).map(m => m.getText(pageAst)).join('\n');
-  const switchSource = read('_c8oProject/mobilePages/Page.yaml').match(/this\.flashText\(''[A-Za-z_]+''\)/g).join('\n').replace(/''/g, '"') + '"Switch_Used" "Switch_First_Only"';
+  // 10/12: the chip of the composer (LightRagFooterComponent) reads the label of the page through its owner.
+  const switchSource = (read('_c8oProject/mobilePages/Page.yaml').match(/this\.flashText\(''[A-Za-z_]+''\)/g) || []).join('\n').replace(/''/g, '"')
+    + (read('_c8oProject/mobileSharedComponents/LightRagFooterComponent.yaml').match(/o\.flashText\("[A-Za-z_]+"\)/g) || []).join('\n') + '"Switch_Used" "Switch_First_Only"';
   for (const key of keys) assert.ok((flashSource + switchSource).includes('"' + key + '"'), 'used: ' + key);
   for (const m of flashSource.matchAll(/flashText\("([A-Za-z0-9_]+)"[,)]/g)) assert.ok(keys.includes(m[1]), 'known: ' + m[1]);
   assert.match(flashSource, /this\.flashText\("Switch_" \+ why\)/, 'the two reasons of flashNotApplicable are Switch_ keys');
@@ -391,13 +393,15 @@ test('every text of Flash exists in the four languages of the panel', () => {
   assert.equal(page('es').flashText('Repairing', { attempt: 1 }), 'Comprobación y reparación automática (1/2)…');
 });
 
-test('the switch sits with Confirmer avant de modifier, and the send hook takes the first message', () => {
+test('Flash is a chip of the control row while it applies, and the send hook takes the first message', () => {
   const yaml = read('_c8oProject/mobilePages/Page.yaml');
-  assert.match(yaml, /↓SwitchesRow \[ngx\.components\.UIDynamicElement-\d+\]: \n[\s\S]{0,800}plain:agent-switches-row/);
-  assert.match(yaml, /↓FlashSwitchIf \[ngx\.components\.UIControlDirective-\d+\]: \n[\s\S]{0,600}script:this\.flashAvailable\(\)/);
-  assert.match(yaml, /page\.toggleFlash\(\);/);
-  assert.match(yaml, /↓FlashSwitch \[ngx\.components\.UIDynamicElement-\d+\]: \n[\s\S]{0,400}MobileSmartSourceType: script:this\.flashSwitchClass\(\)\n/);
-  assert.match(yaml, /MobileSmartSourceType: script:this\.flashSwitchTitle\(\)\n/);
+  const footer = read('_c8oProject/mobileSharedComponents/LightRagFooterComponent.yaml');
+  // 10/12: no row of switches above the input bar any more; the footer asks the page that owns it.
+  assert.doesNotMatch(yaml, /↓SwitchesRow \[|↓FlashSwitchIf \[/);
+  assert.match(footer, /↓ModeChips \[ngx\.components\.UICustom-\d+\]: \n[\s\S]{0,300}htmlTemplate: '<button \*ngIf="flashChipShown\(\)"[^\n]*\[attr\.title\]="flashChipTitle\(\)" \(click\)="toggleFlashChip\(\)"/);
+  assert.match(footer, /public flashChipShown\(\) \{\n\s*try \{ const o: any = this\.owner; return !!\(o && o\.flashAvailable && o\.flashAvailable\(\) && o\.flashNotApplicable && !o\.flashNotApplicable\(\)\.length\); \}/);
+  assert.match(footer, /public toggleFlashChip\(\) \{\n\s*const o: any = this\.owner;\n\s*if \(o && o\.toggleFlash\) \{ o\.toggleFlash\(\); \}/);
+  assert.match(footer, /\[attr\.aria-checked\]="flashChipOn\(\) \? ''true'' : ''false''"/);
   assert.match(pageClass(), /public runLocalCommand\(text\) \{\n\s*\/\/ Flash mode: the first message of a new No Code conversation, while the Flash switch is on\n\s*if \(this\.flashShouldHandle && this\.flashShouldHandle\(text\)\) \{\n\s*this\.runFlash\(text\);\n\s*return true;/);
   assert.match(yaml, /var flashNote = page\.flashConsumeNote \? page\.flashConsumeNote\(\) : "";/);
   assert.doesNotMatch(yaml + read('js/agent_bridge_client.js') + read('_c8oProject/sequences/AgentFlashForm.yaml'), /PROTOTYPE/);

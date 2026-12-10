@@ -140,7 +140,8 @@ test('the conversation, its side column, its dock and its scroll button are hidd
   assert.ok(chat.includes("(this.isPanelScreen && (this.isPanelScreen('settings') || this.isPanelScreen('history'))) ? 'modern-chat-preview agent-hidden' : 'modern-chat-preview'"));
   assert.ok(node('↓IfScrollBottomButton [', '↓ScrollBottomButton [').includes('(this.local && this.local.ShowScrollBottomButton === true) && ' + off));
   assert.ok(node('↓SideIf [', '↓Side [').includes('(this.getAgentRunView()) && ' + off));
-  assert.ok(node('↓DockIf [', '↓Dock [').includes('(this.getAgentRunView()) && ' + off));
+  // The narrow dock shows while a turn runs, or once opened from Details of the usage popover (10/12).
+  assert.ok(node('↓DockIf [', '↓Dock [').includes('(this.getAgentRunView()) && (this.getAgentRunView().active || this.local.AgentDockOpen === true) && ' + off));
 });
 
 test('the input bar stays in the conversation and leaves the list, as it already leaves the settings', () => {

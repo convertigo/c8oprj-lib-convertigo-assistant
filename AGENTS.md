@@ -207,7 +207,8 @@ rediscovering the same context.
   `lib_ConvertigoAssistant.hostRequests` that readResponse hands to the page while it
   waits, and `AgentWriteConfirm` answers it (allow, allow_turn, refuse), or closes it at
   the end of the turn (the MCP refuses it). A message drops what the last turn left.
-  Switching off answers no open card. The switch sits above the input bar, the setting
+  Switching off answers no open card. The switch sits in the + menu of the composer (with a
+  chip of the control row while it is on), the setting
   after the feedback one, `/confirmer` and `/confirm` turn it on or off, and a message
   such as "ne modifie rien sans mon accord" while it is off offers it once per
   conversation. The prompt's No Code block says whether it is on. Texts in
@@ -1180,3 +1181,25 @@ The thread follows the rules of Vibe's terminal UI (Apache-2.0; rules rewritten,
   success). An MCP save from a Studio or engine rewrites the whole project in its own format: an 8.5 engine bumps the
   version, and even an 8.4 Studio dropped `accessibility: Private` from transactions. Lines that open nested content
   end with `: ` (key, colon, space), and the loader refuses a node line without that trailing space.
+
+## Panel bottom (10/12)
+
+- Variant A of the mockup https://claude.ai/artifact/9RVBdsv4eBMFpXSCT5k1ms: no row of switches above the input bar,
+  one row of controls in a panel of about 560 px (`TigoPanelBottomStyle` of `LightRagFooterComponent`).
+- Flash is a chip of the control row (`ModeChips`) while it applies, that is on an empty No Code conversation; it is
+  never shown greyed. The write mode ("Confirmer avant de modifier", and "Lecture seule" in the Studio) is a switch of
+  the + menu (`WriteMode`) and a chip of the control row while it is on; `/confirmer` and `/confirm` still work. The
+  footer reads and changes both through `this.owner` (the page): a footer without a page shows neither.
+- The narrow status dock shows while a turn runs (`getAgentRunView().active`) or once opened. Between turns the usage
+  popover of the ring names the plan of the last turn and the sandbox (`getAgentStatusForQuota`), and its Details
+  button (`StatusDetails`) opens the dock drawer (plan, context and its compaction, sandbox).
+- In No Code the provider label leaves the control row; the usage popover names the provider.
+- Suggestions of the state of the open No Code application come before the pinned prompts
+  (`getNoCodeStateSuggestions`, at most three): describe an empty application, create its database when no table is
+  bound, publish it (never published, or changed since a version), check it (validation and preview, no change). Each
+  carries `why`; the footer shows them as rows above the chips of the pinned prompts, and counts them on the Prompts
+  toggle while the row is folded in a started conversation. A click puts the text in the composer, never sends it.
+- They read `selectedForm` of the No Code context catalog: `publication` (never, published, changed, version),
+  `pageCount`, `elementCount` and `tableCount` (`loadNoCodeFormDetails`). The catalog is read again 4 s after the agent
+  last changed the form of the panel (`scheduleNoCodeStateRefresh`, from `notifyC8OformsFormUpdated`).
+- Cover with `node --test tests/assistant_panel_bottom.test.cjs`.

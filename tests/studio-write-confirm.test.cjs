@@ -305,10 +305,15 @@ test('/confirmer lecture and /confirm readonly in the Studio; No Code has no rea
 
 test('the template: the switch says read-only, the settings show the three choices', () => {
   const page = read('_c8oProject/mobilePages/Page.yaml');
-  const footer = page.slice(page.indexOf('↓ConfirmSwitchIf ['), page.indexOf('↓UseSharedComponent2 [ngx.components.UIUseShared-1751354586662]'));
-  assert.match(footer, /MobileSmartSourceType: script:this\.writeConfirmSwitchTitle\(\)/);
-  assert.match(footer, /MobileSmartSourceType: script:this\.writeConfirmSwitchLabel\(\)/);
-  assert.match(footer, /\(this\.writeConfirmChoice\(\) === ''readonly'' \? '' is-readonly'' : ''''\)/);
+  // 10/12: the switch lives in the + menu of the composer and a chip of the control row says read-only.
+  const component = read('_c8oProject/mobileSharedComponents/LightRagFooterComponent.yaml');
+  const menu = component.slice(component.indexOf('↓WriteMode ['), component.indexOf('↓DropPasteNote ['));
+  assert.match(menu, /\[attr\.title\]="writeConfirmMenuTitle\(\)"/);
+  assert.match(menu, /\{\{writeConfirmMenuLabel\(\)\}\}/);
+  assert.match(menu, /\[class\.is-readonly\]="writeConfirmChipReadonly\(\)"/);
+  assert.match(component, /public writeConfirmMenuLabel\(\) \{\n\s*try \{ const o: any = this\.owner; return o && o\.writeConfirmSwitchLabel \? "" \+ o\.writeConfirmSwitchLabel\(\) : ""; \}/);
+  assert.match(component, /public writeConfirmChipReadonly\(\) \{\n\s*try \{ const o: any = this\.owner; return !!\(o && o\.writeConfirmChoice && o\.writeConfirmChoice\(\) === "readonly"\); \}/);
+  assert.match(component, /<ion-icon \[name\]="writeConfirmChipReadonly\(\) \? ''eye-outline'' : ''shield-checkmark-outline''"/);
   assert.match(page, /\.agent-confirm-switch\.is-readonly \.agent-confirm-track \{ background: var\(--modern-amber, #f59e0b\); \}/);
   const setting = page.slice(page.indexOf('↓ConfirmSettings ['), page.indexOf('↓ServerPrefsSettings ['));
   assert.match(setting, /script:this\.writeConfirmChoices\(\)/);

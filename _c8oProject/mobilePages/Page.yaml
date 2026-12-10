@@ -1760,6 +1760,18 @@ scriptContent:
         		setTimeout(attempt, 250);
         	}
         
+        	public scheduleNoCodeStateRefresh(formId) {
+        		// The suggestions of the state of the app read the form again 4 s after the agent last changed it, when it is still
+        		// the form of the panel: publication and bound tables change with the agent’s work.
+        		var self: any = this;
+        		if (self.noCodeStateRefreshTimer) { clearTimeout(self.noCodeStateRefreshTimer); }
+        		self.noCodeStateRefreshTimer = setTimeout(() => {
+        			self.noCodeStateRefreshTimer = null;
+        			if (!this.local || this.normalizeAgentHostContextValue(this.local.NoCodeSelectedFormId) !== formId) { return; }
+        			try { this.events.publish("AgentNoCodeContextReload", { formId: formId, hostContext: this.local.AgentHostContext || {} }); } catch (e) {}
+        		}, 4000);
+        	}
+        
         	public notifyC8OformsFormUpdated(mutation, runid?) {
         		try {
         			if (!this.isEmbeddedInC8Oforms || !this.isEmbeddedInC8Oforms() || !mutation || mutation.success !== true) { return false; }
@@ -1785,6 +1797,7 @@ scriptContent:
         				completedAt: completedAt
         			};
         			payload.mutationKey = runKey + ":" + formId + ":" + completedAt;
+        			this.scheduleNoCodeStateRefresh(formId);
         			return this.postAgentHostMessage({ type: "ConvertigoAssistant.form-updated", payload: payload });
         		} catch (e) {}
         		return false;
@@ -8477,7 +8490,7 @@ scriptContent:
         		});
         	}
         	public agentConfirmText(key) {
-        		// Texts of "Confirmer avant de modifier" (No Code): the switch above the input bar, its setting, /confirmer, the card of a
+        		// Texts of "Confirmer avant de modifier" (No Code): the switch of the + menu, its setting, /confirmer, the card of a
         		// change waiting for the user''s answer and the card that offers the switch, in the four Assistant languages.
         		var texts: any = {
         			fr: { title: "Confirmer la modification", introForm: "Tigo veut modifier « {form} » :", introCreate: "Tigo veut créer :", introBase: "Tigo veut modifier la base Baserow « {form} » :",
@@ -8495,7 +8508,7 @@ scriptContent:
         				modeOff: "Confirmer avant de modifier : désactivé. Tigo modifie sans demander.", saveError: "Le réglage n’a pas pu être enregistré.",
         				unknownCommand: "Commande inconnue : /confirmer, /confirmer on ou /confirmer off.", unavailable: "Confirmer avant de modifier n’est disponible qu’avec Tigo, dans le Studio ou dans No Code Studio.", readonlyUnavailable: "La lecture seule n’existe que dans le Studio.",
         				offerTitle: "Confirmer avant de modifier ?", offerText: "Pour que Tigo ne modifie rien sans votre accord, activez « Confirmer avant de modifier » : chaque modification attendra votre clic sur une carte comme celle-ci.",
-        				offerOn: "Activer", offerNo: "Non merci", offerDeclined: "D’accord. L’interrupteur « Confirmer avant de modifier », au-dessus de la zone de saisie, reste disponible.",
+        				offerOn: "Activer", offerNo: "Non merci", offerDeclined: "D’accord. « Confirmer avant de modifier » reste disponible dans le menu + de la zone de saisie, ou avec /confirmer.",
         				labelSuffix: "(« {label} »)", inPage: "dans « {page} »", withTables: "avec les tables {tables}", anonymous: ", accessible sans connexion",
         				op_add_field: "ajouter le champ {target}", op_update_field: "modifier le champ {target}", op_remove_field: "supprimer le champ {target}", op_move_field: "déplacer le champ {target}",
         				op_add_page: "ajouter la page « {target} »", op_update_page: "modifier la page « {target} »", op_remove_page: "supprimer la page « {target} »", op_move_page: "déplacer la page « {target} »",
@@ -8523,7 +8536,7 @@ scriptContent:
         				modeOff: "Confirm before changing: off. Tigo changes without asking.", saveError: "The setting could not be saved.",
         				unknownCommand: "Unknown command: /confirm, /confirm on or /confirm off.", unavailable: "Confirm before changing is available with Tigo only, in the Studio or in No Code Studio.", readonlyUnavailable: "Read-only exists in the Studio only.",
         				offerTitle: "Confirm before changing?", offerText: "So that Tigo changes nothing without your agreement, turn on “Confirm before changing”: each change will wait for your click on a card like this one.",
-        				offerOn: "Turn on", offerNo: "No thanks", offerDeclined: "All right. The switch “Confirm before changing”, above the input bar, stays available.",
+        				offerOn: "Turn on", offerNo: "No thanks", offerDeclined: "All right. “Confirm before changing” stays available in the + menu of the input bar, or with /confirm.",
         				labelSuffix: "(“{label}”)", inPage: "in “{page}”", withTables: "with the tables {tables}", anonymous: ", open without signing in",
         				op_add_field: "add the field {target}", op_update_field: "change the field {target}", op_remove_field: "delete the field {target}", op_move_field: "move the field {target}",
         				op_add_page: "add the page “{target}”", op_update_page: "change the page “{target}”", op_remove_page: "delete the page “{target}”", op_move_page: "move the page “{target}”",
@@ -8551,7 +8564,7 @@ scriptContent:
         				modeOff: "Conferma prima di modificare: disattivato. Tigo modifica senza chiedere.", saveError: "Impossibile salvare l’impostazione.",
         				unknownCommand: "Comando sconosciuto: /confirm, /confirm on o /confirm off.", unavailable: "Conferma prima di modificare è disponibile solo con Tigo, nello Studio o in No Code Studio.", readonlyUnavailable: "La sola lettura esiste solo nello Studio.",
         				offerTitle: "Confermare prima di modificare?", offerText: "Perché Tigo non modifichi nulla senza il tuo consenso, attiva «Conferma prima di modificare»: ogni modifica attenderà il tuo clic su una scheda come questa.",
-        				offerOn: "Attiva", offerNo: "No, grazie", offerDeclined: "D’accordo. L’interruttore «Conferma prima di modificare», sopra la barra di inserimento, resta disponibile.",
+        				offerOn: "Attiva", offerNo: "No, grazie", offerDeclined: "D’accordo. «Conferma prima di modificare» resta disponibile nel menu + della barra di inserimento, o con /confirm.",
         				labelSuffix: "(«{label}»)", inPage: "in «{page}»", withTables: "con le tabelle {tables}", anonymous: ", accessibile senza accesso",
         				op_add_field: "aggiungere il campo {target}", op_update_field: "modificare il campo {target}", op_remove_field: "eliminare il campo {target}", op_move_field: "spostare il campo {target}",
         				op_add_page: "aggiungere la pagina «{target}»", op_update_page: "modificare la pagina «{target}»", op_remove_page: "eliminare la pagina «{target}»", op_move_page: "spostare la pagina «{target}»",
@@ -8579,7 +8592,7 @@ scriptContent:
         				modeOff: "Confirmar antes de modificar: desactivado. Tigo modifica sin preguntar.", saveError: "No se ha podido guardar el ajuste.",
         				unknownCommand: "Comando desconocido: /confirm, /confirm on o /confirm off.", unavailable: "Confirmar antes de modificar solo está disponible con Tigo, en el Studio o en No Code Studio.", readonlyUnavailable: "El modo solo lectura solo existe en el Studio.",
         				offerTitle: "¿Confirmar antes de modificar?", offerText: "Para que Tigo no modifique nada sin su acuerdo, active «Confirmar antes de modificar»: cada cambio esperará su clic en una tarjeta como esta.",
-        				offerOn: "Activar", offerNo: "No, gracias", offerDeclined: "De acuerdo. El interruptor «Confirmar antes de modificar», encima de la barra de entrada, sigue disponible.",
+        				offerOn: "Activar", offerNo: "No, gracias", offerDeclined: "De acuerdo. «Confirmar antes de modificar» sigue disponible en el menú + de la barra de entrada, o con /confirm.",
         				labelSuffix: "(«{label}»)", inPage: "en «{page}»", withTables: "con las tablas {tables}", anonymous: ", accesible sin iniciar sesión",
         				op_add_field: "añadir el campo {target}", op_update_field: "modificar el campo {target}", op_remove_field: "eliminar el campo {target}", op_move_field: "mover el campo {target}",
         				op_add_page: "añadir la página «{target}»", op_update_page: "modificar la página «{target}»", op_remove_page: "eliminar la página «{target}»", op_move_page: "mover la página «{target}»",
@@ -8756,7 +8769,7 @@ scriptContent:
         		return this.agentConfirmText(choice === "readonly" ? "switchReadonlyTitle" : (choice === "on" ? "switchOnTitle" : "switchOffTitle"));
         	}
         	public toggleWriteConfirm() {
-        		// The switch above the input bar: off to on (confirm); on or read-only to off.
+        		// The switch of the + menu and the chip of the control row: off to on (confirm); on or read-only to off.
         		this.setWriteConfirmMode(this.writeConfirmOn() ? "off" : "on", null);
         	}
         	public setWriteConfirm(on, card) {
@@ -10217,6 +10230,31 @@ scriptContent:
                 }
                 return this.quotaLabel(''reset'') + '' '' + date.toLocaleString();
             }
+            public getAgentStatusForQuota() {
+                // What the status dock showed under the answer between turns (10/12: it only shows while a turn runs): the plan of
+                // the last turn and the sandbox, in the usage popover of the ring, with Details for the status drawer.
+                var run: any = this.getAgentRunView ? this.getAgentRunView() : null;
+                var sandbox: any = run && run.sandbox ? run.sandbox : null;
+                var texts: any = {
+                    fr: { plan: "Plan du dernier tour", details: "Détails" },
+                    en: { plan: "Plan of the last turn", details: "Details" },
+                    it: { plan: "Piano dell’ultimo turno", details: "Dettagli" },
+                    es: { plan: "Plan del último turno", details: "Detalles" }
+                };
+                var tx = texts[this.agentUiLanguage ? this.agentUiLanguage() : "en"] || texts.en;
+                return {
+                    plan: run && run.plan && run.planCount ? "" + run.planCount : "",
+                    planTitle: tx.plan,
+                    sandbox: sandbox && sandbox.label ? "" + sandbox.label : "",
+                    sandboxTitle: sandbox && this.agentSandboxText ? this.agentSandboxText("title") : "",
+                    detailsLabel: run ? tx.details : ""
+                };
+            }
+            public openAgentDockDetails() {
+                // Details of the usage popover: the status drawer (plan, context, sandbox) opens above the composer, also between turns.
+                if (!this.local) { return; }
+                if (this.local.AgentDockOpen !== true) { this.toggleAgentDock(null); }
+            }
             public getAgentQuotaView() {
                 if(!this.isAgentBridgeMode || !this.isAgentBridgeMode()) { return null; }
                 var provider = this.getAgentProvider();
@@ -10277,7 +10315,7 @@ scriptContent:
                     background:''conic-gradient(from 225deg, ''+color+'' 0deg ''+(percent == null ? 0 : percent*2.7)+''deg, var(--ion-color-step-300, #64748b) ''+(percent == null ? 0 : percent*2.7)+''deg 270deg, transparent 270deg 360deg)'',
                     label:label,percentText:percent == null ? "" : Math.round(percent) + " %",summary:summary,rows:rows,expiry:expiry,cost:cost,costNote:costNote,context:q && this.local && this.local.AgentQuotaContext || '''',
                     portalUrl:provider === ''convertigo'' && this.local && this.local.AgentQuotaPortalUrl || '''',
-                    refreshLabel:this.quotaLabel(''refresh''),extendLabel:this.quotaLabel(''extend''),closeLabel:this.quotaLabel(''close'')};
+                    refreshLabel:this.quotaLabel(''refresh''),extendLabel:this.quotaLabel(''extend''),closeLabel:this.quotaLabel(''close''),...this.getAgentStatusForQuota()};
             }
         
         
@@ -10447,15 +10485,76 @@ scriptContent:
                 this.local.ResourceProjectOptions = catalog.projects || [];
                 this.tick();
             }
+            public getNoCodeStateSuggestions() {
+                // Suggestions of the state of the open No Code application (10/12), before the pinned prompts: rules on what the
+                // context catalog read of the form (publication, bound tables, fields), at most three, each with why it is offered.
+                // The footer shows them as rows; a click puts the text in the composer, never sends it.
+                if (!this.isEmbeddedNoCodeAgent || !this.isEmbeddedNoCodeAgent() || !this.local) { return []; }
+                const catalog: any = this.local.NoCodeContextCatalog || {};
+                const form: any = catalog.selectedForm || null;
+                const formId = form && form.id != null ? String(form.id).trim() : "";
+                if (!formId.length || formId !== String(this.local.NoCodeSelectedFormId || "").trim()) { return []; }
+                const count = (value: any) => { const text = String(value ?? "").trim(); const n = Number(text); return text.length && isFinite(n) ? n : null; };
+                const publication: any = form.publication && typeof form.publication === "object" ? form.publication : {};
+                const status = String(publication.status || "").trim();
+                const version = String(publication.version || "").trim();
+                const tables = count(form.tableCount), elements = count(form.elementCount);
+                const name = String(form.name || "").trim();
+                const t = (key: string) => this.noCodeStateText(key).split("{version}").join(version).split("{name}").join(name);
+                const out: any[] = [];
+                const add = (key: string, icon: string, why: string) => out.push({ label: t(key + "Label"), question: t(key + "Prompt"), why: why, icon: icon });
+                if (elements === 0) { add("describe", "create-outline", t("emptyWhy")); }
+                if (tables === 0 && elements !== 0 && elements !== null) { add("database", "server-outline", t("noTableWhy")); }
+                if (status === "never") { add("publish", "globe-outline", t("neverWhy")); }
+                else if (status === "changed") { add("publishAgain", "globe-outline", t(version.length ? "changedWhy" : "changedNoVersionWhy")); }
+                if (elements !== 0 && out.length < 3) { add("check", "checkmark-done-outline", t("checkWhy")); }
+                return out.slice(0, 3);
+            }
+            public noCodeStateText(key: string) {
+                const texts: any = {
+                    fr: {
+                        describeLabel: "Décrire ce que l’application doit faire", describePrompt: "Construis l’application « {name} » : ", emptyWhy: "L’application est encore vide",
+                        databaseLabel: "Créer la base de données de l’application", databasePrompt: "Crée les tables de données de l’application « {name} » à partir de ses champs, et relie-les à ses pages.", noTableWhy: "Aucune table de données liée",
+                        publishLabel: "Publier l’application", publishPrompt: "Valide l’application « {name} » puis publie-la, et dis-moi qui pourra l’ouvrir.", neverWhy: "Jamais publiée",
+                        publishAgainLabel: "Publier la nouvelle version", publishAgainPrompt: "Valide l’application « {name} » puis publie sa nouvelle version.", changedWhy: "Modifiée depuis la version {version} publiée", changedNoVersionWhy: "Modifiée depuis sa publication",
+                        checkLabel: "Vérifier l’application", checkPrompt: "Valide l’application « {name} » et capture son aperçu sur mobile, puis dis-moi ce qui ne va pas, sans rien modifier.", checkWhy: "Validation et aperçu, sans modification"
+                    },
+                    en: {
+                        describeLabel: "Describe what the application must do", describePrompt: "Build the application “{name}”: ", emptyWhy: "The application is still empty",
+                        databaseLabel: "Create the application’s database", databasePrompt: "Create the data tables of the application “{name}” from its fields, and bind them to its pages.", noTableWhy: "No data table bound",
+                        publishLabel: "Publish the application", publishPrompt: "Validate the application “{name}”, then publish it and tell me who will be able to open it.", neverWhy: "Never published",
+                        publishAgainLabel: "Publish the new version", publishAgainPrompt: "Validate the application “{name}”, then publish its new version.", changedWhy: "Changed since version {version} was published", changedNoVersionWhy: "Changed since it was published",
+                        checkLabel: "Check the application", checkPrompt: "Validate the application “{name}” and capture its preview on mobile, then tell me what is wrong, without changing anything.", checkWhy: "Validation and preview, no change"
+                    },
+                    it: {
+                        describeLabel: "Descrivere cosa deve fare l’applicazione", describePrompt: "Costruisci l’applicazione «{name}»: ", emptyWhy: "L’applicazione è ancora vuota",
+                        databaseLabel: "Creare il database dell’applicazione", databasePrompt: "Crea le tabelle di dati dell’applicazione «{name}» a partire dai suoi campi e collegale alle sue pagine.", noTableWhy: "Nessuna tabella di dati collegata",
+                        publishLabel: "Pubblicare l’applicazione", publishPrompt: "Valida l’applicazione «{name}», poi pubblicala e dimmi chi potrà aprirla.", neverWhy: "Mai pubblicata",
+                        publishAgainLabel: "Pubblicare la nuova versione", publishAgainPrompt: "Valida l’applicazione «{name}», poi pubblica la sua nuova versione.", changedWhy: "Modificata dopo la versione {version} pubblicata", changedNoVersionWhy: "Modificata dopo la pubblicazione",
+                        checkLabel: "Verificare l’applicazione", checkPrompt: "Valida l’applicazione «{name}» e cattura la sua anteprima su mobile, poi dimmi cosa non va, senza modificare nulla.", checkWhy: "Validazione e anteprima, senza modifiche"
+                    },
+                    es: {
+                        describeLabel: "Describir lo que debe hacer la aplicación", describePrompt: "Construye la aplicación «{name}»: ", emptyWhy: "La aplicación todavía está vacía",
+                        databaseLabel: "Crear la base de datos de la aplicación", databasePrompt: "Crea las tablas de datos de la aplicación «{name}» a partir de sus campos y vincúlalas a sus páginas.", noTableWhy: "Ninguna tabla de datos vinculada",
+                        publishLabel: "Publicar la aplicación", publishPrompt: "Valida la aplicación «{name}», luego publícala y dime quién podrá abrirla.", neverWhy: "Nunca publicada",
+                        publishAgainLabel: "Publicar la nueva versión", publishAgainPrompt: "Valida la aplicación «{name}» y luego publica su nueva versión.", changedWhy: "Modificada desde la versión {version} publicada", changedNoVersionWhy: "Modificada desde su publicación",
+                        checkLabel: "Verificar la aplicación", checkPrompt: "Valida la aplicación «{name}» y captura su vista previa en móvil, luego dime qué falla, sin modificar nada.", checkWhy: "Validación y vista previa, sin cambios"
+                    }
+                };
+                const lang = this.agentUiLanguage ? this.agentUiLanguage() : "en";
+                return (texts[lang] || texts.en)[key] || texts.en[key] || key;
+            }
             public getTigoFavoriteSuggestions() {
+                // The suggestions of the state of the open No Code application come first, then the pinned prompts.
+                const state: any[] = this.getNoCodeStateSuggestions ? this.getNoCodeStateSuggestions() : [];
                 const catalog = this.local.ResourceCatalog;
                 // Wait for the library instead of showing the built-in list and swapping it for the favorites.
-                if (!catalog) { return this.local.ResourceError ? this.getDefaultFooterSuggestions() : []; }
+                if (!catalog) { return state.concat(this.local.ResourceError ? this.getDefaultFooterSuggestions() : []); }
                 const language=String(this.translate?.currentLang || ''en'').toLowerCase().split(/[-_]/)[0];
-                return (catalog.favorites || []).map(key => (catalog.items || []).find(item => item.key === key && item.kind === ''prompt'')).filter(Boolean).map(item => {
+                return state.concat((catalog.favorites || []).map(key => (catalog.items || []).find(item => item.key === key && item.kind === ''prompt'')).filter(Boolean).map(item => {
                     const translated=item.data?.translations?.[language] || item.data?.translations?.[item.data?.defaultLanguage];
                     return {label:translated?.title || item.title,question:translated?.body ?? item.body,icon:''document-text-outline''};
-                });
+                }));
             }
             public openTigoLibrary(category = ''prompts'') { this.openAgentSettingsPage(); this.local.ResourceAccordion = [''prompts'',''skills'',''mcp''].includes(category) ? category : ''prompts''; this.requestTigoResources(true); this.tick(); }
             public toggleTigoFavorite(item: any) {
@@ -25277,7 +25376,7 @@ title: Tigo
     directiveSource: 
       - xmlizable: 
         - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-        - MobileSmartSourceType: script:(this.getAgentRunView()) && !(this.isPanelScreen && (this.isPanelScreen('settings') || this.isPanelScreen('history')))
+        - MobileSmartSourceType: script:(this.getAgentRunView()) && (this.getAgentRunView().active || this.local.AgentDockOpen === true) && !(this.isPanelScreen && (this.isPanelScreen('settings') || this.isPanelScreen('history')))
     ↓Dock [ngx.components.UIDynamicElement-1792254390465]: 
       beanData: '{"ionBean":"DivTag"}'
       tagName: div
@@ -25822,176 +25921,6 @@ title: Tigo
                       - xmlizable: 
                         - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
                         - MobileSmartSourceType: script:line
-  ↓SwitchesRow [ngx.components.UIDynamicElement-1795300000301]: 
-    beanData: '{"ionBean":"DivTag"}'
-    comment: The Flash switch and the Confirmer avant de modifier switch, on one line above the input bar.
-    tagName: div
-    ↓Class [ngx.components.UIAttribute-1795300000303]: 
-      attrName: class
-      attrValue: 
-        - xmlizable: 
-          - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-          - MobileSmartSourceType: plain:agent-switches-row
-    ↓FlashSwitchIf [ngx.components.UIControlDirective-1795300000201]: 
-      directiveName: If
-      directiveSource: 
-        - xmlizable: 
-          - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-          - MobileSmartSourceType: script:this.flashAvailable()
-      ↓FlashRow [ngx.components.UIDynamicElement-1795300000203]: 
-        beanData: '{"ionBean":"DivTag"}'
-        tagName: div
-        ↓Class [ngx.components.UIAttribute-1795300000205]: 
-          attrName: class
-          attrValue: 
-            - xmlizable: 
-              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-              - MobileSmartSourceType: plain:agent-confirm-row agent-flash-row
-        ↓FlashSwitch [ngx.components.UIDynamicElement-1795300000207]: 
-          beanData: '{"ionBean":"DivTag"}'
-          tagName: button
-          ↓Class [ngx.components.UIAttribute-1795300000209]: 
-            attrName: class
-            attrValue: 
-              - xmlizable: 
-                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                - MobileSmartSourceType: script:this.flashSwitchClass()
-          ↓Type [ngx.components.UIAttribute-1795300000211]: 
-            attrName: type
-            attrValue: 
-              - xmlizable: 
-                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                - MobileSmartSourceType: plain:button
-          ↓Role [ngx.components.UIAttribute-1795300000213]: 
-            attrName: role
-            attrValue: 
-              - xmlizable: 
-                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                - MobileSmartSourceType: plain:switch
-          ↓Checked [ngx.components.UIAttribute-1795300000215]: 
-            attrName: '[attr.aria-checked]'
-            attrValue: 
-              - xmlizable: 
-                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                - MobileSmartSourceType: 'script:this.flashOn() ? ''true'' : ''false'''
-          ↓Title [ngx.components.UIAttribute-1795300000217]: 
-            attrName: '[attr.title]'
-            attrValue: 
-              - xmlizable: 
-                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                - MobileSmartSourceType: script:this.flashSwitchTitle()
-          ↓Track [ngx.components.UIDynamicElement-1795300000219]: 
-            beanData: '{"ionBean":"DivTag"}'
-            tagName: span
-            ↓Class [ngx.components.UIAttribute-1795300000221]: 
-              attrName: class
-              attrValue: 
-                - xmlizable: 
-                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                  - MobileSmartSourceType: plain:agent-confirm-track
-          ↓Label [ngx.components.UIDynamicElement-1795300000223]: 
-            beanData: '{"ionBean":"DivTag"}'
-            tagName: span
-            ↓Class [ngx.components.UIAttribute-1795300000225]: 
-              attrName: class
-              attrValue: 
-                - xmlizable: 
-                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                  - MobileSmartSourceType: plain:agent-confirm-label
-            ↓Text [ngx.components.UIText-1795300000227]: 
-              textValue: 
-                - xmlizable: 
-                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                  - MobileSmartSourceType: 'script:this.flashText(''Label'')'
-          ↓Event [ngx.components.UIControlEvent-1795300000229]: 
-            ↓Toggle [ngx.components.UICustomAction-1795300000231]: 
-              actionValue: 
-                - xmlizable: 
-                  - ↑classname: com.twinsoft.convertigo.beans.common.FormatedContent
-                  - com.twinsoft.convertigo.beans.common.FormatedContent: 
-                    →: |
-                      		page.toggleFlash();
-                      		resolve();
-    ↓ConfirmSwitchIf [ngx.components.UIControlDirective-1793290000201]: 
-      directiveName: If
-      directiveSource: 
-        - xmlizable: 
-          - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-          - MobileSmartSourceType: script:this.writeConfirmAvailable()
-      ↓ConfirmRow [ngx.components.UIDynamicElement-1793290000203]: 
-        beanData: '{"ionBean":"DivTag"}'
-        tagName: div
-        ↓Class [ngx.components.UIAttribute-1793290000205]: 
-          attrName: class
-          attrValue: 
-            - xmlizable: 
-              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-              - MobileSmartSourceType: plain:agent-confirm-row
-        ↓ConfirmSwitch [ngx.components.UIDynamicElement-1793290000207]: 
-          beanData: '{"ionBean":"DivTag"}'
-          tagName: button
-          ↓Class [ngx.components.UIAttribute-1793290000209]: 
-            attrName: class
-            attrValue: 
-              - xmlizable: 
-                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                - MobileSmartSourceType: 'script:''agent-confirm-switch'' + (this.writeConfirmOn() ? '' is-on'' : '''') + (this.writeConfirmChoice() === ''readonly'' ? '' is-readonly'' : '''')'
-          ↓Type [ngx.components.UIAttribute-1793290000211]: 
-            attrName: type
-            attrValue: 
-              - xmlizable: 
-                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                - MobileSmartSourceType: plain:button
-          ↓Role [ngx.components.UIAttribute-1793290000213]: 
-            attrName: role
-            attrValue: 
-              - xmlizable: 
-                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                - MobileSmartSourceType: plain:switch
-          ↓Checked [ngx.components.UIAttribute-1793290000215]: 
-            attrName: '[attr.aria-checked]'
-            attrValue: 
-              - xmlizable: 
-                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                - MobileSmartSourceType: 'script:this.writeConfirmOn() ? ''true'' : ''false'''
-          ↓Title [ngx.components.UIAttribute-1793290000217]: 
-            attrName: '[attr.title]'
-            attrValue: 
-              - xmlizable: 
-                - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                - MobileSmartSourceType: script:this.writeConfirmSwitchTitle()
-          ↓Track [ngx.components.UIDynamicElement-1793290000219]: 
-            beanData: '{"ionBean":"DivTag"}'
-            tagName: span
-            ↓Class [ngx.components.UIAttribute-1793290000221]: 
-              attrName: class
-              attrValue: 
-                - xmlizable: 
-                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                  - MobileSmartSourceType: plain:agent-confirm-track
-          ↓Label [ngx.components.UIDynamicElement-1793290000223]: 
-            beanData: '{"ionBean":"DivTag"}'
-            tagName: span
-            ↓Class [ngx.components.UIAttribute-1793290000225]: 
-              attrName: class
-              attrValue: 
-                - xmlizable: 
-                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                  - MobileSmartSourceType: plain:agent-confirm-label
-            ↓Text [ngx.components.UIText-1793290000227]: 
-              textValue: 
-                - xmlizable: 
-                  - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                  - MobileSmartSourceType: script:this.writeConfirmSwitchLabel()
-          ↓Event [ngx.components.UIControlEvent-1793290000229]: 
-            ↓Toggle [ngx.components.UICustomAction-1793290000231]: 
-              actionValue: 
-                - xmlizable: 
-                  - ↑classname: com.twinsoft.convertigo.beans.common.FormatedContent
-                  - com.twinsoft.convertigo.beans.common.FormatedContent: 
-                    →: |
-                      		page.toggleWriteConfirm();
-                      		resolve();
   ↓UseSharedComponent2 [ngx.components.UIUseShared-1751354586662]: 
     identifier: chatfooter
     sharedcomponent: lib_ConvertigoAssistant.Application.NgxApp.LightRagFooterComponent
@@ -26998,6 +26927,15 @@ title: Tigo
             - ↑classname: com.twinsoft.convertigo.beans.common.FormatedContent
             - com.twinsoft.convertigo.beans.common.FormatedContent: 
               →: page.requestAgentQuota(true);resolve();
+    ↓StatusDetails [ngx.components.UIControlEvent-1797410000009]: 
+      attrName: (StatusDetails)
+      eventName: StatusDetails
+      ↓OpenDock [ngx.components.UICustomAction-1797410000010]: 
+        actionValue: 
+          - xmlizable: 
+            - ↑classname: com.twinsoft.convertigo.beans.common.FormatedContent
+            - com.twinsoft.convertigo.beans.common.FormatedContent: 
+              →: page.openAgentDockDetails();resolve();
     ↓ResourcesOpen [ngx.components.UIControlEvent-1792084679989]: 
       attrName: (ResourcesOpen)
       eventName: ResourcesOpen
