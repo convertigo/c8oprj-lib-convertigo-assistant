@@ -2520,6 +2520,8 @@ scriptContent:
         				page: this.normalizeAgentHostContextValue(request.page),
         				device: request.device === "mobile" ? "mobile" : "desktop"
         			};
+        			// the turn of the capture (its conversation and its run): the turn keeps one preview card for all its captures
+        			entry.turnKey = entry.threadid + ":" + this.normalizeAgentHostContextValue((this.local && this.local.RunID) || "");
         			self.previewRequests[requestId] = entry;
         			var capabilities = (this.agentHostContext && this.agentHostContext.capabilities) || [];
         			var posted = this.isEmbeddedInC8Oforms() && capabilities.indexOf("preview-capture") >= 0
@@ -2554,8 +2556,13 @@ scriptContent:
         		delete self.previewRequests[requestId];
         		var done = status === "done" && /^data:image\/png;base64,/.test("" + (payload.image || ""));
         		this.sendPreviewCaptureResult(entry, done ? { status: "done", image: "" + payload.image } : { status: "failed", reason: "" + (payload.reason || "capture_failed") });
-        		if (entry.card && !(entry.card.actions && entry.card.actions.length)) {
-        			entry.card.message = this.agentPreviewText(done ? "shared" : (payload.reason === "declined" ? "declined" : "failed"));
+        		// the card of its turn, also for a capture that asked nothing (the tab was still shared): the latest state, the
+        		// count of the previews shared in the turn, and the card folds into the log of the turn once nothing waits
+        		var card: any = entry.card || this.previewTurnCard(entry);
+        		if (card && done) { card.previewShared = (Number(card.previewShared) || 0) + 1; }
+        		if (card && !(card.actions && card.actions.length)) {
+        			card.message = done ? this.previewSharedText(card) : this.agentPreviewText(payload.reason === "declined" ? "declined" : "failed");
+        			card.folded = !this.previewCardWaits(card);
         			this.tick();
         		}
         	}
@@ -2580,6 +2587,23 @@ scriptContent:
         		var t = (key: any) => this.agentPreviewText(key);
         		this.local.Messages = this.local.Messages || [];
         		var list = this.local.Messages;
+        		var render = entry.mode === "render";
+        		// The turn keeps one card (two captures of one turn showed two cards): a new request of the same turn joins it; when
+        		// its share was answered already, the same card asks again, unfolded, for the new capture.
+        		var turnCard: any = this.previewTurnCard(entry);
+        		if (turnCard) {
+        			turnCard.previewRequestIds = (turnCard.previewRequestIds || []).filter((id: any) => id !== entry.requestId).concat([entry.requestId]);
+        			entry.card = turnCard;
+        			if (!(turnCard.actions && turnCard.actions.length)) {
+        				turnCard.actions = [{ id: "allow", label: t("allow"), primary: true }, { id: "decline", label: t("decline") }];
+        				turnCard.message = t(render ? "textRender" : "text").replace("{form}", entry.formName || entry.formId);
+        				turnCard.previewMode = render ? "render" : "tab";
+        				turnCard.folded = false;
+        				turnCard.time = this.flashTime ? this.flashTime() : turnCard.time;
+        			}
+        			this.tick();
+        			return;
+        		}
         		for (var i = list.length - 1; i >= 0; i--) {
         			if (list[i] && list[i].type === "feedback" && list[i].variant === "preview" && list[i].actions && list[i].actions.length) {
         				list[i].previewRequestIds.push(entry.requestId);
@@ -2588,11 +2612,12 @@ scriptContent:
         				return;
         			}
         		}
-        		var render = entry.mode === "render";
         		var card: any = this.feedbackCard("preview", t("title"), t(render ? "textRender" : "text").replace("{form}", entry.formName || entry.formId),
         			[{ id: "allow", label: t("allow"), primary: true }, { id: "decline", label: t("decline") }]);
         		card.previewRequestIds = [entry.requestId];
         		card.previewMode = render ? "render" : "tab";
+        		card.previewTurnKey = entry.turnKey || "";
+        		card.previewShared = 0;
         		entry.card = card;
         		list.push(card);
         		this.scrollChatBottom(0, true);
@@ -2617,18 +2642,43 @@ scriptContent:
         					this.sendPreviewCaptureResult(entry, { status: "failed", reason: "declined" });
         				}
         			}
+        			card.folded = true;
         		}
         		this.tick();
+        	}
+        	public previewTurnCard(entry) {
+        		// The preview card of the turn of a capture, whatever its state: one per turn (conversation and run).
+        		var key = entry && entry.turnKey ? "" + entry.turnKey : "";
+        		var list = (this.local && this.local.Messages) || [];
+        		for (var i = list.length - 1; key.length && i >= 0; i--) {
+        			if (list[i] && list[i].type === "feedback" && list[i].variant === "preview" && list[i].previewTurnKey === key) {
+        				return list[i];
+        			}
+        		}
+        		return null;
+        	}
+        	public previewCardWaits(card) {
+        		// A capture of the card still waits for the page (its share allowed, the image not back yet).
+        		var self: any = this;
+        		var ids = (card && card.previewRequestIds) || [];
+        		for (var i = 0; i < ids.length; i++) {
+        			if (self.previewRequests && self.previewRequests[ids[i]]) { return true; }
+        		}
+        		return false;
+        	}
+        	public previewSharedText(card) {
+        		var shared = Number(card && card.previewShared) || 0;
+        		return shared > 1 ? this.agentPreviewText("sharedMany").replace("{n}", "" + shared) : this.agentPreviewText("shared");
         	}
         
         	public agentPreviewText(key) {
         		// Texts of the card that asks to share the preview with Tigo, in the four Assistant languages. The share of the tab ends
         		// with the turn at the latest; textRender and allowingRender are for a page that draws the preview itself (no tab shared).
         		var texts: any = {
-        			fr: { title: "Aperçu pour Tigo", text: "Tigo voudrait voir l’aperçu de « {form} » pour vérifier son rendu. Autorisez le partage de cet onglet : il prend fin au plus tard avec cette réponse de Tigo, et seule l’image de l’aperçu est envoyée.", textRender: "Tigo voudrait voir l’aperçu de « {form} » pour vérifier son rendu. Si vous l’autorisez, la page en fait elle-même une image, sans partager cet onglet : seule l’image de l’aperçu est envoyée, et votre accord prend fin au plus tard avec cette réponse de Tigo.", allow: "Autoriser l’aperçu", decline: "Pas maintenant", allowing: "Acceptez le partage de cet onglet dans la fenêtre du navigateur.", allowingRender: "La page prépare l’image de l’aperçu…", shared: "Aperçu partagé avec Tigo.", declined: "D’accord, Tigo continue sans voir l’aperçu.", failed: "L’aperçu n’a pas pu être capturé : Tigo continue sans le voir." },
-        			en: { title: "Preview for Tigo", text: "Tigo would like to see the preview of “{form}” to check how it renders. Allow sharing this tab: it ends with this answer of Tigo at the latest, and only the image of the preview is sent.", textRender: "Tigo would like to see the preview of “{form}” to check how it renders. If you allow it, the page makes an image of it itself, without sharing this tab: only the image of the preview is sent, and your consent ends with this answer of Tigo at the latest.", allow: "Allow the preview", decline: "Not now", allowing: "Accept sharing this tab in the browser window.", allowingRender: "The page is making the image of the preview…", shared: "Preview shared with Tigo.", declined: "All right, Tigo goes on without seeing the preview.", failed: "The preview could not be captured: Tigo goes on without seeing it." },
-        			it: { title: "Anteprima per Tigo", text: "Tigo vorrebbe vedere l’anteprima di «{form}» per verificarne la resa. Consenti la condivisione di questa scheda: termina al più tardi con questa risposta di Tigo e viene inviata solo l’immagine dell’anteprima.", textRender: "Tigo vorrebbe vedere l’anteprima di «{form}» per verificarne la resa. Se lo consenti, la pagina ne crea da sola un’immagine, senza condividere questa scheda: viene inviata solo l’immagine dell’anteprima e il tuo consenso termina al più tardi con questa risposta di Tigo.", allow: "Consenti l’anteprima", decline: "Non ora", allowing: "Accetta la condivisione di questa scheda nella finestra del browser.", allowingRender: "La pagina sta creando l’immagine dell’anteprima…", shared: "Anteprima condivisa con Tigo.", declined: "D’accordo, Tigo continua senza vedere l’anteprima.", failed: "Non è stato possibile catturare l’anteprima: Tigo continua senza vederla." },
-        			es: { title: "Vista previa para Tigo", text: "Tigo quiere ver la vista previa de «{form}» para comprobar cómo se muestra. Permita compartir esta pestaña: termina como muy tarde con esta respuesta de Tigo y solo se envía la imagen de la vista previa.", textRender: "Tigo quiere ver la vista previa de «{form}» para comprobar cómo se muestra. Si lo permite, la página crea ella misma una imagen, sin compartir esta pestaña: solo se envía la imagen de la vista previa y su permiso termina como muy tarde con esta respuesta de Tigo.", allow: "Permitir la vista previa", decline: "Ahora no", allowing: "Acepte compartir esta pestaña en la ventana del navegador.", allowingRender: "La página está creando la imagen de la vista previa…", shared: "Vista previa compartida con Tigo.", declined: "De acuerdo, Tigo continúa sin ver la vista previa.", failed: "No se pudo capturar la vista previa: Tigo continúa sin verla." }
+        			fr: { title: "Aperçu pour Tigo", text: "Tigo voudrait voir l’aperçu de « {form} » pour vérifier son rendu. Autorisez le partage de cet onglet : il prend fin au plus tard avec cette réponse de Tigo, et seule l’image de l’aperçu est envoyée.", textRender: "Tigo voudrait voir l’aperçu de « {form} » pour vérifier son rendu. Si vous l’autorisez, la page en fait elle-même une image, sans partager cet onglet : seule l’image de l’aperçu est envoyée, et votre accord prend fin au plus tard avec cette réponse de Tigo.", allow: "Autoriser l’aperçu", decline: "Pas maintenant", allowing: "Acceptez le partage de cet onglet dans la fenêtre du navigateur.", allowingRender: "La page prépare l’image de l’aperçu…", shared: "Aperçu partagé avec Tigo.", sharedMany: "{n} aperçus partagés avec Tigo.", declined: "D’accord, Tigo continue sans voir l’aperçu.", failed: "L’aperçu n’a pas pu être capturé : Tigo continue sans le voir." },
+        			en: { title: "Preview for Tigo", text: "Tigo would like to see the preview of “{form}” to check how it renders. Allow sharing this tab: it ends with this answer of Tigo at the latest, and only the image of the preview is sent.", textRender: "Tigo would like to see the preview of “{form}” to check how it renders. If you allow it, the page makes an image of it itself, without sharing this tab: only the image of the preview is sent, and your consent ends with this answer of Tigo at the latest.", allow: "Allow the preview", decline: "Not now", allowing: "Accept sharing this tab in the browser window.", allowingRender: "The page is making the image of the preview…", shared: "Preview shared with Tigo.", sharedMany: "{n} previews shared with Tigo.", declined: "All right, Tigo goes on without seeing the preview.", failed: "The preview could not be captured: Tigo goes on without seeing it." },
+        			it: { title: "Anteprima per Tigo", text: "Tigo vorrebbe vedere l’anteprima di «{form}» per verificarne la resa. Consenti la condivisione di questa scheda: termina al più tardi con questa risposta di Tigo e viene inviata solo l’immagine dell’anteprima.", textRender: "Tigo vorrebbe vedere l’anteprima di «{form}» per verificarne la resa. Se lo consenti, la pagina ne crea da sola un’immagine, senza condividere questa scheda: viene inviata solo l’immagine dell’anteprima e il tuo consenso termina al più tardi con questa risposta di Tigo.", allow: "Consenti l’anteprima", decline: "Non ora", allowing: "Accetta la condivisione di questa scheda nella finestra del browser.", allowingRender: "La pagina sta creando l’immagine dell’anteprima…", shared: "Anteprima condivisa con Tigo.", sharedMany: "{n} anteprime condivise con Tigo.", declined: "D’accordo, Tigo continua senza vedere l’anteprima.", failed: "Non è stato possibile catturare l’anteprima: Tigo continua senza vederla." },
+        			es: { title: "Vista previa para Tigo", text: "Tigo quiere ver la vista previa de «{form}» para comprobar cómo se muestra. Permita compartir esta pestaña: termina como muy tarde con esta respuesta de Tigo y solo se envía la imagen de la vista previa.", textRender: "Tigo quiere ver la vista previa de «{form}» para comprobar cómo se muestra. Si lo permite, la página crea ella misma una imagen, sin compartir esta pestaña: solo se envía la imagen de la vista previa y su permiso termina como muy tarde con esta respuesta de Tigo.", allow: "Permitir la vista previa", decline: "Ahora no", allowing: "Acepte compartir esta pestaña en la ventana del navegador.", allowingRender: "La página está creando la imagen de la vista previa…", shared: "Vista previa compartida con Tigo.", sharedMany: "{n} vistas previas compartidas con Tigo.", declined: "De acuerdo, Tigo continúa sin ver la vista previa.", failed: "No se pudo capturar la vista previa: Tigo continúa sin verla." }
         		};
         		var table = texts[this.agentUiLanguage()] || texts.en;
         		return table[key] != null ? table[key] : (texts.en[key] != null ? texts.en[key] : key);
@@ -11017,6 +11067,24 @@ scriptContent:
         		}
         		return text;
         	}
+        	public flashSummaryText(facts) {
+        		// The summary of a Flash conversation reopened, from the facts the server kept, in the language of the panel (the same
+        		// sentence as the server writes at the creation).
+        		var texts: any = {
+        			fr: { form: "le formulaire", app: "l’application", created: "⚡ Flash a créé {what} « {name} » en {seconds} s{model} : {detail}. Il est ouvert dans l’éditeur.", model: " avec {model}", page1: "1 page", pages: "{n} pages", field1: "1 champ", fields: "{n} champs", table1: "1 table", tables: "{n} tables", base: " dans la base no-code « {base} »" },
+        			en: { form: "the form", app: "the application", created: "⚡ Flash created {what} \"{name}\" in {seconds} s{model}: {detail}. It is open in the editor.", model: " with {model}", page1: "1 page", pages: "{n} pages", field1: "1 field", fields: "{n} fields", table1: "1 table", tables: "{n} tables", base: " in the no-code database \"{base}\"" },
+        			es: { form: "el formulario", app: "la aplicación", created: "⚡ Flash creó {what} «{name}» en {seconds} s{model}: {detail}. Está abierto en el editor.", model: " con {model}", page1: "1 página", pages: "{n} páginas", field1: "1 campo", fields: "{n} campos", table1: "1 tabla", tables: "{n} tablas", base: " en la base de datos no-code «{base}»" },
+        			it: { form: "il modulo", app: "l’applicazione", created: "⚡ Flash ha creato {what} «{name}» in {seconds} s{model}: {detail}. È aperto nell’editor.", model: " con {model}", page1: "1 pagina", pages: "{n} pagine", field1: "1 campo", fields: "{n} campi", table1: "1 tabella", tables: "{n} tabelle", base: " nel database no-code «{base}»" }
+        		};
+        		var t: any = texts[this.agentUiLanguage ? this.agentUiLanguage() : "en"] || texts.en;
+        		var fill = (text: string, values: any) => { var out = "" + text; for (var k in values) { out = out.split("{" + k + "}").join("" + values[k]); } return out; };
+        		var count = (n: any, one: string, many: string) => Number(n) === 1 ? t[one] : fill(t[many], { n: Number(n) || 0 });
+        		var isApp = facts.route === "app";
+        		var tables = count(facts.tables, "table1", "tables") + (("" + (facts.base || "")).length ? fill(t.base, { base: facts.base }) : "");
+        		var detail = count(facts.pages, "page1", "pages") + ", " + (isApp ? tables : count(facts.fields, "field1", "fields"));
+        		return fill(t.created, { what: t[isApp ? "app" : "form"], name: facts.name || "", seconds: Math.max(1, Number(facts.seconds) || 1), detail: detail,
+        			model: ("" + (facts.model || "")).length ? fill(t.model, { model: facts.model }) : "" });
+        	}
         	public flashCount(n, one, many) {
         		return Number(n) === 1 ? this.flashText(one) : this.flashText(many, { n: Number(n) || 0 });
         	}
@@ -11027,18 +11095,23 @@ scriptContent:
         			return false;
         		}
         	}
-        	// The switch is a choice of this browser (localStorage), off until the user turns it on.
+        	// The switch holds for the conversation where the user turned it on (its thread, local.Messages): a new conversation,
+        	// another one or a reload starts with it off. Kept from one empty conversation to the next (a choice of the browser
+        	// until b.61), it sent to Flash a message meant for the agent. The old choice of the browser is forgotten.
         	public flashOn() {
         		var self: any = this;
-        		if (self.flashModeValue == null) {
-        			try { self.flashModeValue = window.localStorage.getItem("lib_ConvertigoAssistant.FlashMode") === "1"; } catch (e) { self.flashModeValue = false; }
+        		if (!self.flashModeForgotten) {
+        			self.flashModeForgotten = true;
+        			try { window.localStorage.removeItem("lib_ConvertigoAssistant.FlashMode"); } catch (e) {}
         		}
-        		return self.flashModeValue === true;
+        		return self.flashModeValue === true && !!this.local && self.flashModeThread === this.local.Messages;
         	}
         	public toggleFlash() {
         		var self: any = this;
-        		self.flashModeValue = !this.flashOn();
-        		try { window.localStorage.setItem("lib_ConvertigoAssistant.FlashMode", self.flashModeValue ? "1" : "0"); } catch (e) {}
+        		var on = !this.flashOn();
+        		if (on && this.local && !this.local.Messages) { this.local.Messages = []; }
+        		self.flashModeValue = on;
+        		self.flashModeThread = on && this.local ? this.local.Messages : null;
         		this.tick();
         	}
         	public flashTime() {
@@ -11050,7 +11123,7 @@ scriptContent:
         	// Why Flash does not take the next message of this conversation ("" when it does): "Used" once Flash answered its
         	// first message (or runs it), "First_Only" once the conversation has a message of the user, is reopened or running, or
         	// when the composer holds an attachment or a slash command. A request Flash declined does not count. The switch shows it
-        	// greyed; the preference (flashOn) stays for the next new conversation.
+        	// greyed; the switch ends with its conversation (flashOn).
         	public flashNotApplicable() {
         		var self: any = this;
         		var local: any = this.local || {};
@@ -11277,7 +11350,8 @@ scriptContent:
         		this.scrollChatBottom(0, true);
         		var host: any = (this as any).agentHostContext || {};
         		var userId = "" + (host.userId || (this.getAgentContextUserId ? this.getAgentContextUserId() : "") || "");
-        		var first: any = { request: request, userId: userId, reasoning: reasoning, provider: "" + (local.AgentProvider || ""), model: "" + (local.AgentModel || "") };
+        		var first: any = { request: request, userId: userId, reasoning: reasoning, provider: "" + (local.AgentProvider || ""), model: "" + (local.AgentModel || ""),
+        			language: this.agentUiLanguage ? this.agentUiLanguage() : "" };
         		var kind = "" + (local.NoCodeSelectedKind || "");
         		if ((kind === "baserow-base" || kind === "baserow-table") && local.NoCodeSelectedBaserowDatabaseId) {
         			first.baseId = "" + local.NoCodeSelectedBaserowDatabaseId;
@@ -21973,7 +22047,7 @@ title: Tigo
                 attrValue: 
                   - xmlizable: 
                     - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                    - MobileSmartSourceType: script:'agent-metrics-card agent-feedback-card is-' + (item.variant || 'invite')
+                    - MobileSmartSourceType: script:'agent-metrics-card agent-feedback-card is-' + (item.variant || 'invite') + (item.folded === true && ' is-folded' || '')
               ↓CardHead [ngx.components.UIDynamicElement-1792600000007]: 
                 beanData: '{"ionBean":"DivTag"}'
                 tagName: div
@@ -29429,7 +29503,8 @@ title: Tigo
               				var type = msg.type || ''assistant'';
               				page.local.Messages.push({
               					type: type,
-              					msg: msg.msg || '''',
+              					// what Flash did, in the language of the panel when the server kept its facts
+              					msg: (msg.facts && msg.facts.kind === "flash" && page.flashSummaryText) ? page.flashSummaryText(msg.facts) : (msg.msg || ''''),
               					author: msg.author || (type === ''user'' ? ''You'' : ''Assistant''),
               					// the time where the panel runs, as the header of the turn: the engine formats msg.time in its own time zone
               					time: Number(msg.at) > 0 ? (("0" + new Date(Number(msg.at)).getHours()).slice(-2) + ":" + ("0" + new Date(Number(msg.at)).getMinutes()).slice(-2)) : (msg.time || ''''),
@@ -30984,6 +31059,12 @@ title: Tigo
           /* Feedback to Convertigo: the invitation and reminder cards, the link of the last turn, the setting. */
           .agent-feedback-card.is-invite { border-color: color-mix(in srgb, var(--modern-cyan, #06b6d4) 65%, transparent 35%); }
           .agent-feedback-card .agent-metrics-card-message { color: var(--modern-text, #0f172a); line-height: 1.45; }
+          /* A preview card the turn finished (shared, refused): one muted line of the log of the turn, its time on the right. */
+          .agent-feedback-card.is-folded { display: flex; flex-direction: row-reverse; align-items: baseline; justify-content: flex-end; gap: 8px; padding: 2px 0 2px 14px; margin: 2px 0; border: 0; border-left: 2px solid var(--modern-border, #e2e8f0); border-radius: 0; background: transparent; box-shadow: none; }
+          .agent-feedback-card.is-folded .agent-metrics-card-title { display: none; }
+          .agent-feedback-card.is-folded .agent-metrics-card-head { margin: 0; }
+          .agent-feedback-card.is-folded .agent-metrics-card-message { margin: 0; font-size: 12.5px; color: var(--modern-muted, #64748b); }
+          .agent-feedback-card.is-folded .agent-metrics-card-time { font-size: 11.5px; }
           .agent-feedback-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
           .agent-feedback-cta { background: transparent; border: 1px solid var(--modern-border, #cbd5e1); border-radius: 8px; color: var(--modern-text, #0f172a); cursor: pointer; font: inherit; font-size: 12.5px; padding: 5px 12px; }
           .agent-feedback-cta:hover { border-color: var(--modern-cyan, #06b6d4); }

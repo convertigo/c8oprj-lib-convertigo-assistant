@@ -2079,6 +2079,13 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return out;
   }
 
+  // What the summary of Flash says, for the panel to write it in its language when the conversation is reopened.
+  function flashSummaryFacts(answer) {
+    return { kind: "flash", route: answer.route === "app" ? "app" : "form", name: String(answer.formName || answer.formId || ""),
+      seconds: Math.max(1, Math.round((Number(answer.durationMs) || 0) / 1000)), model: String(answer.modelLabel || answer.model || ""),
+      pages: Number(answer.pages) || 0, fields: Number(answer.fields) || 0, tables: Number(answer.tables) || 0, base: String(answer.base || "") };
+  }
+
   // The answer of the conversation's first turn, in the user's language: what Flash created.
   function flashSummaryText(answer, language) {
     var texts = FLASH_TEXTS[language] || FLASH_TEXTS.fr;
@@ -2163,7 +2170,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         cachedTokens: answer.cachedTokens, outputTokens: answer.outputTokens, costUsd: answer.costUsd, keySource: answer.keySource };
       state.updatedAt = now();
       appendTranscript(state, "user", request, "flash");
-      appendTranscript(state, "assistant", summary, "flash");
+      // the facts too: a reopened conversation says them in the language of its panel, not the one of the creation
+      appendTranscript(state, "assistant", summary, "flash", flashSummaryFacts(answer));
       saveState(state);
       return state.threadid;
     } catch (flashRecordError) {
@@ -6135,7 +6143,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   }
 
   // source: "flash" for what the Flash mode of the panel answered (the history marks that answer ⚡ Flash)
-  function appendTranscript(state, role, content, source) {
+  function appendTranscript(state, role, content, source, facts) {
     var text = trim(content);
     if (!text.length || !state || !state.transcriptFile) {
       return;
@@ -6152,6 +6160,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     };
     if (source === "flash") {
       entry.source = "flash";
+    }
+    // what the text says, for a reader that writes it in its own language (the summary of Flash)
+    if (facts && typeof facts === "object") {
+      entry.facts = facts;
     }
     appendTextFile(new File(state.transcriptFile), JSON.stringify(entry) + "\n");
     if (role === "assistant" && state.plan && state.plan.entries && state.plan.entries.length) {
@@ -6322,6 +6334,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
           // starts with the bolt), else the agent
           if (item.source === "flash" || (!item.runid && content.indexOf("⚡ Flash ") === 0)) {
             message.answerSource = "flash";
+          }
+          // the facts of the text (Flash): the panel writes them in its language
+          if (item.facts && typeof item.facts === "object") {
+            message.facts = item.facts;
           }
           message.writing = false;
           message.status = "";

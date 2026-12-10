@@ -1193,7 +1193,17 @@ The thread follows the rules of Vibe's terminal UI (Apache-2.0; rules rewritten,
 - Variant A of the mockup https://claude.ai/artifact/9RVBdsv4eBMFpXSCT5k1ms: no row of switches above the input bar,
   one row of controls in a panel of about 560 px (`TigoPanelBottomStyle` of `LightRagFooterComponent`).
 - Flash is a chip of the control row (`ModeChips`) while it applies, that is on an empty No Code conversation; it is
-  never shown greyed. The write mode ("Confirmer avant de modifier", and "Lecture seule" in the Studio) is a switch of
+  never shown greyed. It holds for the conversation where the user turned it on (`flashOn` compares the thread the
+  switch was turned on in, `local.Messages`): a new conversation, another one or a reload starts with it off, and the
+  old browser choice (`lib_ConvertigoAssistant.FlashMode`) is forgotten (b.62: kept from one empty conversation to the
+  next, it sent to Flash a message meant for the agent). The Flash call sends the panel language; the transcript keeps
+  the facts of its summary (`facts`, `flashSummaryFacts`) and a reopened conversation writes them in the language of
+  the panel (`flashSummaryText` of the page, the same sentence as the server's).
+- Preview captures (`nocode-form-preview-capture`): a turn keeps one card (`previewTurnCard`, by conversation and run).
+  A new request of the turn joins it; when its share was answered already, the same card asks again. It counts the
+  previews shared ("2 aperçus partagés avec Tigo.") and folds into a muted line of the log of the turn once nothing
+  waits (`folded`, `is-folded`). The cards live in the panel only: a reload shows the turn and its tool calls, no card.
+- The write mode ("Confirmer avant de modifier", and "Lecture seule" in the Studio) is a switch of
   the + menu (`WriteMode`) and a chip of the control row while it is on; `/confirmer` and `/confirm` still work. The
   footer reads and changes both through `this.owner` (the page): a footer without a page shows neither.
 - The narrow status dock shows while a turn runs (`getAgentRunView().active`) or once opened. Between turns the usage
