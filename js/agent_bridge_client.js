@@ -1553,15 +1553,32 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         pages.push(map[key]);
       }
     }
+    var elements = flattenNoCodeFormElements(doc);
     return {
       form: {
         id: trim(doc._id || doc.id || formId),
         name: trim(doc.name || doc.title || formId),
         revision: trim(doc._rev || doc.rev),
-        description: trim(doc.description)
+        description: trim(doc.description),
+        // What the panel's suggestions of the state of the application read: whether the draft was published (never,
+        // published, changed since), and how many pages, fields and bound No Code tables it has.
+        publication: noCodeFormPublication(doc),
+        pageCount: pages.length,
+        elementCount: elements.length,
+        tableCount: noCodeFormBaserowTables(doc).length
       },
       pages: pages,
-      elements: flattenNoCodeFormElements(doc)
+      elements: elements
+    };
+  }
+
+  // The publication of a draft, as C8Oforms keeps it on the document: { status: never | published | changed, version }.
+  function noCodeFormPublication(doc) {
+    var publication = doc && doc.publication && typeof doc.publication === "object" ? doc.publication : null;
+    var status = publication ? trim(publication.status) : "";
+    return {
+      status: status.length ? status : "unknown",
+      version: publication && status !== "never" ? trim(publication.version) : ""
     };
   }
 

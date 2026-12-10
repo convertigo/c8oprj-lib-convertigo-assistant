@@ -502,14 +502,17 @@ test('every text exists in the four languages', () => {
   }
 });
 
-test('the template: the switch above the input bar and the setting, No Code only', () => {
+test('the template: the switch of the + menu, its chip while it is on, and the setting', () => {
   const page = read('_c8oProject/mobilePages/Page.yaml');
-  const footer = page.slice(page.indexOf('↓Footer [ngx.components.UIDynamicElement-1750415662453]'), page.indexOf('↓UseSharedComponent2 [ngx.components.UIUseShared-1751354586662]'));
-  // in the row of the switches above the input bar, with the Flash switch
-  assert.match(footer, /↓SwitchesRow \[ngx\.components\.UIDynamicElement-\d+\]: \n[\s\S]*\n    ↓ConfirmSwitchIf \[ngx\.components\.UIControlDirective-\d+\]: \n      directiveName: If[\s\S]*MobileSmartSourceType: script:this\.writeConfirmAvailable\(\)/);
-  assert.match(footer, /attrName: role[\s\S]*plain:switch/);
-  assert.match(footer, /attrName: '\[attr\.aria-checked\]'/);
-  assert.match(footer, /page\.toggleWriteConfirm\(\);/);
+  const component = read('_c8oProject/mobileSharedComponents/LightRagFooterComponent.yaml');
+  // 10/12: no row of switches above the input bar; the + menu holds the switch, a chip of the control row says it is on.
+  assert.doesNotMatch(page, /↓SwitchesRow \[|↓ConfirmSwitchIf \[/);
+  const menu = component.slice(component.indexOf('↓WriteMode ['), component.indexOf('↓DropPasteNote ['));
+  assert.match(menu, /<ng-container \*ngIf="writeConfirmMenuShown\(\)">/);
+  assert.match(menu, /role="switch"[^\n]*\[attr\.aria-checked\]="writeConfirmChipShown\(\) \? ''true'' : ''false''"[^\n]*\(click\)="toggleWriteConfirmChip\(\)"/);
+  assert.match(component, /↓ModeChips \[[\s\S]{0,1600}<button \*ngIf="writeConfirmChipShown\(\)"[^\n]*\(click\)="toggleWriteConfirmChip\(\)"/);
+  assert.match(component, /public writeConfirmMenuShown\(\) \{\n\s*try \{ const o: any = this\.owner; return !!\(o && o\.writeConfirmAvailable && o\.writeConfirmAvailable\(\)\); \}/);
+  assert.match(component, /public toggleWriteConfirmChip\(\) \{\n\s*const o: any = this\.owner;\n\s*if \(o && o\.toggleWriteConfirm\) \{ o\.toggleWriteConfirm\(\); \}/);
   // The setting is the last block of the Preferences category, before the runtime category.
   const setting = page.slice(page.indexOf('↓ConfirmSettings ['), page.indexOf('↓RuntimeCategory [ngx.components.UIDynamicElement-1792084635803]'));
   assert.match(setting, /script:!this\.writeConfirmAvailable\(\)/);

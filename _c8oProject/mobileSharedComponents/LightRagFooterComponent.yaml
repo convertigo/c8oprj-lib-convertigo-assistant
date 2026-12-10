@@ -14,6 +14,8 @@ scriptContent:
         	disabled = false;
         	suggestionsCache: any = null;
         	suggestionsSignature = '''';
+        	contextSuggestionsCache: any = [];
+        	plainSuggestionsCache: any = [];
         	conversationStartedSeen = false;
         	questionInputEl = null;
         	questionInputKeydownHandler = null;
@@ -224,10 +226,14 @@ scriptContent:
         		var label = '''' + ((item.label != null ? item.label : question));
         		var icon = '''' + ((item.icon != null ? item.icon : (item.iconName != null ? item.iconName : fallbackIcon)));
         		
+        		// A suggestion of the state of the open No Code application carries why it is offered: the footer shows it as a row.
+        		var why = '''' + (item.why == null ? '''' : item.why);
+        		
         		return {
         			question: question,
         			label: label,
-        			icon: icon
+        			icon: icon,
+        			why: why
         		};
         	}
         	
@@ -244,6 +250,8 @@ scriptContent:
         		}
         		this.suggestionsCache = list;
         		this.suggestionsSignature = signature;
+        		this.contextSuggestionsCache = list.filter((s: any) => !!(s && s.why));
+        		this.plainSuggestionsCache = list.filter((s: any) => !(s && s.why));
         		return list;
         	}
         	
@@ -1364,6 +1372,77 @@ scriptContent:
                 else if (!started && !this.resourceTab) { this.resourceTab = ''prompts''; }
             }
             public quickResources() { return this.resourceTab === ''skills'' ? (this.ResourceSkills || []) : (this.ResourceMcp || []); }
+            // The bottom of the panel (10/12, variant A): no row of switches above the input bar any more. Flash shows as a chip
+            // on an empty No Code conversation only (it takes the first message); the write mode moved to the + menu and shows a
+            // chip while it is on. Both read and change the state of the page that owns the footer.
+            public flashChipShown() {
+                try { const o: any = this.owner; return !!(o && o.flashAvailable && o.flashAvailable() && o.flashNotApplicable && !o.flashNotApplicable().length); } catch (e) { return false; }
+            }
+            public flashChipOn() {
+                try { const o: any = this.owner; return !!(o && o.flashOn && o.flashOn()); } catch (e) { return false; }
+            }
+            public flashChipTitle() {
+                try { const o: any = this.owner; return o && o.flashSwitchTitle ? "" + o.flashSwitchTitle() : ""; } catch (e) { return ""; }
+            }
+            public flashChipLabel() {
+                // The label of the page (⚡ Flash in every language) without its lightning: the chip draws its own icon.
+                try { const o: any = this.owner; return o && o.flashText ? ("" + o.flashText("Label")).replace(/^\s*⚡\s*/, "") : "Flash"; } catch (e) { return "Flash"; }
+            }
+            public toggleFlashChip() {
+                const o: any = this.owner;
+                if (o && o.toggleFlash) { o.toggleFlash(); }
+                this.tick();
+            }
+            public writeConfirmMenuShown() {
+                try { const o: any = this.owner; return !!(o && o.writeConfirmAvailable && o.writeConfirmAvailable()); } catch (e) { return false; }
+            }
+            public writeConfirmChipShown() {
+                try { const o: any = this.owner; return this.writeConfirmMenuShown() && !!(o.writeConfirmOn && o.writeConfirmOn()); } catch (e) { return false; }
+            }
+            public writeConfirmChipReadonly() {
+                try { const o: any = this.owner; return !!(o && o.writeConfirmChoice && o.writeConfirmChoice() === "readonly"); } catch (e) { return false; }
+            }
+            public writeConfirmMenuLabel() {
+                try { const o: any = this.owner; return o && o.writeConfirmSwitchLabel ? "" + o.writeConfirmSwitchLabel() : ""; } catch (e) { return ""; }
+            }
+            public writeConfirmMenuTitle() {
+                try { const o: any = this.owner; return o && o.writeConfirmSwitchTitle ? "" + o.writeConfirmSwitchTitle() : ""; } catch (e) { return ""; }
+            }
+            public writeConfirmChipLabel() {
+                return this.writeConfirmChipReadonly() ? this.writeConfirmMenuLabel() : this.panelBottomText("confirmChip");
+            }
+            public toggleWriteConfirmChip() {
+                const o: any = this.owner;
+                if (o && o.toggleWriteConfirm) { o.toggleWriteConfirm(); }
+                this.tick();
+            }
+            public openStatusDetails(event?: any) {
+                // Details in the usage popover of the ring: the popover closes and the page opens the status drawer (plan, context, sandbox).
+                try {
+                    const pop: any = event && event.target && event.target.closest ? event.target.closest("ion-popover") : null;
+                    if (pop && pop.dismiss) { pop.dismiss(); }
+                } catch (e) {}
+                this.StatusDetails.emit({});
+            }
+            public contextSuggestions() { this.getSuggestions(); return this.contextSuggestionsCache; }
+            public plainSuggestions() { this.getSuggestions(); return this.plainSuggestionsCache; }
+            public contextSuggestionBadge() {
+                // The count on the Prompts toggle while the row is folded in a started conversation: suggestions of the app wait there.
+                const count = this.contextSuggestions().length;
+                return count && this.ConversationStarted === true && this.resourceTab !== "prompts" ? "" + count : null;
+            }
+            public panelBottomText(key: string) {
+                const texts: any = {
+                    fr: { confirmChip: "Confirmer", mode: "Mode", modeHint: "/confirmer" },
+                    en: { confirmChip: "Confirm", mode: "Mode", modeHint: "/confirm" },
+                    it: { confirmChip: "Conferma", mode: "Modalità", modeHint: "/confirm" },
+                    es: { confirmChip: "Confirmar", mode: "Modo", modeHint: "/confirm" }
+                };
+                const ownerLanguage = this.owner?.global?.currentLanguage;
+                const language = this.ResourceLanguage || (typeof ownerLanguage === "function" ? ownerLanguage() : (ownerLanguage || "en"));
+                const lang = String(language).substring(0, 2).toLowerCase();
+                return (texts[lang] || texts.en)[key] || texts.en[key] || key;
+            }
         /*End_c8o_CompFunction*/
         '
 ↓SuggestionsToolBar [ngx.components.UIDynamicElement-1772100000104]: 
@@ -1398,6 +1477,9 @@ scriptContent:
           - xmlizable: 
             - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
             - MobileSmartSourceType: plain:Suggestions rapides :
+    ↓ContextSuggestions [ngx.components.UICustom-1797410000001]: 
+      comment: 'Suggestions of the state of the open No Code application (rules of the page): one row each, with why it is offered, above the pinned prompts.'
+      htmlTemplate: '<div *ngIf="contextSuggestions().length && !(EnableResources && resourceTab !== ''prompts'')" class="tigo-context-suggestions" role="list"><button *ngFor="let s of contextSuggestions()" type="button" role="listitem" class="tigo-context-suggestion" [disabled]="disabled" [attr.title]="s.question" (click)="setSuggestion(s.question)"><ion-icon [name]="s.icon || ''sparkles-outline''" aria-hidden="true"></ion-icon><span class="tigo-context-suggestion-copy"><span class="tigo-context-suggestion-label">{{s.label}}</span><span class="tigo-context-suggestion-why">{{s.why}}</span></span><ion-icon name="chevron-forward-outline" aria-hidden="true" class="tigo-context-suggestion-go"></ion-icon></button></div>'
     ↓Row [ngx.components.UIDynamicElement-1772100000111]: 
       beanData: '{"ionBean":"DivTag"}'
       tagName: div
@@ -1407,7 +1489,7 @@ scriptContent:
         directiveSource: 
           - xmlizable: 
             - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-            - MobileSmartSourceType: script:this.getSuggestions()
+            - MobileSmartSourceType: script:this.plainSuggestions()
         ↓Prompt [ngx.components.UIDynamicElement-1792084660361]: 
           beanData: |
             '{
@@ -2072,6 +2154,9 @@ scriptContent:
       ↓LibraryOptions [ngx.components.UICustom-1795591942477]: 
         comment: 'The library in the + menu: prompts, skills and MCP connections open their part above the input bar (toggleResourceTab).'
         htmlTemplate: '<ng-container *ngIf="EnableResources"><p class="codex-add-title tigo-add-library-title">{{resourceCaption(''library'')}}</p><ion-button *ngFor="let tab of [''prompts'', ''skills'', ''mcp'']" fill="clear" class="codex-add-option tigo-add-library-option" [class.active]="resourceTab === tab" [attr.aria-pressed]="resourceTab === tab" (click)="$event.preventDefault(); this[''showAddMenu''] = false; toggleResourceTab(tab)"><ion-icon slot="start" aria-hidden="true" [name]="tab === ''prompts'' ? ''document-text-outline'' : (tab === ''skills'' ? ''sparkles-outline'' : ''git-network-outline'')"></ion-icon><div class="codex-add-option-copy"><p class="codex-add-option-label">{{resourceCaption(tab === ''prompts'' ? ''addPrompts'' : (tab === ''skills'' ? ''addSkills'' : ''addMcp''))}}</p><p class="codex-add-option-hint">{{resourceCaption(tab === ''prompts'' ? ''addPromptsHint'' : (tab === ''skills'' ? ''addSkillsHint'' : ''addMcpHint''))}}</p></div></ion-button></ng-container>'
+      ↓WriteMode [ngx.components.UICustom-1797410000004]: 
+        comment: 'Confirmer avant de modifier (and Lecture seule in the Studio) in the + menu: it left the row of switches above the input bar.'
+        htmlTemplate: '<ng-container *ngIf="writeConfirmMenuShown()"><p class="codex-add-title tigo-add-mode-title">{{panelBottomText(''mode'')}}</p><button type="button" role="switch" class="tigo-add-mode" [class.is-on]="writeConfirmChipShown()" [class.is-readonly]="writeConfirmChipReadonly()" [attr.aria-checked]="writeConfirmChipShown() ? ''true'' : ''false''" [attr.title]="writeConfirmMenuTitle()" (click)="toggleWriteConfirmChip()"><span class="tigo-add-mode-track" aria-hidden="true"><span class="tigo-add-mode-knob"></span></span><span class="tigo-add-mode-label">{{writeConfirmMenuLabel()}}</span><span class="tigo-add-mode-hint">{{panelBottomText(''modeHint'')}}</span></button></ng-container>'
       ↓DropPasteNote [ngx.components.UIDynamicElement-1782131788365]: 
         beanData: '{"ionBean":"DivTag"}'
         tagName: div
@@ -2601,6 +2686,12 @@ scriptContent:
                   - xmlizable: 
                     - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
                     - MobileSmartSourceType: script:this.resourceCaption('prompts')
+              ↓Badge [ngx.components.UIAttribute-1797410000002]: 
+                attrName: '[attr.data-count]'
+                attrValue: 
+                  - xmlizable: 
+                    - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                    - MobileSmartSourceType: script:this.contextSuggestionBadge()
               ↓Icon [ngx.components.UIDynamicElement-1792164099399]: 
                 beanData: '{"ionBean":"Icon","IconName":"plain:document-text-outline"}'
                 tagName: ion-icon
@@ -2751,6 +2842,9 @@ scriptContent:
                   - xmlizable: 
                     - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
                     - MobileSmartSourceType: script:this.resourceTab === 'mcp'
+        ↓ModeChips [ngx.components.UICustom-1797410000003]: 
+          comment: 'Flash on an empty No Code conversation, and the write mode while it is on (Confirmer, Lecture seule): chips of the control row.'
+          htmlTemplate: '<button *ngIf="flashChipShown()" type="button" role="switch" class="tigo-mode-chip tigo-flash-chip" [class.is-on]="flashChipOn()" [attr.aria-checked]="flashChipOn() ? ''true'' : ''false''" [attr.title]="flashChipTitle()" (click)="toggleFlashChip()"><ion-icon name="flash-outline" aria-hidden="true"></ion-icon><span>{{flashChipLabel()}}</span></button><button *ngIf="writeConfirmChipShown()" type="button" class="tigo-mode-chip tigo-confirm-chip" [class.is-readonly]="writeConfirmChipReadonly()" [attr.title]="writeConfirmMenuTitle()" [attr.aria-label]="writeConfirmMenuTitle()" (click)="toggleWriteConfirmChip()"><ion-icon [name]="writeConfirmChipReadonly() ? ''eye-outline'' : ''shield-checkmark-outline''" aria-hidden="true"></ion-icon><span>{{writeConfirmChipLabel()}}</span></button>'
         ↓AccessMode [ngx.components.UIDynamicElement-1782125437300]: 
           beanData: '{"ionBean":"Button","IonFill":"plain:clear"}'
           tagName: ion-button
@@ -3368,6 +3462,9 @@ scriptContent:
                         - xmlizable: 
                           - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
                           - MobileSmartSourceType: script:AgentQuotaView?.costNote
+              ↓Status [ngx.components.UICustom-1797410000005]: 
+                comment: 'What the status line under the answer showed between turns: the plan of the last turn and the sandbox.'
+                htmlTemplate: '<div *ngIf="AgentQuotaView?.plan || AgentQuotaView?.sandbox" class="quota-status"><div *ngIf="AgentQuotaView?.plan" class="quota-status-row"><span>{{AgentQuotaView.planTitle}}</span><span class="quota-status-value">{{AgentQuotaView.plan}}</span></div><div *ngIf="AgentQuotaView?.sandbox" class="quota-status-row"><span>{{AgentQuotaView.sandboxTitle}}</span><span class="quota-status-value">{{AgentQuotaView.sandbox}}</span></div></div>'
               ↓Actions [ngx.components.UIDynamicElement-1792000355791]: 
                 beanData: '{"ionBean":"DivTag"}'
                 tagName: div
@@ -3392,6 +3489,9 @@ scriptContent:
                           - ↑classname: com.twinsoft.convertigo.beans.common.FormatedContent
                           - com.twinsoft.convertigo.beans.common.FormatedContent: 
                             →: page.QuotaRefresh.emit({});resolve();
+                ↓Details [ngx.components.UICustom-1797410000006]: 
+                  comment: Opens the status drawer above the composer (plan, context and its compaction, sandbox), also between turns.
+                  htmlTemplate: '<ion-button *ngIf="AgentQuotaView?.detailsLabel" fill="clear" (click)="openStatusDetails($event)">{{AgentQuotaView.detailsLabel}}</ion-button>'
                 ↓PortalIf [ngx.components.UIControlDirective-1792000355803]: 
                   directiveExpression: AgentQuotaView?.portalUrl
                   directiveName: If
@@ -4759,6 +4859,9 @@ scriptContent:
   value: null
 ↓QuotaRefresh [ngx.components.UICompEvent-1792000340397]: 
   attrName: QuotaRefresh
+↓StatusDetails [ngx.components.UICompEvent-1797410000007]: 
+  attrName: StatusDetails
+  comment: Details of the usage popover, for the page to open its status drawer.
 ↓AgentQuotaPopoverStyle [ngx.components.UIStyle-1792000344985]: 
   styleContent: 
     - xmlizable: 
@@ -4893,6 +4996,66 @@ scriptContent:
           /* Wrapped suggestions in C8Oforms: compact, at least two per row in a narrow panel (one card per row took five lines). */
           :host-context(ion-footer.forms-integrated.agent-footer-codex) .tigo-prompts-row > .modern-suggestion-btn { flex: 1 1 140px !important; min-height: 36px !important; }
           :host-context(ion-footer.forms-integrated.agent-footer-codex) .tigo-prompts-row > .modern-suggestion-btn::part(native) { min-height: 36px; }
+          '
+↓TigoPanelBottomStyle [ngx.components.UIStyle-1797410000008]: 
+  comment: 'Bottom of the panel (10/12): one control row, Flash and write-mode chips, suggestions of the state of the app, status in the usage popover.'
+  styleContent: 
+    - xmlizable: 
+      - ↑classname: com.twinsoft.convertigo.beans.common.FormatedContent
+      - com.twinsoft.convertigo.beans.common.FormatedContent: 
+        →: |
+          '/* Bottom of the panel (10/12, variant A): one row of controls in a panel of about 560 px. */
+          /* In No Code the provider is always the server; the usage popover of the ring names it. */
+          :host-context(ion-footer.forms-integrated.agent-footer-codex) .agent-prompt-provider-label { display: none !important; }
+          :host-context(ion-footer.agent-footer-codex) .agent-prompt-model-select { max-width: 176px; }
+          :host-context(ion-footer.agent-footer-codex) .agent-prompt-reasoning-select { max-width: 96px; }
+          :host-context(ion-footer.agent-footer-codex) .agent-prompt-controls-right { gap: 4px; }
+          :host-context(ion-footer.agent-footer-codex) .agent-prompt-controls-left { gap: 4px; flex: 0 1 auto; }
+          /* Under 640 px the provider leaves the row too (the usage popover names it), so that a chip still fits on one row. */
+          @media (max-width: 640px) {
+            :host-context(ion-footer.agent-footer-codex) .agent-prompt-provider-label { display: none !important; }
+            :host-context(ion-footer.agent-footer-codex) .agent-prompt-model-select { max-width: 140px; }
+            :host-context(ion-footer.agent-footer-codex) .agent-prompt-reasoning-select { max-width: 80px; }
+          }
+          /* With Flash shown too, the write-mode chip keeps its icon only (its title says which mode). */
+          .tigo-flash-chip + .tigo-confirm-chip { padding: 0 7px; }
+          .tigo-flash-chip + .tigo-confirm-chip span { display: none; }
+          /* Flash and the write mode as chips of the control row. */
+          .tigo-mode-chip { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; height: 26px; margin: 0; padding: 0 8px; border: 1px solid var(--modern-border); border-radius: 999px; background: transparent; color: var(--modern-muted); font: inherit; font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; }
+          .tigo-mode-chip ion-icon { width: 13px; height: 13px; flex: 0 0 13px; }
+          .tigo-mode-chip.is-on, .tigo-mode-chip.tigo-confirm-chip { color: var(--ion-color-primary, #0891b2); border-color: color-mix(in srgb, var(--ion-color-primary, #0891b2) 45%, transparent); background: color-mix(in srgb, var(--ion-color-primary, #0891b2) 9%, transparent); }
+          .tigo-mode-chip.tigo-confirm-chip.is-readonly { color: var(--modern-amber-text, #92400e); border-color: color-mix(in srgb, #f59e0b 55%, transparent); background: color-mix(in srgb, #f59e0b 12%, transparent); }
+          .tigo-mode-chip:focus-visible, .tigo-add-mode:focus-visible, .tigo-context-suggestion:focus-visible { outline: 2px solid var(--ion-color-primary, #0891b2); outline-offset: 1px; }
+          /* The count of suggestions of the app on the Prompts toggle while the row is folded. */
+          .tigo-quick-toggle[data-count] { position: relative; }
+          .tigo-quick-toggle[data-count]::after { content: attr(data-count); position: absolute; top: -3px; right: -4px; min-width: 15px; height: 15px; padding: 0 3px; box-sizing: border-box; border-radius: 999px; background: var(--ion-color-primary, #0891b2); color: #fff; font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; }
+          /* Suggestions of the state of the app: one row each, with why it is offered. */
+          .tigo-context-suggestions { display: flex; flex-direction: column; gap: 5px; width: 100%; margin: 0 0 6px; }
+          .tigo-context-suggestion { display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; padding: 7px 10px; border: 1px solid var(--modern-border); border-radius: 10px; background: var(--modern-surface); color: var(--ion-text-color); font: inherit; text-align: left; cursor: pointer; }
+          .tigo-context-suggestion:hover { border-color: color-mix(in srgb, var(--ion-color-primary, #0891b2) 45%, var(--modern-border)); }
+          .tigo-context-suggestion[disabled] { opacity: .6; cursor: default; }
+          .tigo-context-suggestion > ion-icon:first-child { flex: 0 0 auto; width: 15px; height: 15px; padding: 6px; border-radius: 8px; color: var(--ion-color-primary, #0891b2); background: color-mix(in srgb, var(--ion-color-primary, #0891b2) 10%, transparent); }
+          .tigo-context-suggestion-copy { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
+          .tigo-context-suggestion-label { font-size: 13px; font-weight: 600; line-height: 1.3; }
+          .tigo-context-suggestion-why { font-size: 11.5px; line-height: 1.3; color: var(--modern-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+          .tigo-context-suggestion-go { flex: 0 0 auto; width: 14px; height: 14px; color: var(--modern-muted); }
+          /* The pinned prompts in C8Oforms: compact chips on wrapping lines, no longer a grid of equal buttons. */
+          :host-context(ion-footer.forms-integrated.agent-footer-codex) .tigo-prompts-row > .modern-suggestion-btn.modern-suggestion-btn { flex: 0 1 auto !important; min-height: 28px !important; height: 28px; }
+          :host-context(ion-footer.forms-integrated.agent-footer-codex) .tigo-prompts-row > .modern-suggestion-btn.modern-suggestion-btn::part(native) { min-height: 28px; }
+          /* The write mode in the + menu. */
+          .tigo-add-mode { display: flex; align-items: center; gap: 9px; width: 100%; box-sizing: border-box; margin: 0; padding: 7px 9px; border: 0; border-radius: 10px; background: transparent; color: var(--ion-text-color); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+          .tigo-add-mode:hover { background: color-mix(in srgb, var(--ion-text-color) 6%, transparent); }
+          .tigo-add-mode-track { position: relative; flex: 0 0 30px; width: 30px; height: 17px; border-radius: 999px; background: color-mix(in srgb, var(--ion-text-color) 24%, transparent); }
+          .tigo-add-mode-knob { position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 999px; background: #fff; transition: left 120ms ease; }
+          .tigo-add-mode.is-on .tigo-add-mode-track { background: var(--ion-color-primary, #0891b2); }
+          .tigo-add-mode.is-on.is-readonly .tigo-add-mode-track { background: #f59e0b; }
+          .tigo-add-mode.is-on .tigo-add-mode-knob { left: 15px; }
+          .tigo-add-mode-label { flex: 1 1 auto; min-width: 0; }
+          .tigo-add-mode-hint { flex: 0 0 auto; font-size: 11.5px; color: var(--modern-muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+          /* The plan and the sandbox in the usage popover of the ring. */
+          .quota-status { display: flex; flex-direction: column; gap: 3px; margin: 8px 0 0; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--ion-text-color) 12%, transparent); }
+          .quota-status-row { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; color: color-mix(in srgb, var(--ion-text-color) 66%, transparent); }
+          .quota-status-value { color: var(--ion-text-color); font-weight: 500; text-align: right; }
           '
 ↓TigoBudgetPercentStyle [ngx.components.UIStyle-1795542947969]: 
   comment: The budget percentage in the middle of its ring (lot 3).
