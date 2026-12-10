@@ -1313,7 +1313,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     if (!id.length || type === "folder" || type === "c8oforms_folder" || id.indexOf("folder_") === 0) {
       return null;
     }
-    return {
+    var summary = {
       id: id,
       name: name.length ? name : id,
       revision: trim(source._rev || source.rev || value._rev || value.rev),
@@ -1321,6 +1321,64 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       folder: trim(source.folder || value.folder),
       updatedAt: source.updatedAt || source.lastUpdate || value.updatedAt || value.lastUpdate || null
     };
+    // The list views of the No Code home give the publication of each draft (APIV2_getDocument does not).
+    var publication = noCodeFormPublication(source);
+    if (publication.status !== "unknown") {
+      summary.publication = publication;
+    }
+    return summary;
+  }
+
+  // The publication of the open draft as the search view of the No Code home gives it (formsV2/search, the view of
+  // nocode-form-list, which also finds a form in a folder): one search by name, the form matched by its id.
+  var NOCODE_HOME_FILTERS = { hide_apps_i_created: false, hide_folders: false, show_all_apps: false, my_collaborations: false };
+
+  function searchNoCodeFormPublication(formId, name) {
+    formId = trim(formId);
+    if (!formId.length) {
+      return null;
+    }
+    var response = callLocalSequence("C8Oforms", "APIV2_ExecuteView", {
+      target: "formsV2/search",
+      acl: "true",
+      dynamicParams: JSON.stringify({
+        query: trim(name),
+        tag: [],
+        subTag: [],
+        filters: NOCODE_HOME_FILTERS,
+        pagination: { pageSize: 20, pageToken: null, withTotal: false }
+      })
+    });
+    var docs = catalogArray(findCatalogValue(sequencePayload(response), ["docs"], 0));
+    for (var i = 0; i < docs.length; i++) {
+      var form = normalizeNoCodeFormSummary(docs[i]);
+      if (form && form.id === formId) {
+        return form.publication || null;
+      }
+    }
+    return null;
+  }
+
+  // The publication of the selected form: from the document if it ever carries it, else from the list the catalog
+  // already read, else from one search of the home (a form in a folder is not in the list of the root).
+  function noCodeSelectedFormPublication(form, forms) {
+    if (!form || !form.id) {
+      return null;
+    }
+    if (form.publication && form.publication.status && form.publication.status !== "unknown") {
+      return form.publication;
+    }
+    var list = forms || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].id === form.id && list[i].publication) {
+        return list[i].publication;
+      }
+    }
+    try {
+      return searchNoCodeFormPublication(form.id, form.name);
+    } catch (_ignoreSearch) {
+      return null;
+    }
   }
 
   function listNoCodeForms(options) {
@@ -1662,6 +1720,11 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     }
     try {
       details = loadNoCodeFormDetails(options.formId);
+      // the suggestions of the state of the application read it: once per opening or revision of the form, never per turn
+      var publication = noCodeSelectedFormPublication(details.form, forms);
+      if (details.form && publication) {
+        details.form.publication = publication;
+      }
     } catch (formDetailsError) {
       errors.push({
         scope: "form",
@@ -6032,6 +6095,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
           if (details && details.proof) {
             message.unverified = details.proof;
           }
+          // The agent's offers at the end of the turn (next-steps): chips under the answer while it is the last one.
+          if (details && details.nextSteps) {
+            message.nextSteps = details.nextSteps;
+          }
           message.tag1 = "History";
           message.tag2 = providerLabel(state.provider);
           message.tag3 = "Resume";
@@ -6378,6 +6445,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       palette: "J'utilise le MCP Convertigo pour lire la palette.",
       shell: "J'exécute une commande locale.",
       tool: "J'utilise le MCP Convertigo.",
+      nextSteps: "Je pr\u00e9pare les prochaines \u00e9tapes.",
       mcpResult: "Résultat MCP : ",
       toolRetry: "Une tentative d'outil a \u00e9chou\u00e9, je cherche une autre piste.",
       closedAfterAnswer: "La r\u00e9ponse est termin\u00e9e.",
@@ -6437,6 +6505,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       palette: "I am using the Convertigo MCP to read the palette.",
       shell: "I am running a local command.",
       tool: "I am using the Convertigo MCP.",
+      nextSteps: "I am preparing the next steps.",
       mcpResult: "MCP result: ",
       toolRetry: "A tool attempt failed, I am trying another path.",
       closedAfterAnswer: "The response is complete.",
@@ -6728,6 +6797,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     if (text.indexOf("palette-list") !== -1 || text.indexOf("palette-describe") !== -1) {
       return t.palette;
     }
+    if (isNextStepsTool(text)) {
+      return t.nextSteps;
+    }
     return t.tool;
   }
 
@@ -6992,6 +7064,278 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       if (found) { return found; }
     }
     return null;
+  }
+
+  // The agent's offers at the end of a turn ("Prochaines étapes", 10/12). The MCP tool next-steps (lib_ConvertigoMCP
+  // js/next_steps.js) answers the 1 to 3 steps {label, prompt, kind, target} it kept; the page shows them as chips under
+  // the answer of the turn (AIData.nextSteps, and the run's history for a reopened conversation). Read from the events of
+  // the call, whatever the runtime:
+  // - Vibe: the ACP update carries the whole arguments (rawInput) and the answer (rawOutput, content);
+  // - Codex: the item of the call carries its arguments and its result;
+  // - Claude Code: the answer only, as text cut at 1,800 characters (its arguments keep no array): the steps written whole
+  //   before the cut are kept.
+  // The answer the MCP cleaned comes first; the arguments, cleaned here by the same rules, stand in when none is read. A
+  // failed call shows nothing, a later call of the turn replaces an earlier one, and a message drops them.
+  var NEXT_STEPS_MAX = 3;
+  var NEXT_STEP_LABEL_MAX = 60;
+  var NEXT_STEP_PROMPT_MAX = 350;
+  var NEXT_STEP_TARGET_MAX = 40;
+  var NEXT_STEP_UI_TARGETS = ["share", "qr", "templates", "preview"];
+
+  // next-steps as each runtime names it: mcp_Convertigo.next_steps, Convertigo_next-steps, mcp__convertigo__next-steps...
+  function isNextStepsTool(value) {
+    return /(?:^|_)next_steps$/.test(trim(value).toLowerCase().replace(/[^a-z0-9]+/g, "_"));
+  }
+
+  function nextStepText(value, multiline, max) {
+    var source = String(value == null ? "" : value).replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f]+/g, " ");
+    var text = multiline
+      ? source.split("\n").map(function (line) { return line.replace(/\s+/g, " ").trim(); }).join("\n").replace(/\n{3,}/g, "\n\n").trim()
+      : source.replace(/\s+/g, " ").trim();
+    if (text.length <= max) {
+      return text;
+    }
+    var head = text.substring(0, max - 1);
+    var space = head.lastIndexOf(" ");
+    if (space > max * 0.8) {
+      head = head.substring(0, space);
+    }
+    return head.replace(/[\s.,;:!?-]+$/, "") + "…";
+  }
+
+  function nextStepKey(value) {
+    return nextStepText(value, false, 400).toLowerCase().replace(/[’']/g, "'").replace(/[.!?…]+$/, "");
+  }
+
+  function nextStepField(item, keys) {
+    for (var i = 0; i < keys.length; i++) {
+      var value = item[keys[i]];
+      if (value != null && trim(value).length) {
+        return value;
+      }
+    }
+    return "";
+  }
+
+  // The steps the page shows, by the rules of the MCP tool: three at most, a label of one line, no duplicate label or
+  // target, a ui-action only for a screen of No Code Studio the panel knows.
+  function normalizeNextSteps(value) {
+    var list = value && typeof value === "object" && !Array.isArray(value) && value.steps != null ? value.steps : value;
+    list = Array.isArray(list) ? list : (list && typeof list === "object" ? [list] : []);
+    var steps = [];
+    var labels = {};
+    var targets = {};
+    for (var i = 0; i < list.length && steps.length < NEXT_STEPS_MAX; i++) {
+      var item = list[i];
+      if (typeof item === "string") {
+        item = { label: item, prompt: item };
+      }
+      if (!item || typeof item !== "object") {
+        continue;
+      }
+      var label = nextStepText(nextStepField(item, ["label", "title", "text", "name"]), false, NEXT_STEP_LABEL_MAX);
+      var prompt = nextStepText(nextStepField(item, ["prompt", "message", "request", "question", "body"]), true, NEXT_STEP_PROMPT_MAX);
+      var kind = trim(nextStepField(item, ["kind", "type"])).toLowerCase().replace(/[\s_]+/g, "-");
+      var target = nextStepText(nextStepField(item, ["target", "on", "screen", "subject"]), false, NEXT_STEP_TARGET_MAX);
+      if (!label.length && !prompt.length) {
+        continue;
+      }
+      label = label.length ? label : nextStepText(prompt, false, NEXT_STEP_LABEL_MAX);
+      prompt = prompt.length ? prompt : label;
+      kind = kind === "uiaction" || kind === "ui" || kind === "action" ? "ui-action" : kind;
+      if (kind === "ui-action") {
+        target = target.toLowerCase();
+        if (NEXT_STEP_UI_TARGETS.indexOf(target) === -1) {
+          continue;
+        }
+      } else {
+        kind = "prompt";
+      }
+      var labelKey = nextStepKey(label);
+      var targetKey = nextStepKey(target);
+      if (labels[labelKey] || (targetKey.length && targets[targetKey])) {
+        continue;
+      }
+      labels[labelKey] = true;
+      if (targetKey.length) {
+        targets[targetKey] = true;
+      }
+      var step = { label: label, prompt: prompt, kind: kind };
+      if (target.length) {
+        step.target = target;
+      }
+      steps.push(step);
+    }
+    return steps;
+  }
+
+  // The arguments of the call: Vibe's rawInput, the arguments of a Codex item (a JSON text or an object).
+  function nextStepsArguments(data) {
+    var candidates = [
+      data && data.update && (data.update.rawInput || data.update.raw_input),
+      data && (data.rawInput || data.raw_input),
+      data && data.item && data.item.arguments,
+      data && data.arguments,
+      data && data.input
+    ];
+    for (var i = 0; i < candidates.length; i++) {
+      var value = candidates[i];
+      if (typeof value === "string") {
+        try {
+          value = JSON.parse(value);
+        } catch (_notJsonArguments) {
+          value = null;
+        }
+      }
+      if (value && typeof value === "object" && (Array.isArray(value) || value.steps != null)) {
+        return value;
+      }
+    }
+    return null;
+  }
+
+  // The end of the JSON object that starts at start ('{'), or -1 when the text stops first.
+  function jsonObjectEnd(text, start) {
+    var depth = 0;
+    var inString = false;
+    for (var i = start; i < text.length; i++) {
+      var c = text.charAt(i);
+      if (inString) {
+        if (c === "\\") {
+          i++;
+        } else if (c === "\"") {
+          inString = false;
+        }
+      } else if (c === "\"") {
+        inString = true;
+      } else if (c === "{") {
+        depth++;
+      } else if (c === "}") {
+        depth--;
+        if (depth === 0) {
+          return i;
+        }
+      }
+    }
+    return -1;
+  }
+
+  // An answer cut before its end (a Claude Code tool result is cut at 1,800 characters): the steps written whole.
+  function nextStepsOfCutAnswer(text) {
+    var at = text.indexOf("\"steps\"");
+    var open = at < 0 ? -1 : text.indexOf("[", at);
+    if (open < 0 || !/^\{\s*"status"\s*:\s*"ok"/.test(text)) {
+      return null;
+    }
+    var steps = [];
+    var i = open + 1;
+    while (i < text.length) {
+      while (i < text.length && text.charAt(i) !== "{" && text.charAt(i) !== "]") {
+        i++;
+      }
+      if (i >= text.length || text.charAt(i) === "]") {
+        break;
+      }
+      var end = jsonObjectEnd(text, i);
+      if (end < 0) {
+        break;
+      }
+      try {
+        steps.push(JSON.parse(text.substring(i, end + 1)));
+      } catch (_badStep) {
+        break;
+      }
+      i = end + 1;
+    }
+    return steps.length ? { status: "ok", steps: steps } : null;
+  }
+
+  // The answer of next-steps in an event ({status: ok, steps} or {status: error, error: {code: no_steps}}), wherever the
+  // runtime puts it, or null.
+  function nextStepsAnswer(value, depth) {
+    if (depth > 8 || value == null) {
+      return null;
+    }
+    if (typeof value === "string") {
+      var text = trim(value);
+      if (text.charAt(0) !== "{" && text.charAt(0) !== "[") {
+        return null;
+      }
+      try {
+        return nextStepsAnswer(JSON.parse(text), depth + 1);
+      } catch (_cutAnswer) {
+        return nextStepsOfCutAnswer(text);
+      }
+    }
+    if (typeof value !== "object") {
+      return null;
+    }
+    if (!Array.isArray(value) && (value.status === "ok" || value.status === "error") &&
+        (Array.isArray(value.steps) || (value.error && value.error.code === "no_steps"))) {
+      return { status: value.status, steps: Array.isArray(value.steps) ? value.steps : [] };
+    }
+    var nested = Array.isArray(value) ? value : [value.structuredContent, value.structured_content, value.structured, value.result,
+      value.Ok, value.rawOutput, value.raw_output, value.content, value.output, value.text];
+    for (var i = 0; i < nested.length; i++) {
+      var found = nextStepsAnswer(nested[i], depth + 1);
+      if (found) {
+        return found;
+      }
+    }
+    return null;
+  }
+
+  function rememberNextSteps(state, event, data, type, preview) {
+    if (!state || !data || (type !== "tool/start" && type !== "tool/update")) {
+      return;
+    }
+    var callId = toolCallId(data);
+    var remembered = callId.length && state.toolCalls && state.toolCalls[callId] ? state.toolCalls[callId] : {};
+    var names = [toolNameFromData(data), eventToolTitle(event, data), remembered.toolName, remembered.title];
+    var matched = false;
+    for (var i = 0; i < names.length && !matched; i++) {
+      matched = isNextStepsTool(names[i]);
+    }
+    if (!matched) {
+      return;
+    }
+    var status = trim(eventToolStatus(data)).toLowerCase();
+    var pending = state.nextStepsPending && state.nextStepsPending.callId === callId ? state.nextStepsPending : null;
+    if (!isSuccessfulToolStatus(status)) {
+      if (/^(failed|error|cancelled|canceled|rejected)$/.test(status)) {
+        state.nextStepsPending = null;
+        return;
+      }
+      var given = nextStepsArguments(data);
+      if (given) {
+        state.nextStepsPending = { callId: callId, steps: normalizeNextSteps(given) };
+      }
+      return;
+    }
+    var answer = nextStepsAnswer(data.result, 0) || nextStepsAnswer(data.item && data.item.result, 0) ||
+      nextStepsAnswer(data.update, 0) || nextStepsAnswer(data.detail, 0) || nextStepsAnswer(preview, 0);
+    var steps = [];
+    if (answer) {
+      steps = answer.status === "ok" ? normalizeNextSteps(answer.steps) : [];
+    } else {
+      var args = nextStepsArguments(data);
+      steps = args ? normalizeNextSteps(args) : (pending ? pending.steps : []);
+    }
+    state.nextStepsPending = null;
+    if (!steps.length) {
+      return;
+    }
+    state.nextSteps = { runid: String(state.runid || ""), steps: steps };
+    appendRunDetail(state, { kind: "nextSteps", steps: steps });
+  }
+
+  // The steps of the run the state holds now, for the page: null for another run or none.
+  function turnNextSteps(state) {
+    var next = state && state.nextSteps;
+    if (!next || String(next.runid || "") !== String(state.runid || "") || !next.steps || !next.steps.length) {
+      return null;
+    }
+    return next.steps.slice(0);
   }
 
   function markSuccessfulNoCodeFormMutation(state, event, data, type) {
@@ -7395,6 +7739,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     var byKey = {};
     var plan = null;
     var proof = null;
+    var nextSteps = null;
     for (var i = 0; i < lines.length; i++) {
       var line = trim(lines[i]);
       if (!line.length) {
@@ -7406,6 +7751,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
           plan = item.plan || null;
         } else if (item && item.kind === "proof") {
           proof = item.proof ? unverifiedChangesOf(item.proof) : null;
+        } else if (item && item.kind === "nextSteps") {
+          // the agent's offers at the end of the turn (next-steps): the chips under its answer, the last call's
+          nextSteps = normalizeNextSteps(item.steps);
         } else if (item && trim(item.key).length) {
           // An event masked after it was saved (maskStateSecrets) takes the place of its lines under its former key.
           var previous = trim(item.previousKey);
@@ -7433,7 +7781,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     // the live conversation, if any, are masked too.
     var holder = { secretValues: (state && state.secretValues || []).slice(0) };
     maskRecordedEvents(events, holder);
-    return { events: events, plan: panelPlan(holder, plan), proof: proof, secrets: holder.secretValues };
+    return { events: events, plan: panelPlan(holder, plan), proof: proof, nextSteps: nextSteps && nextSteps.length ? nextSteps : null, secrets: holder.secretValues };
   }
 
   // Secret values in what the panel shows. CRM promo run (Mistral Large 4 through Vibe, 13/11): the demo
@@ -9648,6 +9996,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       current: !(status === "completed" || status === "complete" || status === "success" || status === "succeeded" || status === "failed" || status === "error")
     });
     markSuccessfulNoCodeFormMutation(state, event, data, type);
+    rememberNextSteps(state, event, data, type, preview);
     state.lastStatusText = label;
   }
 
@@ -10930,6 +11279,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         // The changes of this turn left unproven after their last change (Bridge turn/proof): the line under the answer.
         unverified: turnUnverifiedChanges(state),
         messages: responseMessages(state),
+        // The agent's offers at the end of the turn (MCP next-steps): the chips under the answer.
+        nextSteps: turnNextSteps(state),
         // the agent's questions and permission requests waiting for the user (answered through AgentInteractionAnswer)
         interactions: typeof panelInteractions === "function" ? panelInteractions(state) : []
       },
@@ -12880,6 +13231,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       state.error = "";
       state.warnings = [];
       state.unverifiedChanges = null;
+      state.nextSteps = null;
+      state.nextStepsPending = null;
       state.readErrors = 0;
       state.runErrorRequestIds = [];
       state.mcpTokenRenewal = "";

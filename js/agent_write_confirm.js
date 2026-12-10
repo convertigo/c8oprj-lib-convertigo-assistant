@@ -230,6 +230,6 @@ C8O.assistantWriteConfirm = C8O.assistantWriteConfirm || {};
   api.promptLine = function (on) {
     return on
       ? "- Change confirmation: on. Each write waits for the user's answer on a card of the Tigo panel that shows what it changes: call write tools as usual and do not ask the same question in chat."
-      : "- Change confirmation: off (the switch \"Confirmer avant de modifier\" next to the input bar turns it on).";
+      : "- Change confirmation: off (the switch \"Confirmer avant de modifier\" of the + menu of the input bar turns it on).";
   };
 })(C8O.assistantWriteConfirm);

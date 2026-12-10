@@ -1194,12 +1194,46 @@ The thread follows the rules of Vibe's terminal UI (Apache-2.0; rules rewritten,
   popover of the ring names the plan of the last turn and the sandbox (`getAgentStatusForQuota`), and its Details
   button (`StatusDetails`) opens the dock drawer (plan, context and its compaction, sandbox).
 - In No Code the provider label leaves the control row; the usage popover names the provider.
+- One control row down to a panel of about 360 px (`TigoComposerNarrowStyle`, b.60): under 560 px the mode chips
+  are icons (their title says which) and the selects and buttons are tighter; under 430 px the reasoning effort and the
+  voice input leave the row for the top of the + menu (`NarrowControls`, same `ReasoningChange` and `requestVoice`),
+  and the model select takes the room left. The No Code panel is `clamp(380px, 34vw, 560px)` wide, full width on a
+  phone.
 - Suggestions of the state of the open No Code application come before the pinned prompts
   (`getNoCodeStateSuggestions`, at most three): describe an empty application, create its database when no table is
   bound, publish it (never published, or changed since a version), check it (validation and preview, no change). Each
   carries `why`; the footer shows them as rows above the chips of the pinned prompts, and counts them on the Prompts
   toggle while the row is folded in a started conversation. A click puts the text in the composer, never sends it.
 - They read `selectedForm` of the No Code context catalog: `publication` (never, published, changed, version),
-  `pageCount`, `elementCount` and `tableCount` (`loadNoCodeFormDetails`). The catalog is read again 4 s after the agent
+  `pageCount`, `elementCount` and `tableCount` (`loadNoCodeFormDetails`). `APIV2_getDocument` carries no publication
+  (C8Oforms 2.4.0-beta20 included): it comes from the list views of the No Code home, `formsV2/out_folder` that the
+  catalog reads anyway, else one `formsV2/search` by name (the view of nocode-form-list, forms in folders included),
+  once per catalog read, never per turn (`noCodeSelectedFormPublication`). The catalog is read again 4 s after the agent
   last changed the form of the panel (`scheduleNoCodeStateRefresh`, from `notifyC8OformsFormUpdated`).
 - Cover with `node --test tests/assistant_panel_bottom.test.cjs`.
+
+## Next steps of the agent (10/12)
+
+- Source (b) of the mockup: the agent ends a turn that offers more with the MCP tool `next-steps` of lib_ConvertigoMCP
+  (`js/next_steps.js`, its last tool call before the final answer), 1 to 3 steps `{label, prompt, kind, target}`.
+  `kind` is `prompt` or `ui-action` (a screen of No Code Studio the user opens himself: `share`, `qr`, `templates`,
+  `preview`); `target` names what a step acts on (`publish`, `validate`, `database`, `sample-data`, `design`,
+  `page:<name>`, `table:<name>`). The MCP lists the tool only to a Tigo conversation (`X-Convertigo-Conversation-Id`).
+- `js/agent_bridge_client.js` reads the call from the tool events (`rememberNextSteps`, from `appendToolEvent`): the
+  answer the MCP cleaned first, else the arguments, cleaned by the same rules (`normalizeNextSteps`).
+  - Vibe: the ACP update carries `rawInput` and the answer (`rawOutput` with Vibe's `structured`, or content blocks);
+  - Codex: the item carries `arguments` and `result`;
+  - Claude Code: the answer only, as `detail` text cut at 1,800 characters by the Bridge (its tool input keeps no array):
+    the steps written whole before the cut are kept (`nextStepsOfCutAnswer`).
+  - A failed call or an answer `no_steps` shows nothing; a later call of the turn replaces an earlier one; a message
+    drops them (`state.nextSteps`, `state.nextStepsPending`).
+- The turn keeps them: `AIData.nextSteps` (`turnNextSteps`, the run of the state only) and `{kind: "nextSteps"}` in
+  `runs/<runid>.ndjson`, which `transcriptMessages` puts back on the answer of a reopened conversation.
+- `Page.yaml`: `target.nextSteps` at the end of a turn (none after a failed or stopped turn) and in the history; the
+  chips "Proposé par Tigo" (`NextSteps`, a `UICustom` after Copier) under the last answer only, between turns.
+  `nextStepChips` puts the agent's steps first, then the suggestions of the state of the No Code application
+  (`getNoCodeStateSuggestions`, each with its `target`) on another target or label, three at most; the footer leaves out
+  what the chips show and what has their target. A click (`useNextStep`) puts the prompt in the input bar after the draft
+  and never sends it; a ui-action chip shows where to click (`item.nextStepHint`), since the panel has no message toward
+  C8Oforms to open its screens yet.
+- Cover with `node --test tests/assistant_next_steps.test.cjs`.
