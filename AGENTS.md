@@ -404,7 +404,11 @@ rediscovering the same context.
 - Panel language: the header and Preferences choices call `setPanelLanguage`,
   which reads `assets/i18n/<lang>.json` itself and hands it to the page's
   translation service (`TranslateModule.forChild()` gives the page a service
-  without a loader: `use()` alone never fetched the file), then switches. The
+  without a loader: `use()` alone never fetched the file), then switches. When the
+  page asked for the language before the app, that service recorded an empty table
+  and the file was never read: `t()` then calls `ensurePanelTranslations`, which
+  reads the file of the panel language once and hands it over (keys showed their
+  French fallbacks in an English panel, b.60). The
   choice is kept in `lib_ConvertigoAssistant.PanelLanguage`, read by the app at
   load after the URL language and before the Studio language. The quick
   suggestions and the placeholder follow the language once its file is read
@@ -468,6 +472,8 @@ rediscovering the same context.
 - Diagnostic/setup UI should be integrated in the page, not implemented with
   blocking browser popups.
 - Keep i18n keys translated before committing UI text changes.
+- Times of a reopened conversation: `transcriptMessages` gives each message its instant (`at`, ms) besides `time`
+  (HH:mm in the engine's time zone, UTC on a server); the page formats `at` where it runs, as the turn headers.
 - Unproven changes under an answer: just before a Vibe turn ends, the Bridge may send the
   `warning` `{phase: "turn/proof", reason: "unverified_changes", items: [{qname, kind}]
   (15 at most), count, nudged, message}` for the objects the turn changed through the MCP
@@ -1208,9 +1214,13 @@ The thread follows the rules of Vibe's terminal UI (Apache-2.0; rules rewritten,
   `pageCount`, `elementCount` and `tableCount` (`loadNoCodeFormDetails`). `APIV2_getDocument` carries no publication
   (C8Oforms 2.4.0-beta20 included): it comes from the list views of the No Code home, `formsV2/out_folder` that the
   catalog reads anyway, else one `formsV2/search` by name (the view of nocode-form-list, forms in folders included),
-  once per catalog read, never per turn (`noCodeSelectedFormPublication`). The catalog is read again 4 s after the agent
-  last changed the form of the panel (`scheduleNoCodeStateRefresh`, from `notifyC8OformsFormUpdated`).
-- Cover with `node --test tests/assistant_panel_bottom.test.cjs`.
+  once per catalog read, never per turn (`noCodeSelectedFormPublication`). The catalog is read again once at the end of a
+  turn that wrote in No Code (`reloadNoCodeStateAfterTurn`): the reads say so with `nocodeWrites` (any successful No Code
+  write tool, by name or in the code of a run_typescript call: form, app, publication, Baserow tables or rows, workflow,
+  report), or a form saved during the turn was noted (`scheduleNoCodeStateRefresh` only notes it while a turn runs; a
+  stopped turn reads it from `afterTigoTurnEnded`). A turn that wrote nothing reads nothing more. Outside a turn (Flash)
+  the form is read 4 s after its last change.
+- Cover with `node --test tests/assistant_panel_bottom.test.cjs` and `tests/assistant_panel_b61.test.cjs`.
 
 ## Next steps of the agent (10/12)
 

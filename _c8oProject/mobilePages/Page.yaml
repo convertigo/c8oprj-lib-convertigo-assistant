@@ -305,6 +305,8 @@ scriptContent:
             // ended turn. Its waiting messages go once the page has settled, unless the turn failed.
             public afterTigoTurnEnded() {
                 var page: any = this;
+                // a stopped turn that saved a form: its app is read again as at the end of a turn
+                if (page.local && page.local.NoCodeTurnWroteForm && page.reloadNoCodeStateAfterTurn) { page.reloadNoCodeStateAfterTurn("", false); }
                 setTimeout(() => page.maybeDispatchQueuedTigoMessages(), 400);
             }
             public maybeDispatchQueuedTigoMessages() {
@@ -508,6 +510,8 @@ scriptContent:
         				}
         			}
         		} catch (e) {}
+        		// a key missing here can be the file of the language never read: ensurePanelTranslations reads it once
+        		try { if (this.ensurePanelTranslations) { this.ensurePanelTranslations(); } } catch (eEnsure) {}
         		var runtimeTranslations: any = {
         			en: {
                         Agent_Windows_Diagnostic: "Windows diagnostics",
@@ -1165,6 +1169,33 @@ scriptContent:
         		return "" + (fallback == null ? key : fallback);
         	}
         
+        	public ensurePanelTranslations(lang?) {
+        		// The texts of t() come from assets/i18n/<lang>.json, which only the translation service of the app reads. When the
+        		// page chose the language first, its own service (TranslateModule.forChild(), no loader) recorded an empty table
+        		// for it and the file was never read: the keys showed their French fallbacks in an English, Italian or Spanish
+        		// panel. The file of the panel language is read here once, as setPanelLanguage does, and handed to the service.
+        		var page: any = this;
+        		var selected = "";
+        		try { selected = "" + (lang || (page.global && page.global.currentLanguage ? page.global.currentLanguage() : "") || (page.translate && page.translate.currentLang) || ""); } catch (eLang) {}
+        		selected = selected.trim().toLowerCase().substring(0, 2);
+        		if (["en", "fr", "it", "es"].indexOf(selected) < 0 || !page.translate || !page.translate.setTranslation) { return; }
+        		if (!page.panelTranslationsRead) { page.panelTranslationsRead = {}; }
+        		if (page.panelTranslationsRead[selected]) { return; }
+        		var known: any = null;
+        		try { known = page.translate.translations ? page.translate.translations[selected] : null; } catch (eKnown) {}
+        		if (known && Object.keys(known).length > 0) { page.panelTranslationsRead[selected] = "known"; return; }
+        		page.panelTranslationsRead[selected] = "reading";
+        		try {
+        			fetch(new URL("assets/i18n/" + selected + ".json", document.baseURI).toString(), { credentials: "same-origin" })
+        				.then(response => response.ok ? response.json() : null)
+        				.then(json => {
+        					page.panelTranslationsRead[selected] = json ? "read" : "failed";
+        					try { if (json) { page.translate.setTranslation(selected, json, true); } } catch (eSet) {}
+        					try { page.tick(); } catch (eTick) {}
+        				}, () => { page.panelTranslationsRead[selected] = "failed"; });
+        		} catch (eFetch) { page.panelTranslationsRead[selected] = "failed"; }
+        	}
+        
         	public getC8OformsLanguageCode() {
         		var language = '''';
         		try { language = this.getAssistantQueryParam ? (this.getAssistantQueryParam(''language'') || this.getAssistantQueryParam(''locale'') || this.getAssistantQueryParam(''assistantLanguage'')) : ''''; } catch (eQuery) {}
@@ -1762,14 +1793,39 @@ scriptContent:
         
         	public scheduleNoCodeStateRefresh(formId) {
         		// The suggestions of the state of the app read the form again 4 s after the agent last changed it, when it is still
-        		// the form of the panel: publication and bound tables change with the agent’s work.
+        		// the form of the panel: publication and bound tables change with the agent’s work. During a turn the form is
+        		// only noted: the end of the turn reads it once (reloadNoCodeStateAfterTurn). Flash and late writes wait 4 s.
         		var self: any = this;
+        		if (this.local && this.local.IsProcessing === true) {
+        			this.local.NoCodeTurnWroteForm = formId;
+        			return;
+        		}
         		if (self.noCodeStateRefreshTimer) { clearTimeout(self.noCodeStateRefreshTimer); }
         		self.noCodeStateRefreshTimer = setTimeout(() => {
         			self.noCodeStateRefreshTimer = null;
         			if (!this.local || this.normalizeAgentHostContextValue(this.local.NoCodeSelectedFormId) !== formId) { return; }
         			try { this.events.publish("AgentNoCodeContextReload", { formId: formId, hostContext: this.local.AgentHostContext || {} }); } catch (e) {}
         		}, 4000);
+        	}
+        
+        	public reloadNoCodeStateAfterTurn(runid, wrote) {
+        		// The end of a turn that wrote in No Code (its reads say so with nocodeWrites, or a form it saved was noted): the
+        		// app of the panel is read again at once, once per turn, for its publication and its tables. A turn that wrote
+        		// nothing reads nothing more.
+        		var local: any = this.local || {};
+        		var noted = this.normalizeAgentHostContextValue(local.NoCodeTurnWroteForm);
+        		local.NoCodeTurnWroteForm = "";
+        		if (wrote !== true && !noted.length) { return false; }
+        		if (!this.isEmbeddedInC8Oforms || !this.isEmbeddedInC8Oforms()) { return false; }
+        		var key = this.normalizeAgentHostContextValue(runid || local.RunID || "");
+        		if (key.length && local.NoCodeStateReloadedRun === key) { return false; }
+        		local.NoCodeStateReloadedRun = key;
+        		var formId = this.normalizeAgentHostContextValue(local.NoCodeSelectedFormId);
+        		if (!formId.length) { return false; }
+        		var self: any = this;
+        		if (self.noCodeStateRefreshTimer) { clearTimeout(self.noCodeStateRefreshTimer); self.noCodeStateRefreshTimer = null; }
+        		try { this.events.publish("AgentNoCodeContextReload", { formId: formId, hostContext: local.AgentHostContext || {} }); } catch (e) {}
+        		return true;
         	}
         
         	public notifyC8OformsFormUpdated(mutation, runid?) {
@@ -6061,7 +6117,7 @@ scriptContent:
         			if (this.isEditionMode() && this.global.threadQname) {
         				let compname = this.global.threadQname;
         				try { compname = compname.substring(compname.lastIndexOf(".")+1); } catch (e) {}
-                        return "édition de " + compname;
+                        return this.t("Agent_Editing_Component", "édition de {name}").replace("{name}", compname);
         			}
         			var project = this.getEffectiveProjectName();
         			if (!project.length) {
@@ -23405,7 +23461,7 @@ title: Tigo
                     		var phase = state.phase != null ? state.phase : (data.phase != null ? data.phase : '''');
                     		var lines = progressLines(progress, phase);
                     		if (!lines.length) {
-                    			lines = ["J''analyse la demande."];
+                    			lines = [page.t ? page.t("Agent_Analyzing_Request", "J''analyse la demande.") : "J''analyse la demande."];
                     		}
                     		var nowDate = new Date();
                     		var startedAt = nowDate.getTime();
@@ -24218,6 +24274,10 @@ title: Tigo
             		var trimText = function(value) {
             			return ("" + (value == null ? "" : value)).replace(/^\s+|\s+$/g, "");
             		};
+            		// The end of a turn that wrote in No Code: the open app is read again, for the suggestions of its state.
+            		if ((isCompleted || isFailed) && page.reloadNoCodeStateAfterTurn) {
+            			page.reloadNoCodeStateAfterTurn(runid, !!((state && state.nocodeWrites) || (aiData && aiData.nocodeWrites) || response.nocodeWrites));
+            		}
             		var formatDuration = function(ms) {
             			var seconds = Math.max(0, Math.round(Number(ms || 0) / 1000));
             			if (seconds < 60) {
@@ -27264,7 +27324,7 @@ title: Tigo
                                   page.local.AgentProgressFinishedAt = null;
                                   page.local.AgentProgressHistory = [];
                                   page.local.AgentProgressHistoryRunId = runid;
-                                  page.local.Messages.push({ msg: progress || phase || "Réflexion en cours.", type: "worklog", author: "Assistant", time: ("0" + now.getHours()).slice(-2) + ":" + ("0" + now.getMinutes()).slice(-2), id: runid, tag1: "Étapes", tag2: page.local.AgentProvider || "Agent", tag3: "Progression", status: phase || progress || "Réflexion en cours", progressStartedAt: startedAt, writing: true });
+                                  page.local.Messages.push({ msg: progress || phase || (page.t ? page.t("Agent_Thinking", "Réflexion en cours.") : "Réflexion en cours."), type: "worklog", author: "Assistant", time: ("0" + now.getHours()).slice(-2) + ":" + ("0" + now.getMinutes()).slice(-2), id: runid, tag1: "Étapes", tag2: page.local.AgentProvider || "Agent", tag3: "Progression", status: phase || progress || "Réflexion en cours", progressStartedAt: startedAt, writing: true });
                                   page.local.StreamingIndex = page.local.Messages.length - 1;
                               }
                           }
@@ -29272,7 +29332,8 @@ title: Tigo
               					type: type,
               					msg: msg.msg || '''',
               					author: msg.author || (type === ''user'' ? ''You'' : ''Assistant''),
-              					time: msg.time || '''',
+              					// the time where the panel runs, as the header of the turn: the engine formats msg.time in its own time zone
+              					time: Number(msg.at) > 0 ? (("0" + new Date(Number(msg.at)).getHours()).slice(-2) + ":" + ("0" + new Date(Number(msg.at)).getMinutes()).slice(-2)) : (msg.time || ''''),
               					id: msg.id || -1,
               					tag1: msg.tag1 || (type === ''assistant'' ? ''History'' : ''''),
               					tag2: msg.tag2 || (type === ''assistant'' ? ''Agent'' : ''''),
@@ -29305,7 +29366,7 @@ title: Tigo
               			var phase = state.phase != null ? state.phase : (data.phase != null ? data.phase : '''');
               			var lines = progressLines(progress, phase);
               			if (!lines.length) {
-              				lines = ["J''analyse la demande."];
+              				lines = [page.t ? page.t("Agent_Analyzing_Request", "J''analyse la demande.") : "J''analyse la demande."];
               			}
               			var nowDate = new Date();
               			var hh = (''0'' + nowDate.getHours()).slice(-2);

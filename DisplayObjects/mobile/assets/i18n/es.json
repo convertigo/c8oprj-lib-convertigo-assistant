@@ -233,6 +233,8 @@
  "Agent_Progress_Summary_Short": "Pasos y llamadas MCP",
  "Agent_Progress_Call": "Llamada {index}",
  "Agent_Thinking": "Pensando",
+ "Agent_Analyzing_Request": "Estoy analizando la solicitud.",
+ "Agent_Editing_Component": "edición de {name}",
  "Agent_Final_Incomplete": "El agente terminó, pero su respuesta final está incompleta.",
  "Agent_Last_Observed_Action": "Última acción observada:",
  "Agent_Tool_Attempt_Failed": "Un intento de herramienta falló durante el procesamiento.",

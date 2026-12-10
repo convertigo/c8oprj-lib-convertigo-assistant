@@ -331,7 +331,7 @@ scriptContent:
                 textValue: 
                   - xmlizable: 
                     - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                    - MobileSmartSourceType: script:this.message || this.status || 'Traitement en cours.'
+                    - MobileSmartSourceType: script:this.message || this.status || '…'
               ↓Style [ngx.components.UIAttribute-1781611914254]: 
                 attrName: style
                 attrValue: 

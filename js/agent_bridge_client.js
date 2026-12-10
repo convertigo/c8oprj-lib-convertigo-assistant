@@ -6084,6 +6084,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
           msg: content,
           author: role === "user" ? "You" : "Assistant",
           time: transcriptTime(item.time),
+          // the instant itself: the panel shows it in the time zone where it runs (the engine's is UTC on a server)
+          at: Number(item.time) || 0,
           id: item.runid || i
         };
         if (role === "assistant") {
@@ -7032,6 +7034,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     if (toolName.length && !isOpaqueCallId(toolName)) {
       state.toolCalls[callId].toolName = toolName;
     }
+    // its start gives the arguments, its end often only the status: a call that writes in No Code is known from the start
+    if (namesNoCodeWriteTool(toolName) || namesNoCodeWriteTool(title) || namesNoCodeWriteTool(toolInputText(data))) {
+      state.toolCalls[callId].nocodeWrite = true;
+    }
   }
 
   function isSuccessfulToolStatus(status) {
@@ -7043,6 +7049,29 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   function isNoCodeFormMutationTool(value) {
     var normalized = trim(value).toLowerCase().replace(/[^a-z0-9]+/g, "_");
     return /(?:^|_)nocode_(?:form_(?:create|edit|update|get)|app_create)$/.test(normalized);
+  }
+  // A No Code tool that writes: a form or an app, its publication, its Baserow tables or rows, a workflow, a report.
+  // Named as the tool, or in the code of a run_typescript call (Vibe 3.2 reaches the MCP tools only from there).
+  var NOCODE_WRITE_TOOL = /(?:^|[^a-z0-9])nocode[_-](?:form[_-](?:create|edit|update|publish|version[_-]create|generate)|app[_-]create|baserow[_-](?:schema[_-]apply|rows[_-](?:create|update|upsert|delete|import))|workflow[_-](?:create|update|publish|form[_-]create)|report[_-]create)(?![a-z0-9_-])/i;
+  function namesNoCodeWriteTool(value) {
+    return value != null && NOCODE_WRITE_TOOL.test(String(value));
+  }
+  // The whole arguments of a call (toolInputPreview cuts them at 1,500 characters, a run_typescript code is longer).
+  function toolInputText(data) {
+    var candidates = [
+      data && data.update && (data.update.rawInput || data.update.raw_input),
+      data && (data.rawInput || data.raw_input),
+      data && data.item && data.item.arguments,
+      data && data.arguments,
+      data && data.input
+    ];
+    var text = "";
+    for (var i = 0; i < candidates.length; i++) {
+      var value = candidates[i];
+      if (value == null || value === "") { continue; }
+      try { text += " " + (typeof value === "string" ? value : JSON.stringify(value)); } catch (_ignoreInputText) { text += " " + String(value); }
+    }
+    return text;
   }
 
   function noCodeFormToolResult(value, depth) {
@@ -7336,6 +7365,33 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       return null;
     }
     return next.steps.slice(0);
+  }
+
+  // A turn that wrote in No Code (state.nocodeWrites, for its run only): at its end the panel reads the open app again,
+  // its publication and its tables, for the suggestions of its state. It counts the writes the form detection below
+  // misses: a run_typescript call, an answer without the form, a Baserow table, a publication.
+  function markNoCodeTurnWrite(state, event, data, type) {
+    if (!state || type !== "tool/update" || !isSuccessfulToolStatus(eventToolStatus(data))) {
+      return;
+    }
+    var callId = toolCallId(data);
+    var remembered = callId.length && state.toolCalls && state.toolCalls[callId] ? state.toolCalls[callId] : {};
+    if (remembered.nocodeWrite !== true && !namesNoCodeWriteTool(toolNameFromData(data)) &&
+      !namesNoCodeWriteTool(eventToolTitle(event, data)) && !namesNoCodeWriteTool(toolInputText(data))) {
+      return;
+    }
+    var runid = String(state.runid || "");
+    var previous = state.nocodeWrites && String(state.nocodeWrites.runid || "") === runid ? Number(state.nocodeWrites.count) || 0 : 0;
+    state.nocodeWrites = { runid: runid, count: previous + 1, at: now() };
+  }
+
+  // The No Code writes of the run the state holds now, for the page: null for another run or none.
+  function turnNoCodeWrites(state) {
+    var writes = state && state.nocodeWrites;
+    if (!writes || String(writes.runid || "") !== String(state.runid || "")) {
+      return null;
+    }
+    return { count: writes.count, at: writes.at };
   }
 
   function markSuccessfulNoCodeFormMutation(state, event, data, type) {
@@ -9997,6 +10053,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     });
     markSuccessfulNoCodeFormMutation(state, event, data, type);
     rememberNextSteps(state, event, data, type, preview);
+    markNoCodeTurnWrite(state, event, data, type);
     state.lastStatusText = label;
   }
 
@@ -11192,6 +11249,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       usage: state.usage || null,
       commands: agentCommandsFor(state),
       formMutation: state.formMutation || null,
+      nocodeWrites: turnNoCodeWrites(state),
       nocodeContext: savedNoCodeContext(state),
       sandbox: publicSessionSandbox(state.sandbox),
       setupRequired: state.setupRequired === true,
@@ -11273,6 +11331,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         progressEvents: progressShown.events,
         reasoningLive: panelLiveReasoning(state),
         formMutation: state.formMutation || null,
+        nocodeWrites: turnNoCodeWrites(state),
         setupRequired: state.setupRequired === true,
         setup: state.setupReport || null,
         warnings: panelWarnings(state, state.warnings || []),
@@ -13263,6 +13322,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       };
       state.nocodeContext = normalizeSkillProfile(state) === "nocode" ? noCodeConversationContext(state.hostFormContext) : null;
       state.formMutation = null;
+      state.nocodeWrites = null;
       state.setupRequired = false;
       state.setupReport = null;
       state.userQuestion = rawUserQuestion;
