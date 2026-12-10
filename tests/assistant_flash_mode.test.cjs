@@ -21,7 +21,7 @@ const CREATED_FALLBACK = { status: 'created', id: 'form-43', route: 'form', atte
   modelFallback: { from: 'mistral/deepseek-v4-1-flash-1017', to: 'mistral/mistral-large-4', reason: 'HTTP 403: tier_not_allowed: not available in your subscription tier' },
   usage: { model: 'mistral/mistral-large-4', requests: 2, inputTokens: 11664, cachedTokens: 10752, outputTokens: 422, cost: 0.0023, keySource: 'server' } };
 
-const SERVER = backendParts(['flashNumber', 'flashBaseTables', 'flashTableList', 'flashEntities', 'flashModelFallback', 'flashAnswer', 'flashFill', 'flashSummaryText', 'flashDataNote', 'flashSpecNote', 'flashAgentNote',
+const SERVER = backendParts(['flashNumber', 'flashBaseTables', 'flashTableList', 'flashEntities', 'flashModelFallback', 'flashAnswer', 'flashFill', 'flashSummaryFacts', 'flashSummaryText', 'flashDataNote', 'flashSpecNote', 'flashAgentNote',
   'recordFlashConversation', 'flashFormFromScope'], ['FLASH_GENERATOR_PROJECT', 'FLASH_GENERATOR_SEQUENCE', 'FLASH_TEXTS']);
 
 function server({ scope = {}, answers = [], userKeys = false, keyAnswer = { ok: true, handle: 'lib_ConvertigoAssistant.gatewayKey.abcdef0123456789' }, tokens = ['tok-1', 'tok-2'] } = {}) {
@@ -249,6 +249,8 @@ function page(language = 'fr', answers = []) {
   p.global = { currentLanguage: () => language };
   p.local = { Messages: [], AgentProvider: 'convertigo', AgentModel: 'mistral-large-4', AgentReasoningEffort: 'medium' };
   p.flashModeValue = true;
+  p.flashModeThread = p.local.Messages; // the switch holds for the conversation where it was turned on (b.62)
+  p.agentUiLanguage = () => language;
   p.calls = [];
   p.updates = [];
   p.submitted = [];
@@ -305,7 +307,8 @@ test('a created form: the card sums it up, the form opens, the recorded conversa
   await flush();
   assert.equal(p.calls.length, 2);
   assert.equal(p.calls[0].name, 'lib_ConvertigoAssistant.AgentFlashForm');
-  assert.deepEqual(p.calls[0].params, { request: 'Un questionnaire de satisfaction', userId: 'alice@example.com', reasoning: 'medium', provider: 'convertigo', model: 'mistral-large-4' });
+  assert.deepEqual(p.calls[0].params, { request: 'Un questionnaire de satisfaction', userId: 'alice@example.com', reasoning: 'medium', provider: 'convertigo', model: 'mistral-large-4', language: 'fr' },
+    'the panel language: the summary of the recorded conversation is written in it');
   assert.deepEqual(p.calls[1].params, { request: 'Un questionnaire de satisfaction', jobId: 'gen-1', userId: 'alice@example.com', provider: 'convertigo', model: 'mistral-large-4', reasoning: 'medium' });
   assert.equal(card.state, 'ready');
   assert.equal(card.title, 'Formulaire créé en 1 s', 'the badge of the card carries the bolt');
@@ -491,7 +494,7 @@ test('each answer says which path answered, where Flash is on or was used', () =
 
 test('the history marks what Flash answered', () => {
   const source = read('js/agent_bridge_client.js');
-  assert.match(source, /appendTranscript\(state, "user", request, "flash"\);\n\s*appendTranscript\(state, "assistant", summary, "flash"\);/);
+  assert.match(source, /appendTranscript\(state, "user", request, "flash"\);\n(\s*\/\/[^\n]*\n)*\s*appendTranscript\(state, "assistant", summary, "flash", flashSummaryFacts\(answer\)\);/);
   assert.match(source, /if \(source === "flash"\) \{\n\s*entry\.source = "flash";\n\s*\}/);
   assert.match(source, /if \(item\.source === "flash" \|\| \(!item\.runid && content\.indexOf\("⚡ Flash "\) === 0\)\) \{\n\s*message\.answerSource = "flash";/);
 });

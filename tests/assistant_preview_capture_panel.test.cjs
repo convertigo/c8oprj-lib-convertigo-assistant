@@ -12,7 +12,7 @@ const { ts, pageClass } = require('./helpers/assistant-source.cjs');
 const root = path.resolve(__dirname, '..');
 const pageYaml = fs.readFileSync(path.join(root, '_c8oProject/mobilePages/Page.yaml'), 'utf8');
 
-const METHODS = ['forwardAgentHostRequests', 'onPreviewCaptureResult', 'sendPreviewCaptureResult', 'offerPreviewShare', 'onPreviewShareCta',
+const METHODS = ['forwardAgentHostRequests', 'onPreviewCaptureResult', 'sendPreviewCaptureResult', 'offerPreviewShare', 'onPreviewShareCta', 'previewTurnCard', 'previewCardWaits', 'previewSharedText',
   'agentPreviewText', 'agentUiLanguage', 'feedbackCard', 'normalizeAgentHostContextValue', 'onFeedbackCta', 'agentFeedbackText', 'toolCallMedia',
   'applyAgentHostContext', 'endAgentHostTurn'];
 const pageAst = ts.createSourceFile('page.ts', pageClass(), ts.ScriptTarget.Latest, true);
