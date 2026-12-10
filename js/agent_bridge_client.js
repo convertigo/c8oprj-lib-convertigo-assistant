@@ -2063,13 +2063,13 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   }
 
   var FLASH_TEXTS = {
-    fr: { form: "le formulaire", app: "l’application", created: "⚡ Flash a créé {what} « {name} » en {seconds} s{model} : {detail}. Il est ouvert dans l’éditeur.", model: " avec {model}",
+    fr: { form: "le formulaire", app: "l’application", created: "⚡ Flash a créé {what} « {name} » en {seconds} s{model} : {detail}. {open}", open: "Il est ouvert dans l’éditeur.", openApp: "Elle est ouverte dans l’éditeur.", model: " avec {model}",
       page1: "1 page", pages: "{n} pages", field1: "1 champ", fields: "{n} champs", table1: "1 table", tables: "{n} tables", base: " dans la base no-code « {base} »" },
-    en: { form: "the form", app: "the application", created: "⚡ Flash created {what} \"{name}\" in {seconds} s{model}: {detail}. It is open in the editor.", model: " with {model}",
+    en: { form: "the form", app: "the application", created: "⚡ Flash created {what} \"{name}\" in {seconds} s{model}: {detail}. {open}", open: "It is open in the editor.", openApp: "It is open in the editor.", model: " with {model}",
       page1: "1 page", pages: "{n} pages", field1: "1 field", fields: "{n} fields", table1: "1 table", tables: "{n} tables", base: " in the no-code database \"{base}\"" },
-    es: { form: "el formulario", app: "la aplicación", created: "⚡ Flash creó {what} «{name}» en {seconds} s{model}: {detail}. Está abierto en el editor.", model: " con {model}",
+    es: { form: "el formulario", app: "la aplicación", created: "⚡ Flash creó {what} «{name}» en {seconds} s{model}: {detail}. {open}", open: "Está abierto en el editor.", openApp: "Está abierta en el editor.", model: " con {model}",
       page1: "1 página", pages: "{n} páginas", field1: "1 campo", fields: "{n} campos", table1: "1 tabla", tables: "{n} tablas", base: " en la base de datos no-code «{base}»" },
-    it: { form: "il modulo", app: "l’applicazione", created: "⚡ Flash ha creato {what} «{name}» in {seconds} s{model}: {detail}. È aperto nell’editor.", model: " con {model}",
+    it: { form: "il modulo", app: "l’applicazione", created: "⚡ Flash ha creato {what} «{name}» in {seconds} s{model}: {detail}. {open}", open: "È aperto nell’editor.", openApp: "È aperta nell’editor.", model: " con {model}",
       page1: "1 pagina", pages: "{n} pagine", field1: "1 campo", fields: "{n} campi", table1: "1 tabella", tables: "{n} tabelle", base: " nel database no-code «{base}»" }
   };
 
@@ -2099,7 +2099,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       ? count(answer.tables, "table1", "tables") + (answer.base.length ? flashFill(texts.base, { base: answer.base }) : "")
       : count(answer.fields, "field1", "fields"));
     var model = answer.modelLabel || answer.model;
-    return flashFill(texts.created, { what: texts[isApp ? "app" : "form"], name: answer.formName || answer.formId,
+    // the application is feminine in French, Italian and Spanish
+    return flashFill(texts.created, { what: texts[isApp ? "app" : "form"], open: texts[isApp ? "openApp" : "open"], name: answer.formName || answer.formId,
       seconds: Math.max(1, Math.round(answer.durationMs / 1000)), detail: detail, model: model ? flashFill(texts.model, { model: model }) : "" });
   }
 

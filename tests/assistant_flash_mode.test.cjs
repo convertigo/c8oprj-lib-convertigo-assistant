@@ -95,7 +95,7 @@ test('a data application is summed up with its tables and its base', () => {
     base: { id: 2180, name: 'Prêts de matériel' }, tables: [{ id: 5721, name: 'Prêts', created: true }], usage: {} }] });
   const out = s.run();
   assert.equal(out.route, 'app');
-  assert.equal(s.transcript[1].content, '⚡ Flash a créé l’application « Prêts » en 16 s : 5 pages, 1 table dans la base no-code « Prêts de matériel ». Il est ouvert dans l’éditeur.');
+  assert.equal(s.transcript[1].content, '⚡ Flash a créé l’application « Prêts » en 16 s : 5 pages, 1 table dans la base no-code « Prêts de matériel ». Elle est ouverte dans l’éditeur.');
   assert.match(s.saved[0].flashNote, /data application "Prêts" \(id app-7, 5 pages, 1 tables in the no-code database "Prêts de matériel"\)/);
   assert.match(s.saved[0].flashNote, /Its data is in the no-code database "Prêts de matériel" \(id 2180\), in Prêts \(table id 5721, new\); use these ids for its data, with no catalog search and no read of the empty tables before adding rows\./);
   assert.match(s.saved[0].flashNote, /Its outline \(tables, the data, inputs and buttons of each page\) is in the turn context: start from it, read with nocode-form-get only the parts you need/);

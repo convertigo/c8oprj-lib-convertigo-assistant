@@ -11488,10 +11488,10 @@ scriptContent:
         		// The summary of a Flash conversation reopened, from the facts the server kept, in the language of the panel (the same
         		// sentence as the server writes at the creation).
         		var texts: any = {
-        			fr: { form: "le formulaire", app: "l’application", created: "⚡ Flash a créé {what} « {name} » en {seconds} s{model} : {detail}. Il est ouvert dans l’éditeur.", model: " avec {model}", page1: "1 page", pages: "{n} pages", field1: "1 champ", fields: "{n} champs", table1: "1 table", tables: "{n} tables", base: " dans la base no-code « {base} »" },
-        			en: { form: "the form", app: "the application", created: "⚡ Flash created {what} \"{name}\" in {seconds} s{model}: {detail}. It is open in the editor.", model: " with {model}", page1: "1 page", pages: "{n} pages", field1: "1 field", fields: "{n} fields", table1: "1 table", tables: "{n} tables", base: " in the no-code database \"{base}\"" },
-        			es: { form: "el formulario", app: "la aplicación", created: "⚡ Flash creó {what} «{name}» en {seconds} s{model}: {detail}. Está abierto en el editor.", model: " con {model}", page1: "1 página", pages: "{n} páginas", field1: "1 campo", fields: "{n} campos", table1: "1 tabla", tables: "{n} tablas", base: " en la base de datos no-code «{base}»" },
-        			it: { form: "il modulo", app: "l’applicazione", created: "⚡ Flash ha creato {what} «{name}» in {seconds} s{model}: {detail}. È aperto nell’editor.", model: " con {model}", page1: "1 pagina", pages: "{n} pagine", field1: "1 campo", fields: "{n} campi", table1: "1 tabella", tables: "{n} tabelle", base: " nel database no-code «{base}»" }
+        			fr: { form: "le formulaire", app: "l’application", created: "⚡ Flash a créé {what} « {name} » en {seconds} s{model} : {detail}. {open}", open: "Il est ouvert dans l’éditeur.", openApp: "Elle est ouverte dans l’éditeur.", model: " avec {model}", page1: "1 page", pages: "{n} pages", field1: "1 champ", fields: "{n} champs", table1: "1 table", tables: "{n} tables", base: " dans la base no-code « {base} »" },
+        			en: { form: "the form", app: "the application", created: "⚡ Flash created {what} \"{name}\" in {seconds} s{model}: {detail}. {open}", open: "It is open in the editor.", openApp: "It is open in the editor.", model: " with {model}", page1: "1 page", pages: "{n} pages", field1: "1 field", fields: "{n} fields", table1: "1 table", tables: "{n} tables", base: " in the no-code database \"{base}\"" },
+        			es: { form: "el formulario", app: "la aplicación", created: "⚡ Flash creó {what} «{name}» en {seconds} s{model}: {detail}. {open}", open: "Está abierto en el editor.", openApp: "Está abierta en el editor.", model: " con {model}", page1: "1 página", pages: "{n} páginas", field1: "1 campo", fields: "{n} campos", table1: "1 tabla", tables: "{n} tablas", base: " en la base de datos no-code «{base}»" },
+        			it: { form: "il modulo", app: "l’applicazione", created: "⚡ Flash ha creato {what} «{name}» in {seconds} s{model}: {detail}. {open}", open: "È aperto nell’editor.", openApp: "È aperta nell’editor.", model: " con {model}", page1: "1 pagina", pages: "{n} pagine", field1: "1 campo", fields: "{n} campi", table1: "1 tabella", tables: "{n} tabelle", base: " nel database no-code «{base}»" }
         		};
         		var t: any = texts[this.agentUiLanguage ? this.agentUiLanguage() : "en"] || texts.en;
         		var fill = (text: string, values: any) => { var out = "" + text; for (var k in values) { out = out.split("{" + k + "}").join("" + values[k]); } return out; };
@@ -11499,7 +11499,7 @@ scriptContent:
         		var isApp = facts.route === "app";
         		var tables = count(facts.tables, "table1", "tables") + (("" + (facts.base || "")).length ? fill(t.base, { base: facts.base }) : "");
         		var detail = count(facts.pages, "page1", "pages") + ", " + (isApp ? tables : count(facts.fields, "field1", "fields"));
-        		return fill(t.created, { what: t[isApp ? "app" : "form"], name: facts.name || "", seconds: Math.max(1, Number(facts.seconds) || 1), detail: detail,
+        		return fill(t.created, { what: t[isApp ? "app" : "form"], open: t[isApp ? "openApp" : "open"], name: facts.name || "", seconds: Math.max(1, Number(facts.seconds) || 1), detail: detail,
         			model: ("" + (facts.model || "")).length ? fill(t.model, { model: facts.model }) : "" });
         	}
         	public flashCount(n, one, many) {
