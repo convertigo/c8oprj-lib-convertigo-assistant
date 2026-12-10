@@ -286,3 +286,6 @@ responseTimeout: 120
   comment: Selected No Code conversation context.
 ↓baserowTableName [variables.RequestableVariable-1784905625737]: 
   comment: Selected No Code conversation context.
+↓queued [variables.RequestableVariable-1797300000010]: 
+  comment: true when the prompt is the conversation's waiting messages (AgentQueueMessage), taken whole by the server.
+  description: true when the prompt is the conversation's waiting messages (AgentQueueMessage), taken whole by the server.

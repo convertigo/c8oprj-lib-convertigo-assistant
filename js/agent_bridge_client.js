@@ -10805,6 +10805,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       setup: state.setupReport || null,
       codexPrewarmStartedAt: state.codexPrewarmStartedAt || 0,
       codexPrewarmStatus: state.codexPrewarmStatus || "",
+      // the messages waiting for the end of the turn (AgentQueueMessage), shown under it by every view of the conversation
+      queuedMessages: typeof publicQueuedMessages === "function" ? publicQueuedMessages(state) : [],
       createdAt: state.createdAt,
       updatedAt: state.updatedAt
     };
@@ -12347,7 +12349,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       "currentPage", "currentApplicationId", "elementId", "elementName", "elementType",
       "parentElementId", "selectionKind", "contextTargetKind",
       "baserowWorkspaceId", "baserowWorkspaceName", "baserowDatabaseId",
-      "baserowDatabaseName", "baserowTableId", "baserowTableName"
+      "baserowDatabaseName", "baserowTableId", "baserowTableName", "queued"
     ];
     var options = {};
     for (var i = 0; i < names.length; i++) {
@@ -12474,6 +12476,230 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     };
   }
 
+  // Messages the user sends while a turn runs wait in queue.json beside the conversation (AgentQueueMessage), never in
+  // the conversation record: its readers save it all along the turn and would write an older copy over a new message.
+  // The queue changes under the send lock (send.lock), as the send that takes it does: the panel sends the whole queue as
+  // the next prompt when the turn ends (sendMessage with queued=1), and of two tabs that try, one finds it empty.
+  var QUEUED_MESSAGES_MAX = 20;
+  var QUEUED_MESSAGE_TEXT_MAX = 20000;
+  var QUEUE_LOCK_WAIT_MS = 3000;
+
+  function conversationQueueFile(state) {
+    try {
+      if (!state || !trim(state.conversationFile).length) {
+        return null;
+      }
+      var dir = new File(String(state.conversationFile)).getParentFile();
+      return dir === null ? null : new File(dir, "queue.json");
+    } catch (_ignoreQueueFile) {
+      return null;
+    }
+  }
+
+  function queuedMessageItem(item) {
+    if (!item || typeof item !== "object" || !trim(item.id).length || !trim(item.text).length) {
+      return null;
+    }
+    return {
+      id: String(item.id),
+      text: String(item.text).substring(0, QUEUED_MESSAGE_TEXT_MAX),
+      createdAt: Number(item.createdAt || 0),
+      updatedAt: Number(item.updatedAt || item.createdAt || 0)
+    };
+  }
+
+  function readQueuedMessages(state) {
+    var file = conversationQueueFile(state);
+    if (file === null || !file.exists()) {
+      return [];
+    }
+    try {
+      var parsed = JSON.parse(readTextFile(file) || "{}");
+      var items = parsed && parsed.items && typeof parsed.items.length === "number" ? parsed.items : [];
+      var out = [];
+      for (var i = 0; i < items.length && out.length < QUEUED_MESSAGES_MAX; i++) {
+        var item = queuedMessageItem(items[i]);
+        if (item !== null) {
+          out.push(item);
+        }
+      }
+      return out;
+    } catch (_ignoreQueueRead) {
+      return [];
+    }
+  }
+
+  // An empty queue removes the file; a write goes through a temporary file, so a reader never sees half of it.
+  function writeQueuedMessages(state, items) {
+    var file = conversationQueueFile(state);
+    if (file === null) {
+      throw new Error("The conversation has no folder for its queue");
+    }
+    if (!items || !items.length) {
+      if (file.exists()) {
+        file["delete"]();
+      }
+      return;
+    }
+    var temporary = new File(file.getParentFile(), "queue.json.tmp");
+    writeTextFile(temporary, JSON.stringify({ version: 1, items: items }));
+    Files.move(temporary.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+  }
+
+  // The queue as every response shows it (publicState): what the panel draws under the running turn.
+  function publicQueuedMessages(state) {
+    return readQueuedMessages(state).map(function (item) {
+      return { id: item.id, text: item.text, createdAt: item.createdAt, updatedAt: item.updatedAt };
+    });
+  }
+
+  // The send lock, waited for a short while: a send holds it from its check of a running turn to its first save.
+  function lockConversationQueue(state) {
+    var deadline = now() + QUEUE_LOCK_WAIT_MS;
+    while (true) {
+      var held = lockConversationSend(state);
+      if (held !== CONVERSATION_SEND_BUSY) {
+        return held;
+      }
+      if (now() > deadline) {
+        return CONVERSATION_SEND_BUSY;
+      }
+      Thread.sleep(25);
+    }
+  }
+
+  // Takes the whole queue for the prompt of the next turn (the caller holds the send lock): its messages in order, one
+  // paragraph each, as the user typed them.
+  function claimQueuedMessages(state) {
+    var items = readQueuedMessages(state);
+    if (!items.length) {
+      return null;
+    }
+    writeQueuedMessages(state, []);
+    return {
+      items: items,
+      text: items.map(function (item) { return String(item.text).replace(/^\s+|\s+$/g, ""); }).join("\n\n")
+    };
+  }
+
+  // A claimed queue whose prompt never reached the agent (the Bridge answered busy) goes back in front of the queue.
+  function restoreQueuedMessages(state, claimed) {
+    if (!claimed || !claimed.items || !claimed.items.length) {
+      return;
+    }
+    var held = lockConversationQueue(state);
+    try {
+      var rest = readQueuedMessages(state);
+      writeQueuedMessages(state, claimed.items.concat(rest).slice(0, QUEUED_MESSAGES_MAX));
+    } catch (_ignoreQueueRestore) {
+    } finally {
+      if (held !== CONVERSATION_SEND_BUSY) {
+        unlockConversationRead(held);
+      }
+    }
+  }
+
+  function queueResponse(state, status, extra) {
+    var response = {
+      ok: status !== "failed" && status !== "busy" && status !== "not_found",
+      status: status,
+      threadid: state ? state.threadid : "",
+      queue: state ? publicQueuedMessages(state) : []
+    };
+    for (var key in (extra || {})) {
+      if (Object.prototype.hasOwnProperty.call(extra, key)) {
+        response[key] = extra[key];
+      }
+    }
+    return response;
+  }
+
+  // AgentQueueMessage: action add (text) while a turn runs, update (id, text), remove (id) or list. An add when no turn
+  // runs answers not_running and keeps nothing: the panel sends the message as usual.
+  C8O.assistantAgentBridge.queueMessage = function (options) {
+    var refused = bridgeCallerRefusal() || noCodeAgentRefusal();
+    if (refused !== null) {
+      return refused;
+    }
+    options = withCallerUserId(optionsWithRequestFallbacks(options || {}));
+    var action = trim(options.action).toLowerCase() || "list";
+    var threadid = normalizeThreadId(options.threadid || options.conversationId);
+    var state = threadid.length ? readState(threadid) : null;
+    if (state === null && threadid.length) {
+      // another HTTP session (a reloaded page, another tab): the conversation's record, read without saving anything
+      var record = readConversationRecord(resolveWorkspaceRoot(options), normalizeUserKey(options.userId), threadid,
+        trim(options.provider).length ? normalizeProvider(options.provider) : "all");
+      var recordOptions = {};
+      for (var optionName in options) {
+        if (Object.prototype.hasOwnProperty.call(options, optionName)) {
+          recordOptions[optionName] = options[optionName];
+        }
+      }
+      recordOptions.threadid = threadid;
+      state = record ? ensureState(createState(recordOptions)) : null;
+    }
+    var callerKey = trim(options.userId).length ? normalizeUserKey(options.userId) : "";
+    if (state === null || (callerKey.length && trim(state.userKey).length && trim(state.userKey) !== callerKey)) {
+      return { ok: false, status: "not_found", threadid: threadid, queue: [], error: { code: "not_found", message: "Unknown agent conversation" } };
+    }
+    if (action === "list") {
+      return queueResponse(state, "listed");
+    }
+    var text = String(options.text || options.Question || "").replace(/^\s+|\s+$/g, "");
+    var id = trim(options.id);
+    if ((action === "add" || action === "update") && !text.length) {
+      return queueResponse(state, "failed", { error: { code: "text_required", message: "The message is empty." } });
+    }
+    if (action !== "add" && action !== "update" && action !== "remove") {
+      return queueResponse(state, "failed", { error: { code: "unknown_action", message: "Unknown queue action: " + action } });
+    }
+    var held = lockConversationQueue(state);
+    if (held === CONVERSATION_SEND_BUSY) {
+      return queueResponse(state, "busy", { error: { code: "queue_busy", message: "The conversation is being sent a message. Try again." } });
+    }
+    try {
+      var items = readQueuedMessages(state);
+      if (action === "add") {
+        // the latest saved state: the send that held the lock may have started a turn meanwhile
+        var current = held !== null ? latestSavedState(state) : state;
+        if (runningTurnOf(current) === null) {
+          return queueResponse(current, "not_running");
+        }
+        if (items.length >= QUEUED_MESSAGES_MAX) {
+          return queueResponse(current, "failed", { error: { code: "queue_full", message: "Too many messages are waiting for this turn." } });
+        }
+        var at = now();
+        var item = { id: "q-" + String(UUID.randomUUID()), text: text.substring(0, QUEUED_MESSAGE_TEXT_MAX), createdAt: at, updatedAt: at };
+        items.push(item);
+        writeQueuedMessages(current, items);
+        return queueResponse(current, "queued", { item: item, runid: current.runid || "" });
+      }
+      var index = -1;
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].id === id) {
+          index = i;
+          break;
+        }
+      }
+      if (index === -1) {
+        // already sent with a turn (or removed by another tab): the panel shows the queue as it is now
+        return queueResponse(state, "not_found");
+      }
+      if (action === "update") {
+        items[index].text = text.substring(0, QUEUED_MESSAGE_TEXT_MAX);
+        items[index].updatedAt = now();
+      } else {
+        items.splice(index, 1);
+      }
+      writeQueuedMessages(state, items);
+      return queueResponse(state, action === "update" ? "updated" : "removed");
+    } catch (queueError) {
+      return queueResponse(state, "failed", { error: { code: "queue_failed", message: String(queueError) } });
+    } finally {
+      unlockConversationRead(held);
+    }
+  };
+
   C8O.assistantAgentBridge.sendMessage = function (options) {
     var refused = bridgeCallerRefusal() || noCodeAgentRefusal();
     if (refused !== null) {
@@ -12485,7 +12711,11 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     var rawUserQuestion = trim(options.rawUserQuestion || options.userQuestion || extractUserMessage(question));
     options.Question = question;
     sendMark("nocode-context");
-    if (!rawUserQuestion.length) {
+    // The messages typed during the previous turn (queue.json), sent by the panel as this turn's prompt: the server takes
+    // them under the send lock below, whatever text the page shows.
+    var fromQueue = /^(1|true|yes)$/i.test(trim(options.queued));
+    var claimed = null;
+    if (!rawUserQuestion.length && !fromQueue) {
       return {
         ok: false,
         status: "failed",
@@ -12587,6 +12817,18 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       var convertigoRefusal = convertigoTurnRefusal(state, options);
       if (convertigoRefusal !== null) {
         return convertigoRefusal;
+      }
+      if (fromQueue) {
+        claimed = claimQueuedMessages(state);
+        if (claimed === null) {
+          // another tab sent it, or the user removed it: nothing to send
+          return { ok: false, status: "queue_empty", threadid: state.threadid, queue: [], state: publicState(state) };
+        }
+        rawUserQuestion = claimed.text;
+        options.rawUserQuestion = claimed.text;
+        options.userQuestion = claimed.text;
+        question = enrichNoCodePrompt(buildSequencePrompt(claimed.text, options), options);
+        options.Question = question;
       }
       state.status = "starting";
       state.answer = "";
@@ -12697,6 +12939,13 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       unlockConversationRead(sendLock);
     }
 
+    // A turn stopped while its prompt was being sent: messages taken from the queue stay in the conversation.
+    var cancelledSend = function () {
+      if (claimed !== null) {
+        appendTranscript(state, "user", state.userQuestion || question);
+      }
+      return cancelledRunResponse(state);
+    };
     try {
       var provider = runProvider;
       if (provider === "convertigo" && normalizeSkillProfile(state) !== "nocode" && isLocalStudio()) {
@@ -12757,7 +13006,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         state.setupReport = null;
       }
       if (cancellationRequested(state.threadid)) {
-        return cancelledRunResponse(state);
+        return cancelledSend();
       }
       if (isResidentProvider(provider) && codexViewerSessionNeedsFreshThread(options, state)) {
         clearCodexExternalSession(state);
@@ -12886,7 +13135,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
               handle: state.handle
             }, 15000);
           } catch (_ignoreCloseAfterStartCancel) {}
-          return cancelledRunResponse(state);
+          return cancelledSend();
         }
         if (provider === "codex") {
           promptPayload.codexThreadId = state.externalSessionId || "";
@@ -12901,6 +13150,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         state = JSON.parse(stateBeforeSend);
         saveState(state);
         setStateBuffer(state);
+        if (claimed !== null) {
+          restoreQueuedMessages(state, claimed);
+        }
         return turnRunningResponse(state, { runid: state.runid, status: state.status });
       }
       if (prompt.ok === false) {
@@ -12915,7 +13167,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
             handle: state.handle
           }, 15000);
         } catch (_ignoreCloseAfterPromptCancel) {}
-        return cancelledRunResponse(state);
+        return cancelledSend();
       }
 
       state.status = "in_progress";
@@ -12938,11 +13190,13 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         object: "agent.run",
         status: "queued",
         threadid: state.threadid,
+        userQuestion: claimed !== null ? claimed.text : undefined,
+        queuedSent: claimed !== null ? claimed.items.length : undefined,
         state: publicState(state)
       };
     } catch (e) {
       if (cancellationRequested(state.threadid)) {
-        return cancelledRunResponse(state);
+        return cancelledSend();
       }
       if (recoverableBridgeError(e)) {
         state.status = "in_progress";
