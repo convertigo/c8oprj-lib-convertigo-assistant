@@ -370,12 +370,14 @@ scriptContent:
         				Agent_Flash_Badge_Agent: "Tigo",
         				Agent_Flash_Badge_Title: "Answered by Flash, without an agent turn",
         				Agent_Flash_Badge_Agent_Title: "Answered by the Tigo agent",
-        				Agent_Flash_Writing: "Writing the form (Mistral Large 4{effort})…",
+        				Agent_Flash_Writing: "Writing the form ({model}{effort})…",
         				Agent_Flash_Effort: ", {effort} effort",
+        				Agent_Flash_With_Model: " with {model}",
+        				Agent_Flash_Fallback: "{from} did not answer or is not available with your key: Flash used {to}.",
         				Agent_Flash_Repairing: "Checking and repairing ({attempt}/2)…",
-        				Agent_Flash_Created: "Form created in {seconds} s",
+        				Agent_Flash_Created: "Form created in {seconds} s{model}",
         				Agent_Flash_Created_Body: "\"{name}\": {pages}, {fields}. It is open in the editor; your next messages go to Tigo to change it.",
-        				Agent_Flash_Created_App: "Application created in {seconds} s",
+        				Agent_Flash_Created_App: "Application created in {seconds} s{model}",
         				Agent_Flash_App_Body: "\"{name}\": {pages}, {tables} in the no-code database{base}. It is open in the editor; your next messages go to Tigo to change it.",
         				Agent_Flash_Declined: "Flash cannot do this alone",
         				Agent_Flash_Declined_Body: "Tigo in agent mode can take it on.",
@@ -523,12 +525,14 @@ scriptContent:
         				Agent_Flash_Badge_Agent: "Tigo",
         				Agent_Flash_Badge_Title: "Réponse de Flash, sans tour d’agent",
         				Agent_Flash_Badge_Agent_Title: "Réponse de l’agent Tigo",
-        				Agent_Flash_Writing: "Écriture du formulaire (Mistral Large 4{effort})…",
+        				Agent_Flash_Writing: "Écriture du formulaire ({model}{effort})…",
         				Agent_Flash_Effort: ", effort {effort}",
+        				Agent_Flash_With_Model: " avec {model}",
+        				Agent_Flash_Fallback: "{from} n’a pas répondu ou n’est pas accessible avec votre clé : Flash a utilisé {to}.",
         				Agent_Flash_Repairing: "Vérification et réparation automatique ({attempt}/2)…",
-        				Agent_Flash_Created: "Formulaire créé en {seconds} s",
+        				Agent_Flash_Created: "Formulaire créé en {seconds} s{model}",
         				Agent_Flash_Created_Body: "« {name} » : {pages}, {fields}. Il est ouvert dans l’éditeur ; vos prochains messages vont à Tigo pour le modifier.",
-        				Agent_Flash_Created_App: "Application créée en {seconds} s",
+        				Agent_Flash_Created_App: "Application créée en {seconds} s{model}",
         				Agent_Flash_App_Body: "« {name} » : {pages}, {tables} dans la base no-code{base}. Elle est ouverte dans l’éditeur ; vos prochains messages vont à Tigo pour la modifier.",
         				Agent_Flash_Declined: "Flash ne peut pas le faire seul",
         				Agent_Flash_Declined_Body: "Tigo en mode agent peut s’en charger.",
@@ -685,12 +689,14 @@ scriptContent:
         				Agent_Flash_Badge_Agent: "Tigo",
         				Agent_Flash_Badge_Title: "Risposta di Flash, senza turno dell’agente",
         				Agent_Flash_Badge_Agent_Title: "Risposta dell’agente Tigo",
-        				Agent_Flash_Writing: "Scrittura del modulo (Mistral Large 4{effort})…",
+        				Agent_Flash_Writing: "Scrittura del modulo ({model}{effort})…",
         				Agent_Flash_Effort: ", impegno {effort}",
+        				Agent_Flash_With_Model: " con {model}",
+        				Agent_Flash_Fallback: "{from} non ha risposto o non è disponibile con la tua chiave: Flash ha usato {to}.",
         				Agent_Flash_Repairing: "Verifica e riparazione automatica ({attempt}/2)…",
-        				Agent_Flash_Created: "Modulo creato in {seconds} s",
+        				Agent_Flash_Created: "Modulo creato in {seconds} s{model}",
         				Agent_Flash_Created_Body: "«{name}»: {pages}, {fields}. È aperto nell’editor; i prossimi messaggi vanno a Tigo per modificarlo.",
-        				Agent_Flash_Created_App: "Applicazione creata in {seconds} s",
+        				Agent_Flash_Created_App: "Applicazione creata in {seconds} s{model}",
         				Agent_Flash_App_Body: "«{name}»: {pages}, {tables} nel database no-code{base}. È aperta nell’editor; i prossimi messaggi vanno a Tigo per modificarla.",
         				Agent_Flash_Declined: "Flash non può farlo da solo",
         				Agent_Flash_Declined_Body: "Tigo in modalità agente può occuparsene.",
@@ -847,12 +853,14 @@ scriptContent:
         				Agent_Flash_Badge_Agent: "Tigo",
         				Agent_Flash_Badge_Title: "Respuesta de Flash, sin turno de agente",
         				Agent_Flash_Badge_Agent_Title: "Respuesta del agente Tigo",
-        				Agent_Flash_Writing: "Escribiendo el formulario (Mistral Large 4{effort})…",
+        				Agent_Flash_Writing: "Escribiendo el formulario ({model}{effort})…",
         				Agent_Flash_Effort: ", esfuerzo {effort}",
+        				Agent_Flash_With_Model: " con {model}",
+        				Agent_Flash_Fallback: "{from} no respondió o no está disponible con su clave: Flash usó {to}.",
         				Agent_Flash_Repairing: "Comprobación y reparación automática ({attempt}/2)…",
-        				Agent_Flash_Created: "Formulario creado en {seconds} s",
+        				Agent_Flash_Created: "Formulario creado en {seconds} s{model}",
         				Agent_Flash_Created_Body: "«{name}»: {pages}, {fields}. Está abierto en el editor; sus próximos mensajes van a Tigo para modificarlo.",
-        				Agent_Flash_Created_App: "Aplicación creada en {seconds} s",
+        				Agent_Flash_Created_App: "Aplicación creada en {seconds} s{model}",
         				Agent_Flash_App_Body: "«{name}»: {pages}, {tables} en la base de datos no-code{base}. Está abierta en el editor; sus próximos mensajes van a Tigo para modificarla.",
         				Agent_Flash_Declined: "Flash no puede hacerlo solo",
         				Agent_Flash_Declined_Body: "Tigo en modo agente puede encargarse.",
@@ -10614,7 +10622,31 @@ scriptContent:
         		var local: any = this.local || {};
         		var value = local.AgentUserReasoningPending != null && ("" + local.AgentUserReasoningPending).length ? local.AgentUserReasoningPending : local.AgentReasoningEffort;
         		value = ("" + (value == null ? "" : value)).trim().toLowerCase();
-        		return ["low", "medium", "high"].indexOf(value) >= 0 ? value : "";
+        		return ["minimal", "low", "medium", "high", "xhigh", "max"].indexOf(value) >= 0 ? value : "";
+        	}
+        	// The model and the effort Flash writes with, as lib_ConvertigoMCP nocode_form_generate chooses them (its MODELS and
+        	// DEFAULT_MODEL): the panel's model when Flash knows it, else its default; DeepSeek V4.1 Flash takes no medium effort
+        	// (high instead). The generator's answers then say the model it really used: a model the gateway refuses for the
+        	// key falls back to Mistral Large 4.
+        	public flashModelPlan(reasoning) {
+        		var known: any = { "mistral-large-4": "Mistral Large 4", "deepseek-v4-1-flash-1017": "DeepSeek V4.1 Flash" };
+        		var flashDefault = "mistral-large-4";
+        		var model = ("" + ((this.local && this.local.AgentModel) || "")).trim().toLowerCase();
+        		var alias = model.substring(model.lastIndexOf("/") + 1);
+        		if (!known[alias]) { alias = flashDefault; }
+        		var effort = "" + (reasoning || "");
+        		effort = effort === "minimal" ? "low" : (effort === "xhigh" ? "max" : effort);
+        		if (alias === "deepseek-v4-1-flash-1017" && effort === "medium") { effort = "high"; }
+        		return { label: known[alias], effort: effort };
+        	}
+        	public flashModelName(name) {
+        		var known: any = { "mistral-large-4": "Mistral Large 4", "deepseek-v4-1-flash-1017": "DeepSeek V4.1 Flash" };
+        		var text = ("" + (name || "")).trim();
+        		var alias = text.substring(text.lastIndexOf("/") + 1).toLowerCase();
+        		return known[alias] || (this.getAgentModelLabel ? this.getAgentModelLabel(alias) : alias) || alias;
+        	}
+        	public flashWritingText(label, effort) {
+        		return this.flashText("Writing", { model: label, effort: effort && ("" + effort).length && effort !== "default" ? this.flashText("Effort", { effort: effort }) : "" });
         	}
         	public flashResult(response) {
         		var r: any = response && response.result ? response.result : response;
@@ -10629,7 +10661,8 @@ scriptContent:
         		var bubble: any = { msg: request, type: "user", author: "You", time: this.flashTime(), flash: true };
         		local.Messages.push(bubble);
         		var reasoning = this.flashReasoning();
-        		var writing = this.flashText("Writing", { effort: reasoning.length ? this.flashText("Effort", { effort: reasoning }) : "" });
+        		var plan: any = this.flashModelPlan(reasoning);
+        		var writing = this.flashWritingText(plan.label, plan.effort);
         		var card: any = this.feedbackCard("flash", this.flashText("Running", { seconds: 0 }), writing, []);
         		card.state = "loading";
         		card.flash = { request: request, startedAt: Date.now(), bubble: bubble };
@@ -10654,6 +10687,11 @@ scriptContent:
         			this.c8o.callJsonObject("lib_ConvertigoAssistant.AgentFlashForm", params).async().then((response) => {
         				var r: any = this.flashResult(response);
         				if (r.status === "running" && r.jobId) {
+        					// the model the generator really writes with (a refused model fell back to Mistral Large 4)
+        					if (r.modelLabel && r.modelLabel !== plan.label) {
+        						plan = { label: "" + r.modelLabel, effort: "" + (r.reasoning || "") };
+        						writing = this.flashWritingText(plan.label, plan.effort);
+        					}
         					card.message = r.stage === "repair" ? this.flashText("Repairing", { attempt: Math.max(1, (Number(r.attempts) || 2) - 1) }) : writing;
         					this.tick();
         					step({ request: request, jobId: "" + r.jobId, userId: userId, provider: first.provider, model: first.model, reasoning: reasoning });
@@ -10685,10 +10723,13 @@ scriptContent:
         			var isApp = r.route === "app";
         			var pages = this.flashCount(r.pages, "Page1", "Pages");
         			card.state = "ready";
-        			card.title = this.flashText(isApp ? "Created_App" : "Created", { seconds: seconds });
+        			card.title = this.flashText(isApp ? "Created_App" : "Created", { seconds: seconds, model: r.modelLabel ? this.flashText("With_Model", { model: r.modelLabel }) : "" });
         			card.message = isApp
         				? this.flashText("App_Body", { name: r.formName || r.formId, pages: pages, tables: this.flashCount(r.tables, "Table1", "Tables"), base: r.base ? " « " + r.base + " »" : "" })
         				: this.flashText("Created_Body", { name: r.formName || r.formId, pages: pages, fields: this.flashCount(r.fields, "Field1", "Fields") });
+        			if (r.modelFallback && r.modelFallback.from) {
+        				card.message += " " + this.flashText("Fallback", { from: this.flashModelName(r.modelFallback.from), to: r.modelLabel || this.flashModelName(r.modelFallback.to) });
+        			}
         			card.actions = [];
         			if (r.threadid) {
         				// the conversation the server recorded: the next messages go to it, its first turn gets the note of Flash

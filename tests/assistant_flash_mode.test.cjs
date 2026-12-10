@@ -14,7 +14,14 @@ const flush = async () => { for (let i = 0; i < 6; i++) await new Promise(resolv
 
 // ---- server: AgentFlashForm ----------------------------------------------------------------------------------------
 
-const SERVER = backendParts(['flashNumber', 'flashBaseTables', 'flashTableList', 'flashAnswer', 'flashFill', 'flashSummaryText', 'flashDataNote', 'flashAgentNote',
+// What the generator answers when it names its model (MCP 0.3.0-beta.79 and later): the panel's DeepSeek refused for the key,
+// the form written by Mistral Large 4.
+const CREATED_FALLBACK = { status: 'created', id: 'form-43', route: 'form', attempts: 1, durationMs: 4200, summary: { name: 'Sondage cantine', pages: 1, fields: 5, sections: 0, language: 'fr' },
+  model: 'mistral/mistral-large-4', modelLabel: 'Mistral Large 4', reasoning: 'medium',
+  modelFallback: { from: 'mistral/deepseek-v4-1-flash-1017', to: 'mistral/mistral-large-4', reason: 'HTTP 403: tier_not_allowed: not available in your subscription tier' },
+  usage: { model: 'mistral/mistral-large-4', requests: 2, inputTokens: 11664, cachedTokens: 10752, outputTokens: 422, cost: 0.0023, keySource: 'server' } };
+
+const SERVER = backendParts(['flashNumber', 'flashBaseTables', 'flashTableList', 'flashModelFallback', 'flashAnswer', 'flashFill', 'flashSummaryText', 'flashDataNote', 'flashAgentNote',
   'recordFlashConversation', 'flashFormFromScope'], ['FLASH_GENERATOR_PROJECT', 'FLASH_GENERATOR_SEQUENCE', 'FLASH_TEXTS']);
 
 function server({ scope = {}, answers = [], userKeys = false, keyAnswer = { ok: true, handle: 'lib_ConvertigoAssistant.gatewayKey.abcdef0123456789' }, tokens = ['tok-1', 'tok-2'] } = {}) {
@@ -63,7 +70,8 @@ test('a created form: the generator with the user\'s token, then a conversation 
   const out = s.run();
   assert.equal(s.calls.length, 1);
   assert.equal(s.calls[0].project + '.' + s.calls[0].sequence, 'lib_ConvertigoMCP.nocode_form_generate');
-  assert.deepEqual(s.calls[0].vars, { token: 'tok-1', userId: 'alice@example.com', mode: 'create', __nolog: 'true', request: 'Fais un questionnaire de satisfaction', reasoning: 'medium' });
+  assert.deepEqual(s.calls[0].vars, { token: 'tok-1', userId: 'alice@example.com', mode: 'create', __nolog: 'true', request: 'Fais un questionnaire de satisfaction', reasoning: 'medium',
+    model: 'mistral-large-4' });
   assert.equal(out.status, 'created');
   assert.equal(out.formId, 'form-42');
   assert.equal(out.sections, 1);
@@ -90,6 +98,31 @@ test('a data application is summed up with its tables and its base', () => {
   assert.equal(s.transcript[1].content, '⚡ Flash a créé l’application « Prêts » en 16 s : 5 pages, 1 table dans la base no-code « Prêts de matériel ». Il est ouvert dans l’éditeur.');
   assert.match(s.saved[0].flashNote, /data application "Prêts" \(id app-7, 5 pages, 1 tables in the no-code database "Prêts de matériel"\)/);
   assert.match(s.saved[0].flashNote, /Its data is in the no-code database "Prêts de matériel" \(id 2180\), in new and empty tables: Prêts \(table id 5721\); use these ids for its data, with no catalog search and no read of the empty tables before adding rows\./);
+});
+
+test('the panel\'s model goes to the generator; the model it wrote with is answered, said and recorded', () => {
+  const s = server({ scope: { model: 'deepseek-v4-1-flash-1017', reasoning: 'medium' }, answers: [CREATED_FALLBACK] });
+  const out = s.run();
+  assert.equal(s.calls[0].vars.model, 'deepseek-v4-1-flash-1017', 'the alias the Agent Bridge shows, as the panel sends it');
+  assert.equal(s.calls[0].vars.reasoning, 'medium', 'the generator maps the effort per model');
+  assert.equal(out.model, 'mistral/mistral-large-4');
+  assert.equal(out.modelLabel, 'Mistral Large 4');
+  assert.deepEqual(out.modelFallback, CREATED_FALLBACK.modelFallback);
+  assert.equal(out.requests, 2);
+  assert.equal(s.transcript[1].content, '⚡ Flash a créé le formulaire « Sondage cantine » en 4 s avec Mistral Large 4 : 1 page, 5 champs. Il est ouvert dans l’éditeur.');
+  const flash = s.saved[0].flash;
+  assert.deepEqual(flash, { model: 'mistral/mistral-large-4', modelLabel: 'Mistral Large 4', requestedModel: 'deepseek-v4-1-flash-1017', modelFallback: CREATED_FALLBACK.modelFallback,
+    reasoning: 'medium', durationMs: 4200, requests: 2, inputTokens: 11664, cachedTokens: 10752, outputTokens: 422, costUsd: 0.0023, keySource: 'server' });
+  assert.equal(s.saved[0].created.model, 'deepseek-v4-1-flash-1017', 'the conversation goes on with the panel\'s model');
+  // a resumed call sends no model: the job keeps the one it started with
+  const resumed = server({ scope: { jobId: 'gen-1', model: 'deepseek-v4-1-flash-1017' }, answers: [CREATED] });
+  resumed.run();
+  assert.equal(resumed.calls[0].vars.model, undefined);
+  // an older generator names no model: the summary says none
+  assert.equal(server().context.flashSummaryText({ route: 'form', formName: 'S', formId: 'f', pages: 1, fields: 1, tables: 0, base: '', durationMs: 900, model: '', modelLabel: '' }, 'en'),
+    '⚡ Flash created the form "S" in 1 s: 1 page, 1 field. It is open in the editor.');
+  assert.equal(server().context.flashSummaryText({ route: 'form', formName: 'S', formId: 'f', pages: 1, fields: 1, tables: 0, base: '', durationMs: 900, modelLabel: 'DeepSeek V4.1 Flash' }, 'en'),
+    '⚡ Flash created the form "S" in 1 s with DeepSeek V4.1 Flash: 1 page, 1 field. It is open in the editor.');
 });
 
 test('the summary follows the language of the conversation', () => {
@@ -179,7 +212,7 @@ test('AgentFlashForm is a sequence of an authenticated session', () => {
 // ---- panel ---------------------------------------------------------------------------------------------------------
 
 const METHODS = ['t', 'flashText', 'flashCount', 'flashAvailable', 'flashOn', 'toggleFlash', 'flashTime', 'flashNotApplicable', 'flashSwitchClass',
-  'flashSwitchTitle', 'flashShouldHandle', 'flashInConversation', 'answerSourceShown', 'answerSourceText', 'answerSourceTitle', 'flashReasoning',
+  'flashSwitchTitle', 'flashShouldHandle', 'flashInConversation', 'answerSourceShown', 'answerSourceText', 'answerSourceTitle', 'flashReasoning', 'flashModelPlan', 'flashModelName', 'flashWritingText',
   'flashResult', 'runFlash', 'flashErrorText', 'flashDone', 'onFlashCta', 'flashConsumeNote'];
 const pageAst = ts.createSourceFile('page.ts', pageClass(), ts.ScriptTarget.Latest, true);
 const members = pageAst.statements[0].members.filter(m => m.name && METHODS.includes(m.name.getText(pageAst)));
@@ -265,6 +298,39 @@ test('a created form: the card sums it up, the form opens, the recorded conversa
   assert.equal(p.flashOn(), true);
 });
 
+test('the card names the model Flash writes with, and the one it fell back to', async () => {
+  // the panel's DeepSeek: medium is not one of its efforts, Flash writes at high
+  const p = page('fr', [
+    { status: 'running', jobId: 'gen-1', stage: 'generate', attempts: 1, model: 'mistral/mistral-large-4', modelLabel: 'Mistral Large 4', reasoning: 'medium' },
+    { status: 'created', formId: 'form-43', formName: 'Sondage cantine', pages: 1, fields: 5, route: 'form', threadid: 'conv-flash-2', model: 'mistral/mistral-large-4',
+      modelLabel: 'Mistral Large 4', modelFallback: { from: 'mistral/deepseek-v4-1-flash-1017', to: 'mistral/mistral-large-4', reason: 'HTTP 403' } }
+  ]);
+  p.local.AgentModel = 'deepseek-v4-1-flash-1017';
+  p.runFlash('Un sondage pour les parents sur la cantine');
+  const card = p.local.Messages[1];
+  assert.equal(card.message, 'Écriture du formulaire (DeepSeek V4.1 Flash, effort high)…');
+  await flush();
+  assert.equal(p.calls[0].params.model, 'deepseek-v4-1-flash-1017');
+  assert.equal(card.title, 'Formulaire créé en 1 s avec Mistral Large 4');
+  assert.equal(card.message, '« Sondage cantine » : 1 page, 5 champs. Il est ouvert dans l’éditeur ; vos prochains messages vont à Tigo pour le modifier. ' +
+    'DeepSeek V4.1 Flash n’a pas répondu ou n’est pas accessible avec votre clé : Flash a utilisé Mistral Large 4.');
+
+  // a model Flash does not know (another agent's): its default model; every effort of the panel goes to the generator
+  const other = page('en');
+  other.local.AgentModel = 'gpt-5.5';
+  other.local.AgentReasoningEffort = 'max';
+  assert.equal(other.flashReasoning(), 'max');
+  assert.deepEqual(plain(other.flashModelPlan('max')), { label: 'Mistral Large 4', effort: 'max' });
+  assert.deepEqual(plain(other.flashModelPlan('medium')), { label: 'Mistral Large 4', effort: 'medium' });
+  assert.deepEqual(plain(other.flashModelPlan('')), { label: 'Mistral Large 4', effort: '' });
+  other.local.AgentModel = 'mistral-large-4';
+  assert.deepEqual(plain(other.flashModelPlan('max')), { label: 'Mistral Large 4', effort: 'max' });
+  other.local.AgentModel = 'mistral/deepseek-v4-1-flash-1017';
+  assert.deepEqual(plain(other.flashModelPlan('max')), { label: 'DeepSeek V4.1 Flash', effort: 'max' });
+  assert.equal(other.flashWritingText('DeepSeek V4.1 Flash', ''), 'Writing the form (DeepSeek V4.1 Flash)…');
+  assert.equal(other.flashModelName('mistral/zai-glm-5-3'), 'zai-glm-5-3');
+});
+
 test('without a recorded conversation, the first agent message carries the note once', async () => {
   const p = page('en', [{ status: 'created', formId: 'app-7', formName: 'Loans', pages: 5, tables: 1, base: 'Loans', route: 'app' }]);
   p.runFlash('Equipment loans with their list');
@@ -307,7 +373,7 @@ test('a refusal of the key, of the budget or of the session is said in the user\
 });
 
 test('every text of Flash exists in the four languages of the panel', () => {
-  const keys = ['Label', 'Title', 'Running', 'Writing', 'Effort', 'Repairing', 'Created', 'Created_Body', 'Created_App', 'App_Body', 'Declined', 'Declined_Body',
+  const keys = ['Label', 'Title', 'Running', 'Writing', 'Effort', 'With_Model', 'Fallback', 'Repairing', 'Created', 'Created_Body', 'Created_App', 'App_Body', 'Declined', 'Declined_Body',
     'Failed', 'To_Agent', 'Rephrase', 'Page1', 'Pages', 'Field1', 'Fields', 'Table1', 'Tables', 'Error_Budget', 'Error_Key', 'Error_Auth',
     'Switch_Used', 'Switch_First_Only', 'Badge', 'Badge_Agent', 'Badge_Title', 'Badge_Agent_Title'];
   // every key is used by the Flash methods, and they use no other one

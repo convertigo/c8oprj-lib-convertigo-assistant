@@ -1736,6 +1736,15 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return out;
   }
 
+  // The model the generator wrote with (lib_ConvertigoMCP nocode_form_generate: the panel's model when Flash knows it,
+  // else its default; Mistral Large 4 when the gateway refused or failed on the chosen one).
+  function flashModelFallback(value) {
+    if (!value || typeof value !== "object" || !trim(value.from).length) {
+      return null;
+    }
+    return { from: trim(value.from), to: trim(value.to), reason: trim(value.reason).substring(0, 240) };
+  }
+
   function flashAnswer(payload) {
     var status = trim(payload.status) || "error";
     var summary = payload.summary || {};
@@ -1763,20 +1772,27 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       kind: trim(payload.kind),
       reason: trim(payload.reason),
       reasoning: trim(payload.reasoning),
+      model: trim(payload.model || usage.model),
+      modelLabel: trim(payload.modelLabel),
+      modelFallback: flashModelFallback(payload.modelFallback),
       costUsd: flashNumber(usage.cost),
+      requests: flashNumber(usage.requests),
+      inputTokens: flashNumber(usage.inputTokens),
+      cachedTokens: flashNumber(usage.cachedTokens),
+      outputTokens: flashNumber(usage.outputTokens),
       keySource: trim(usage.keySource),
       error: error ? { code: trim(error.code), message: trim(error.message || error) } : null
     };
   }
 
   var FLASH_TEXTS = {
-    fr: { form: "le formulaire", app: "l’application", created: "⚡ Flash a créé {what} « {name} » en {seconds} s : {detail}. Il est ouvert dans l’éditeur.",
+    fr: { form: "le formulaire", app: "l’application", created: "⚡ Flash a créé {what} « {name} » en {seconds} s{model} : {detail}. Il est ouvert dans l’éditeur.", model: " avec {model}",
       page1: "1 page", pages: "{n} pages", field1: "1 champ", fields: "{n} champs", table1: "1 table", tables: "{n} tables", base: " dans la base no-code « {base} »" },
-    en: { form: "the form", app: "the application", created: "⚡ Flash created {what} \"{name}\" in {seconds} s: {detail}. It is open in the editor.",
+    en: { form: "the form", app: "the application", created: "⚡ Flash created {what} \"{name}\" in {seconds} s{model}: {detail}. It is open in the editor.", model: " with {model}",
       page1: "1 page", pages: "{n} pages", field1: "1 field", fields: "{n} fields", table1: "1 table", tables: "{n} tables", base: " in the no-code database \"{base}\"" },
-    es: { form: "el formulario", app: "la aplicación", created: "⚡ Flash creó {what} «{name}» en {seconds} s: {detail}. Está abierto en el editor.",
+    es: { form: "el formulario", app: "la aplicación", created: "⚡ Flash creó {what} «{name}» en {seconds} s{model}: {detail}. Está abierto en el editor.", model: " con {model}",
       page1: "1 página", pages: "{n} páginas", field1: "1 campo", fields: "{n} campos", table1: "1 tabla", tables: "{n} tablas", base: " en la base de datos no-code «{base}»" },
-    it: { form: "il modulo", app: "l’applicazione", created: "⚡ Flash ha creato {what} «{name}» in {seconds} s: {detail}. È aperto nell’editor.",
+    it: { form: "il modulo", app: "l’applicazione", created: "⚡ Flash ha creato {what} «{name}» in {seconds} s{model}: {detail}. È aperto nell’editor.", model: " con {model}",
       page1: "1 pagina", pages: "{n} pagine", field1: "1 campo", fields: "{n} campi", table1: "1 tabella", tables: "{n} tabelle", base: " nel database no-code «{base}»" }
   };
 
@@ -1798,8 +1814,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     var detail = count(answer.pages, "page1", "pages") + ", " + (isApp
       ? count(answer.tables, "table1", "tables") + (answer.base.length ? flashFill(texts.base, { base: answer.base }) : "")
       : count(answer.fields, "field1", "fields"));
+    var model = answer.modelLabel || answer.model;
     return flashFill(texts.created, { what: texts[isApp ? "app" : "form"], name: answer.formName || answer.formId,
-      seconds: Math.max(1, Math.round(answer.durationMs / 1000)), detail: detail });
+      seconds: Math.max(1, Math.round(answer.durationMs / 1000)), detail: detail, model: model ? flashFill(texts.model, { model: model }) : "" });
   }
 
   // Where the data of an application Flash created lives: its database and its new tables, empty, with their ids.
@@ -1846,6 +1863,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       state.answerIsFinal = true;
       state.status = "completed";
       state.flashNote = flashAgentNote(answer, request);
+      // what Flash ran: the model it wrote with (not always the panel's), its effort, its gateway usage
+      state.flash = { model: answer.model, modelLabel: answer.modelLabel, requestedModel: trim(options.model), modelFallback: answer.modelFallback,
+        reasoning: answer.reasoning, durationMs: answer.durationMs, requests: answer.requests, inputTokens: answer.inputTokens,
+        cachedTokens: answer.cachedTokens, outputTokens: answer.outputTokens, costUsd: answer.costUsd, keySource: answer.keySource };
       state.updatedAt = now();
       appendTranscript(state, "user", request, "flash");
       appendTranscript(state, "assistant", summary, "flash");
@@ -1905,6 +1926,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         }
         if (trim(options.reasoning).length) {
           vars.reasoning = trim(options.reasoning);
+        }
+        // the panel's model: the generator writes with it when it knows it, else with its default
+        if (trim(options.model).length) {
+          vars.model = trim(options.model);
         }
         if (trim(options.baseId).length) {
           try {
@@ -5781,6 +5806,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       title: title,
       lastUserMessage: lastUserMessage,
       flashNote: String(state.flashNote || ""),
+      flash: state.flash && typeof state.flash === "object" ? state.flash : null,
       model: state.model || "",
       reasoningEffort: state.reasoningEffort || "",
       serviceTier: state.serviceTier || "",
@@ -10738,6 +10764,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       lastUserMessage: record ? String(record.lastUserMessage || "") : "",
       // what the Flash mode of the panel created, for the first agent turn of the conversation (sendMessage)
       flashNote: record ? String(record.flashNote || "") : "",
+      flash: record && record.flash && typeof record.flash === "object" ? record.flash : null,
       status: record && trim(record.status).length ? trim(record.status) : "created",
       cursor: record && record.lastCursor ? Number(record.lastCursor) : 0,
       runid: record && record.lastRunId ? String(record.lastRunId) : "",
