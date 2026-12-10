@@ -1077,6 +1077,16 @@ scriptContent:
         			this.setQuestionText(''/'' + command.name + '' '', true);
         		}
         	}
+        	// The send button stays during a turn while there is text: the message then waits for the end of the turn.
+        	canQueueQuestion() {
+        		try {
+        			var owner: any = this.owner;
+        			return this.IsProcessing === true && this.EnableChat !== false && !!owner && typeof owner.queueTigoMessage === "function"
+        				&& ('''' + this.getQuestionText()).trim().length > 0;
+        		} catch (e) {
+        			return false;
+        		}
+        	}
         	submitQuestionFromUI(event) {
         		try {
         			if (event && event.preventDefault) {
@@ -1093,7 +1103,12 @@ scriptContent:
         				this.setQuestionText('''', false);
         				return;
         			}
+        			// During a turn the message waits for its end in the page''s queue: never the answer of a card of the turn.
         			if (this.IsProcessing === true) {
+        				if (typed.length && owner && owner.queueTigoMessage && owner.queueTigoMessage(typed) === true) {
+        					this.Question = '''';
+        					this.setQuestionText('''', false);
+        				}
         				return;
         			}
         			// The previous send still uploads its files (no loading overlay any more): wait for it.
@@ -3494,7 +3509,7 @@ scriptContent:
             attrValue: 
               - xmlizable: 
                 - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                - MobileSmartSourceType: script:this.IsProcessing === true
+                - MobileSmartSourceType: script:this.IsProcessing === true && !this.canQueueQuestion()
           ↓Disabled [ngx.components.UIAttribute-1782125441590]: 
             attrName: '[disabled]'
             attrValue: 

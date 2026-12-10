@@ -1,0 +1,48 @@
+comment: Messages typed while a turn of the conversation runs (queue.json beside the conversation), sent by the panel as the next prompt when the turn ends.
+↓Run [steps.SimpleStep-1797300000001]: 
+  expression: |
+    'include("js/tigo_request_logs.js");
+    include("js/agent_bridge_client.js");
+    result = C8O.assistantAgentBridge.queueMessage({
+      threadid: typeof threadid === "undefined" ? "" : threadid,
+      action: typeof action === "undefined" ? "" : action,
+      id: typeof id === "undefined" ? "" : id,
+      text: typeof text === "undefined" ? "" : text,
+      provider: typeof provider === "undefined" ? "" : provider,
+      workspaceRoot: typeof workspaceRoot === "undefined" ? "" : workspaceRoot,
+      userId: typeof userId === "undefined" ? "" : userId
+    });'
+↓result [steps.JsonToXmlStep-1797300000002]: 
+  jsonObject: 
+    - xmlizable: 
+      - ↑classname: com.twinsoft.convertigo.beans.steps.SmartType
+      - SmartType: 
+        - ↑mode: JS
+        - →→: result
+  key: 
+    - xmlizable: 
+      - ↑classname: com.twinsoft.convertigo.beans.steps.SmartType
+      - SmartType: 
+        - ↑mode: PLAIN
+        - →→: result
+↓threadid [variables.RequestableVariable-1797300000003]: 
+  comment: Agent conversation id.
+  description: Agent conversation id.
+↓action [variables.RequestableVariable-1797300000004]: 
+  comment: add (while a turn runs), update, remove or list.
+  description: add (while a turn runs), update, remove or list.
+↓id [variables.RequestableVariable-1797300000005]: 
+  comment: Id of the waiting message to update or remove.
+  description: Id of the waiting message to update or remove.
+↓text [variables.RequestableVariable-1797300000006]: 
+  comment: Text of the message to add, or its new text.
+  description: Text of the message to add, or its new text.
+↓provider [variables.RequestableVariable-1797300000007]: 
+  comment: Agent provider. Defaults to all.
+  description: Agent provider. Defaults to all.
+↓workspaceRoot [variables.RequestableVariable-1797300000008]: 
+  comment: Optional Convertigo user workspace root. Defaults to Engine.USER_WORKSPACE_PATH.
+  description: Optional Convertigo user workspace root. Defaults to Engine.USER_WORKSPACE_PATH.
+↓userId [variables.RequestableVariable-1797300000009]: 
+  comment: Optional user id. Defaults to studio.
+  description: Optional user id. Defaults to studio.
