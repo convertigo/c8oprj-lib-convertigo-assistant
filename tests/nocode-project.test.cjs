@@ -417,3 +417,26 @@ test('the journal reads like the board: question, answer, recommended, request, 
   journal = api.journal(project);
   deq(journal.map(e => [e.kind, e.answer, e.recommended, e.current]), [['changed', 'texte libre', false, true], ['decided', 'liste fixe', true, false]]);
 });
+
+test('a file at the bounds stays readable: written under 256 KB, the oldest answered entries go first, open cards stay', () => {
+  const L = (n, c) => c.repeat(n);
+  const p = api.empty('1796944226491', T0);
+  let k = 0;
+  const id = letter => letter + (1e7 + k++).toString(36).slice(-6);
+  const requests = [];
+  for (let i = 0; i < 300; i++) requests.push({ id: id('r'), title: L(70, 'é'), status: i < 100 ? 'done' : 'in_progress', page: L(40, 'p'), note: L(100, 'n'), attachment: L(60, 'a') });
+  for (let i = 0; i < requests.length; i += 4) api.applyCall(p, { tool: 'nocode-requests-update', callId: id('c'), conversationId: L(36, 'c'), answer: { status: 'ok', requests: requests.slice(i, i + 4) } }, at(i));
+  api.applyCall(p, { tool: 'nocode-form-publish', callId: id('c'), answer: { status: 'ok', published: true, version: '12' } }, at(400));
+  for (let i = 0; i < 210; i++) {
+    const d = id('d');
+    api.applyCall(p, { tool: 'nocode-decision-ask', callId: id('c'), runId: 'r' + i, answer: { status: 'ok', id: d, question: L(140, 'q'), why: L(140, 'w'), topic: L(40, 't'), requestId: requests[150].id,
+      options: [0, 1, 2, 3].map(j => ({ label: L(79, 'l') + j, detail: L(110, 'd'), short: L(29, 's') + j, recommended: j === 0 })) } }, at(500 + i));
+    if (i < 209) api.click(p, { action: 'decide', decisionId: d, option: 1 }, at(500 + i));
+  }
+  assert.ok(api.sizeOf(p) > 256 * 1024, 'over the budget before');
+  api.fitToSize(p);
+  assert.ok(api.sizeOf(p) <= 256 * 1024, String(api.sizeOf(p)));
+  assert.equal(p.decisions.filter(d => d.state === 'open').length, 1, 'the open card stays');
+  assert.equal(p.requests.filter(r => r.status === 'in_progress').length, 200, 'requests not online stay');
+  assert.ok(api.journal(p).length > 0);
+});

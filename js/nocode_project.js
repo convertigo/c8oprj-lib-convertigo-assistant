@@ -41,7 +41,8 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     journal: 200,
     applied: 300,           // ids of the calls already applied
     pending: 10,
-    fileBytes: 512 * 1024,
+    fileBytes: 1024 * 1024, // read at most
+    writeBytes: 256 * 1024, // written at most: the oldest answered entries go first (fitToSize)
     context: 2000
   };
   // The single-use pass of a go (asked 10/12, not wired yet): kept on the go, ready for the MCP to check before a
@@ -386,6 +387,54 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     return project;
   }
 
+  // The size of a written file (UTF-8 bytes of its compact JSON) stays under maxBytes: the oldest answered decision,
+  // validation or publication goes first, then the oldest request already online (counted in archivedDone). Open cards
+  // and requests not yet online always stay.
+  function utf8Length(text) {
+    var n = 0;
+    for (var i = 0; i < text.length; i++) {
+      var c = text.charCodeAt(i);
+      n += c < 0x80 ? 1 : c < 0x800 ? 2 : (c >= 0xd800 && c <= 0xdbff) ? (i++, 4) : 3;
+    }
+    return n;
+  }
+  api.sizeOf = function (project) {
+    return utf8Length(JSON.stringify(project));
+  };
+
+  api.fitToSize = function (project, maxBytes) {
+    var max = maxBytes || api.LIMITS.writeBytes;
+    var answeredStates = { decisions: ["open", "put_off"], validations: ["open"], publishes: ["asked", "go"] };
+    var guard = 0;
+    while (api.sizeOf(project) > max && guard++ < 2000) {
+      var oldest = null;
+      ["decisions", "validations", "publishes"].forEach(function (key) {
+        for (var i = 0; i < project[key].length; i++) {
+          var e = project[key][i];
+          if (answeredStates[key].indexOf(e.state) < 0) {
+            var at = str(e.answeredAt || e.publishedAt || e.askedAt);
+            if (!oldest || at < oldest.at) { oldest = { key: key, index: i, at: at }; }
+            break;
+          }
+        }
+      });
+      if (oldest) {
+        project[oldest.key].splice(oldest.index, 1);
+        continue;
+      }
+      var online = -1;
+      for (var r = 0; r < project.requests.length; r++) {
+        if (project.requests[r].status === "done" && project.requests[r].publishedIn) { online = r; break; }
+      }
+      if (online < 0) {
+        break;
+      }
+      project.requests.splice(online, 1);
+      project.archivedDone++;
+    }
+    return project;
+  };
+
   // ---------------------------------------------------------------------------------------------------------------
   // The calls of a turn. call: {tool, callId, runId, conversationId, answer} where answer is what the MCP answered
   // (the cleaned result, an object or its JSON text). A call already applied, a failed call or a tool of another kind
@@ -442,6 +491,10 @@ C8O.nocodeProject = C8O.nocodeProject || {};
         cleaned.publishedIn = existing.publishedIn;
         project.requests[project.requests.indexOf(existing)] = cleaned;
       } else {
+        // a list holds 300 requests at most: a new one beyond is not kept (the agent still has it in its turn)
+        if (project.requests.length >= api.LIMITS.requests) {
+          return;
+        }
         cleaned.createdAt = at;
         if (trim(call.conversationId).length) { cleaned.conversationId = line(call.conversationId, 120); }
         project.requests.push(cleaned);
@@ -1071,7 +1124,8 @@ C8O.nocodeProject = C8O.nocodeProject || {};
         var answer = fn(project);
         var after = JSON.stringify(project);
         if (after !== before) {
-          writeAtomic(new File(dir, "project.json"), JSON.stringify(project, null, 1));
+          api.fitToSize(project);
+          writeAtomic(new File(dir, "project.json"), JSON.stringify(project));
         }
         return answer;
       });
