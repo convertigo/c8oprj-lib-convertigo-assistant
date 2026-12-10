@@ -40,7 +40,7 @@ test('default manifest alias and offline fallback pin the reviewed stable bundle
   assert.equal(preview.channel, 'preview');
   assert.deepEqual(JSON.parse(JSON.stringify(fixture().page.getEmbeddedAgentStackRelease())), stable);
   assert.deepEqual(stable.projects.map(p => p.version), ['0.2.29', '0.4.31', '1.5.9']);
-  assert.deepEqual(preview.projects.map(p => p.version), ['0.3.0-beta.77', '0.5.0-beta.44', '1.6.0-beta.57']);
+  assert.deepEqual(preview.projects.map(p => p.version), ['0.3.0-beta.79', '0.5.0-beta.46', '1.6.0-beta.59']);
   for (const manifest of [stable, preview]) {
     assert.equal(new Set(manifest.projects.map(p => p.name)).size, 3);
     for (const project of manifest.projects) {
