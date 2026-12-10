@@ -1313,7 +1313,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     if (!id.length || type === "folder" || type === "c8oforms_folder" || id.indexOf("folder_") === 0) {
       return null;
     }
-    return {
+    var summary = {
       id: id,
       name: name.length ? name : id,
       revision: trim(source._rev || source.rev || value._rev || value.rev),
@@ -1321,6 +1321,64 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       folder: trim(source.folder || value.folder),
       updatedAt: source.updatedAt || source.lastUpdate || value.updatedAt || value.lastUpdate || null
     };
+    // The list views of the No Code home give the publication of each draft (APIV2_getDocument does not).
+    var publication = noCodeFormPublication(source);
+    if (publication.status !== "unknown") {
+      summary.publication = publication;
+    }
+    return summary;
+  }
+
+  // The publication of the open draft as the search view of the No Code home gives it (formsV2/search, the view of
+  // nocode-form-list, which also finds a form in a folder): one search by name, the form matched by its id.
+  var NOCODE_HOME_FILTERS = { hide_apps_i_created: false, hide_folders: false, show_all_apps: false, my_collaborations: false };
+
+  function searchNoCodeFormPublication(formId, name) {
+    formId = trim(formId);
+    if (!formId.length) {
+      return null;
+    }
+    var response = callLocalSequence("C8Oforms", "APIV2_ExecuteView", {
+      target: "formsV2/search",
+      acl: "true",
+      dynamicParams: JSON.stringify({
+        query: trim(name),
+        tag: [],
+        subTag: [],
+        filters: NOCODE_HOME_FILTERS,
+        pagination: { pageSize: 20, pageToken: null, withTotal: false }
+      })
+    });
+    var docs = catalogArray(findCatalogValue(sequencePayload(response), ["docs"], 0));
+    for (var i = 0; i < docs.length; i++) {
+      var form = normalizeNoCodeFormSummary(docs[i]);
+      if (form && form.id === formId) {
+        return form.publication || null;
+      }
+    }
+    return null;
+  }
+
+  // The publication of the selected form: from the document if it ever carries it, else from the list the catalog
+  // already read, else from one search of the home (a form in a folder is not in the list of the root).
+  function noCodeSelectedFormPublication(form, forms) {
+    if (!form || !form.id) {
+      return null;
+    }
+    if (form.publication && form.publication.status && form.publication.status !== "unknown") {
+      return form.publication;
+    }
+    var list = forms || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].id === form.id && list[i].publication) {
+        return list[i].publication;
+      }
+    }
+    try {
+      return searchNoCodeFormPublication(form.id, form.name);
+    } catch (_ignoreSearch) {
+      return null;
+    }
   }
 
   function listNoCodeForms(options) {
@@ -1662,6 +1720,11 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     }
     try {
       details = loadNoCodeFormDetails(options.formId);
+      // the suggestions of the state of the application read it: once per opening or revision of the form, never per turn
+      var publication = noCodeSelectedFormPublication(details.form, forms);
+      if (details.form && publication) {
+        details.form.publication = publication;
+      }
     } catch (formDetailsError) {
       errors.push({
         scope: "form",

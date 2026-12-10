@@ -1194,13 +1194,21 @@ The thread follows the rules of Vibe's terminal UI (Apache-2.0; rules rewritten,
   popover of the ring names the plan of the last turn and the sandbox (`getAgentStatusForQuota`), and its Details
   button (`StatusDetails`) opens the dock drawer (plan, context and its compaction, sandbox).
 - In No Code the provider label leaves the control row; the usage popover names the provider.
+- One control row down to a panel of about 360 px (`TigoComposerNarrowStyle`, b.60): under 560 px the mode chips
+  are icons (their title says which) and the selects and buttons are tighter; under 430 px the reasoning effort and the
+  voice input leave the row for the top of the + menu (`NarrowControls`, same `ReasoningChange` and `requestVoice`),
+  and the model select takes the room left. The No Code panel is `clamp(380px, 34vw, 560px)` wide, full width on a
+  phone.
 - Suggestions of the state of the open No Code application come before the pinned prompts
   (`getNoCodeStateSuggestions`, at most three): describe an empty application, create its database when no table is
   bound, publish it (never published, or changed since a version), check it (validation and preview, no change). Each
   carries `why`; the footer shows them as rows above the chips of the pinned prompts, and counts them on the Prompts
   toggle while the row is folded in a started conversation. A click puts the text in the composer, never sends it.
 - They read `selectedForm` of the No Code context catalog: `publication` (never, published, changed, version),
-  `pageCount`, `elementCount` and `tableCount` (`loadNoCodeFormDetails`). The catalog is read again 4 s after the agent
+  `pageCount`, `elementCount` and `tableCount` (`loadNoCodeFormDetails`). `APIV2_getDocument` carries no publication
+  (C8Oforms 2.4.0-beta20 included): it comes from the list views of the No Code home, `formsV2/out_folder` that the
+  catalog reads anyway, else one `formsV2/search` by name (the view of nocode-form-list, forms in folders included),
+  once per catalog read, never per turn (`noCodeSelectedFormPublication`). The catalog is read again 4 s after the agent
   last changed the form of the panel (`scheduleNoCodeStateRefresh`, from `notifyC8OformsFormUpdated`).
 - Cover with `node --test tests/assistant_panel_bottom.test.cjs`.
 

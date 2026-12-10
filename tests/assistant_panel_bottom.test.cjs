@@ -270,3 +270,74 @@ test('the catalog of the open form gives its publication and how many pages, fie
   assert.deepEqual(plain(sandbox.publication({})), { status: 'unknown', version: '' });
   assert.deepEqual(plain(sandbox.load('')), { form: null, pages: [], elements: [] });
 });
+
+// b.60: APIV2_getDocument carries no publication (C8Oforms 2.4.0-beta20 included); the list views of the home do
+// (formsV2/out_folder, read by the catalog anyway, and formsV2/search, the view of nocode-form-list).
+test('the publication of the open form comes from the list of the catalog, else from one search of the home', () => {
+  const calls = [];
+  let searchDocs = [];
+  const sandbox = {
+    trim: (v) => String(v ?? '').trim(),
+    sequencePayload: (r) => r,
+    findCatalogValue: (payload, keys) => payload[keys[0]],
+    callLocalSequence: (project, sequence, vars) => { calls.push({ project, sequence, target: vars.target, params: JSON.parse(vars.dynamicParams) }); return { docs: searchDocs }; },
+    log: { warn() {} }
+  };
+  vm.runInNewContext(backendParts(['normalizeNoCodeFormSummary', 'noCodeFormPublication', 'searchNoCodeFormPublication', 'noCodeSelectedFormPublication', 'catalogArray'], ['NOCODE_HOME_FILTERS']) +
+    '\nthis.summary = normalizeNoCodeFormSummary; this.selected = noCodeSelectedFormPublication;', sandbox);
+  // a row of the list views keeps the publication of the draft
+  const listed = plain(sandbox.summary({ doc: { _id: 'f1', name: 'Registre', publication: { status: 'changed', version: '1', pwa: 'pwas/published_f1/index.html' } } }));
+  assert.deepEqual(listed.publication, { status: 'changed', version: '1' });
+  assert.equal(plain(sandbox.summary({ doc: { _id: 'f2', name: 'Suivi' } })).publication, undefined);
+  // the list the catalog already read: no call
+  assert.deepEqual(plain(sandbox.selected({ id: 'f1', name: 'Registre', publication: { status: 'unknown', version: '' } }, [listed])), { status: 'changed', version: '1' });
+  assert.equal(calls.length, 0);
+  // a form in a folder: one search of the home by its name, matched by its id
+  searchDocs = [{ doc: { _id: 'f9', name: 'Suivi bis', publication: { status: 'never' } } }, { doc: { _id: 'f3', name: 'Suivi', publication: { status: 'never' } } }];
+  assert.deepEqual(plain(sandbox.selected({ id: 'f3', name: 'Suivi' }, [listed])), { status: 'never', version: '' });
+  assert.deepEqual(calls.map((c) => [c.project, c.sequence, c.target, c.params.query, c.params.filters.show_all_apps]), [['C8Oforms', 'APIV2_ExecuteView', 'formsV2/search', 'Suivi', false]]);
+  // not found, or no form: nothing
+  searchDocs = [];
+  assert.equal(sandbox.selected({ id: 'f4', name: 'Autre' }, []), null);
+  assert.equal(sandbox.selected(null, [listed]), null);
+  // the catalog passes it to the panel with the details of the form
+  const client = read('js/agent_bridge_client.js');
+  assert.match(client, /details = loadNoCodeFormDetails\(options\.formId\);\n[^\n]*\n\s*var publication = noCodeSelectedFormPublication\(details\.form, forms\);\n\s*if \(details\.form && publication\) \{\n\s*details\.form\.publication = publication;/);
+});
+
+// b.60: one control row in the No Code panel (about 490 px) and down to about 360 px; under 430 px the reasoning effort
+// and the voice input leave the row for the top of the + menu, with the same events.
+test('the narrow composer: icon chips under 560 px, effort and voice in the + menu under 430 px', () => {
+  const f = subject('class Footer {' + footerScript.slice(footerScript.indexOf('/*Begin_c8o_CompFunction*/')) + '}',
+    ['pickReasoningFromMenu', 'voiceInMenuShown', 'voiceFromMenu', 'panelBottomText']);
+  const emitted = [], voices = [];
+  Object.assign(f, { tick() {}, ReasoningChange: { emit: (v) => emitted.push(v) }, requestVoice: (e) => voices.push(e), showAddMenu: true,
+    SpeechRecognitionAvailable: true, shouldHideVoiceInput: () => false, ResourceLanguage: 'fr' });
+  f.pickReasoningFromMenu({ id: 'high', label: 'High' });
+  f.pickReasoningFromMenu('low');
+  f.pickReasoningFromMenu({ label: 'none' });
+  assert.deepEqual(emitted, ['high', 'low'], 'the same event as the select of the row');
+  assert.equal(f.showAddMenu, false, 'the menu closes');
+  assert.equal(f.voiceInMenuShown(), true);
+  f.showAddMenu = true;
+  f.voiceFromMenu('click');
+  assert.deepEqual(voices, ['click']);
+  assert.equal(f.showAddMenu, false);
+  f.shouldHideVoiceInput = () => true;
+  assert.equal(f.voiceInMenuShown(), false, 'hidden where the row hides it');
+  f.SpeechRecognitionAvailable = false;
+  f.shouldHideVoiceInput = () => false;
+  assert.equal(f.voiceInMenuShown(), false);
+  assert.equal(f.panelBottomText('voice'), 'Dicter');
+  f.ResourceLanguage = 'it';
+  assert.equal(f.panelBottomText('voice'), 'Detta');
+  // at the top of the + menu (the end of the menu can be below a phone screen)
+  const menu = footerYaml.slice(footerYaml.indexOf('↓AddMenu ['), footerYaml.indexOf('↓DropPasteNote ['));
+  assert.ok(menu.indexOf('↓NarrowControls [') > 0 && menu.indexOf('↓NarrowControls [') < menu.indexOf('↓Title [ngx.components.UIDynamicElement-1782131786783]'));
+  assert.match(menu, /\(click\)="pickReasoningFromMenu\(level\)"/);
+  assert.match(menu, /\(click\)="voiceFromMenu\(\$event\)"/);
+  const css = footerYaml.slice(footerYaml.indexOf('↓TigoComposerNarrowStyle ['), footerYaml.indexOf('↓TigoAddMenuStyle ['));
+  assert.match(css, /@media \(max-width: 560px\) \{[\s\S]*\.tigo-mode-chip span \{ display: none; \}[\s\S]*\.agent-quota-trigger \{ flex: 0 0 32px !important;/);
+  assert.match(css, /@media \(max-width: 430px\) \{[\s\S]*\.agent-prompt-reasoning-select,\n\s*:host-context\(ion-footer\.agent-footer-codex\) \.codex-prompt-mic \{ display: none !important; \}[\s\S]*\.agent-prompt-controls \{ flex-wrap: nowrap; \}[\s\S]*max-width: calc\(100vw - 222px\)[\s\S]*\.tigo-add-narrow \{ display: block; \}/);
+  assert.ok(footerYaml.indexOf('↓TigoComposerNarrowStyle [') > footerYaml.indexOf('↓TigoBudgetPercentStyle ['), 'after the 38 px of the ring');
+});

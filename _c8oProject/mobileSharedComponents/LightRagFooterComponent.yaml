@@ -1446,12 +1446,28 @@ scriptContent:
                 const count = this.contextSuggestions().length;
                 return count && this.ConversationStarted === true && this.resourceTab !== "prompts" ? "" + count : null;
             }
+            // Under 430 px the effort select and the voice button leave the control row for the + menu (CSS decides which
+            // one shows): the menu emits the same events as the row.
+            public pickReasoningFromMenu(level: any) {
+                const id = level && typeof level === "object" ? level.id : level;
+                if (id == null || id === "") { return; }
+                try { this.ReasoningChange.emit(id); } catch (e) {}
+                this["showAddMenu"] = false;
+                this.tick();
+            }
+            public voiceInMenuShown() {
+                try { return this.SpeechRecognitionAvailable === true && !(this.shouldHideVoiceInput && this.shouldHideVoiceInput()); } catch (e) { return false; }
+            }
+            public voiceFromMenu(event: any) {
+                this["showAddMenu"] = false;
+                this.requestVoice(event);
+            }
             public panelBottomText(key: string) {
                 const texts: any = {
-                    fr: { confirmChip: "Confirmer", mode: "Mode", modeHint: "/confirmer" },
-                    en: { confirmChip: "Confirm", mode: "Mode", modeHint: "/confirm" },
-                    it: { confirmChip: "Conferma", mode: "Modalità", modeHint: "/confirm" },
-                    es: { confirmChip: "Confirmar", mode: "Modo", modeHint: "/confirm" }
+                    fr: { confirmChip: "Confirmer", mode: "Mode", modeHint: "/confirmer", voice: "Dicter" },
+                    en: { confirmChip: "Confirm", mode: "Mode", modeHint: "/confirm", voice: "Dictate" },
+                    it: { confirmChip: "Conferma", mode: "Modalità", modeHint: "/confirm", voice: "Detta" },
+                    es: { confirmChip: "Confirmar", mode: "Modo", modeHint: "/confirm", voice: "Dictar" }
                 };
                 const ownerLanguage = this.owner?.global?.currentLanguage;
                 const language = this.ResourceLanguage || (typeof ownerLanguage === "function" ? ownerLanguage() : (ownerLanguage || "en"));
@@ -1960,6 +1976,9 @@ scriptContent:
           - xmlizable: 
             - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
             - MobileSmartSourceType: script:this['showAddMenu'] !== true
+      ↓NarrowControls [ngx.components.UICustom-1797510000001]: 
+        comment: 'Under 430 px the reasoning effort and the voice input leave the control row: they show here, with the same events.'
+        htmlTemplate: '<div class="tigo-add-narrow"><ng-container *ngIf="AgentReasoningLevels?.length"><p class="codex-add-title">{{t(''Agent_Reasoning_Label'', ''Raisonnement'')}}</p><div class="tigo-add-reasoning" role="radiogroup" [attr.aria-label]="t(''Agent_Reasoning_Label'', ''Raisonnement'')"><button *ngFor="let level of AgentReasoningLevels" type="button" role="radio" class="tigo-add-reasoning-option" [class.is-on]="level?.id === AgentReasoningEffort" [attr.aria-checked]="level?.id === AgentReasoningEffort ? ''true'' : ''false''" (click)="pickReasoningFromMenu(level)">{{level?.label || level?.id}}</button></div></ng-container><button *ngIf="voiceInMenuShown()" type="button" class="tigo-add-voice" [disabled]="EnableChat === false || IsProcessing === true" (click)="voiceFromMenu($event)"><ion-icon name="mic-outline" aria-hidden="true"></ion-icon><span>{{panelBottomText(''voice'')}}</span></button></div>'
       ↓Title [ngx.components.UIDynamicElement-1782131786783]: 
         beanData: '{"ionBean":"Paragraph"}'
         tagName: p
@@ -5125,6 +5144,48 @@ scriptContent:
             flex-wrap: wrap;
             row-gap: 4px;
           }
+          '
+↓TigoComposerNarrowStyle [ngx.components.UIStyle-1797510000002]: 
+  comment: 'b.60: one control row down to about 360 px; under 430 px the effort and the voice input are in the + menu.'
+  styleContent: 
+    - xmlizable: 
+      - ↑classname: com.twinsoft.convertigo.beans.common.FormatedContent
+      - com.twinsoft.convertigo.beans.common.FormatedContent: 
+        →: |
+          '/* b.60: one control row in the No Code panel (about 490 px) and down to about 360 px, Studio included. */
+          /* Under 560 px: icon-only mode chips (their title and label say which), tighter selects and buttons. */
+          @media (max-width: 560px) {
+            :host-context(ion-footer.agent-footer-codex) .agent-prompt-controls { column-gap: 4px; }
+            :host-context(ion-footer.agent-footer-codex) .tigo-mode-chip { width: 28px; min-width: 28px; padding: 0; justify-content: center; }
+            :host-context(ion-footer.agent-footer-codex) .tigo-mode-chip span { display: none; }
+            :host-context(ion-footer.agent-footer-codex) .agent-prompt-select { font-size: 12.5px; }
+            :host-context(ion-footer.agent-footer-codex) .agent-prompt-model-select { max-width: 112px; }
+            :host-context(ion-footer.agent-footer-codex) .agent-prompt-reasoning-select { max-width: 72px; }
+            :host-context(ion-footer.agent-footer-codex) .codex-prompt-icon-btn,
+            :host-context(ion-footer.agent-footer-codex) .codex-prompt-send-btn { width: 32px; min-width: 32px; height: 32px; min-height: 32px; }
+            :host-context(ion-footer.agent-footer-codex) .agent-quota-trigger { flex: 0 0 32px !important; width: 32px !important; min-width: 32px; height: 32px; }
+            :host-context(ion-footer.agent-footer-codex) .agent-quota-gauge { width: 28px; height: 28px; }
+          }
+          /* Under 430 px: the effort and the voice input go to the + menu, the model takes the room left. */
+          .tigo-add-narrow { display: none; }
+          @media (max-width: 430px) {
+            :host-context(ion-footer.agent-footer-codex) .agent-prompt-reasoning-select,
+            :host-context(ion-footer.agent-footer-codex) .codex-prompt-mic { display: none !important; }
+            :host-context(ion-footer.agent-footer-codex) .agent-prompt-controls { flex-wrap: nowrap; }
+            :host-context(ion-footer.agent-footer-codex) .agent-prompt-controls-left { flex: 0 0 auto; }
+            :host-context(ion-footer.agent-footer-codex) .agent-prompt-controls-right { flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; justify-content: flex-end; }
+            :host-context(ion-footer.agent-footer-codex) .agent-prompt-model-select { max-width: calc(100vw - 222px); min-width: 0; flex: 0 1 auto; }
+            .tigo-add-narrow { display: block; }
+          }
+          .tigo-add-reasoning { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 6px; }
+          .tigo-add-narrow { padding-bottom: 6px; margin-bottom: 4px; border-bottom: 1px solid color-mix(in srgb, var(--ion-text-color) 10%, transparent); }
+          .tigo-add-reasoning-option { height: 28px; padding: 0 10px; border: 1px solid var(--modern-border); border-radius: 8px; background: transparent; color: var(--ion-text-color); font: inherit; font-size: 12.5px; cursor: pointer; }
+          .tigo-add-reasoning-option.is-on { color: var(--ion-color-primary, #0891b2); border-color: color-mix(in srgb, var(--ion-color-primary, #0891b2) 50%, transparent); background: color-mix(in srgb, var(--ion-color-primary, #0891b2) 10%, transparent); font-weight: 600; }
+          .tigo-add-voice { display: flex; align-items: center; gap: 9px; width: 100%; margin: 0 0 4px; padding: 7px 9px; border: 0; border-radius: 10px; background: transparent; color: var(--ion-text-color); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+          .tigo-add-voice:hover { background: color-mix(in srgb, var(--ion-text-color) 6%, transparent); }
+          .tigo-add-voice[disabled] { opacity: .5; cursor: default; }
+          .tigo-add-voice ion-icon { width: 16px; height: 16px; }
+          .tigo-add-reasoning-option:focus-visible, .tigo-add-voice:focus-visible { outline: 2px solid var(--ion-color-primary, #0891b2); outline-offset: 1px; }
           '
 ↓TigoAddMenuStyle [ngx.components.UIStyle-1795591943633]: 
   comment: One + menu; next to it only the open part of the library stays (lot 3b).
