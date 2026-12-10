@@ -4738,18 +4738,105 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   // A No Code conversation's Vibe took 11 s to start, process and session, before its first answer (test-nocode).
   // Opening the panel (not a panel that opens again the conversation of a reloaded No Code Studio, restoreConversation)
   // starts one in the background for the user's next conversation, whose first message takes it
-  // (takePrewarmedConversation) and starts the next one. Nothing of that conversation is saved before its first message; the Bridge stops its
-  // process after 3 min idle without one, keeps one prewarm per user, and restarts it on that message if the start
-  // asks for another configuration.
+  // (takePrewarmedConversation) and starts the next one. Nothing of that conversation is saved before its first message.
+  // The Bridge keeps that spare process idle without its first message for agentbridge.vibe.prewarm_ttl_seconds (30 min
+  // by default; it was 3 min), one per user, and restarts it on that message if the start asks for another
+  // configuration. The record of the spare lives in the server store under its user and agent (the Bridge keeps one per
+  // user too), so that a new HTTP session of the user still finds it: on test-nocode a C8Oforms session ends after 60 s
+  // idle, and in a month 10 of the 25 new conversations that paid a 15-20 s start had a live prewarm nobody took. A
+  // server without that store keeps it in the HTTP session, as before.
   var PREWARM_SESSION_KEY = "lib_ConvertigoAssistant.prewarmedConversation";
+  var PREWARM_STORE_KEY = "lib_ConvertigoAssistant.prewarmedConversations.v1";
+  // a panel opening again within this time reuses the record without a call to the Bridge
   var PREWARM_REUSE_MS = 150000;
-  var PREWARM_TAKE_MS = 180000;
+  // the Bridge's prewarm time (its global symbol and default): a record older than this names a stopped process
+  var PREWARM_TTL_SYMBOL = "agentbridge.vibe.prewarm_ttl_seconds";
+  var PREWARM_TTL_SECONDS = 1800;
 
-  function readPrewarm() {
+  function prewarmTtlMs() {
+    var value = serverSymbolValue(PREWARM_TTL_SYMBOL);
+    return (/^\d+$/.test(value) ? Math.min(86400, Math.max(60, Number(value))) : PREWARM_TTL_SECONDS) * 1000;
+  }
+
+  // the server-wide map of the spare records (user|agent -> JSON text), or null without a server store
+  function prewarmStore() {
+    try {
+      var storage = sharedStorage();
+      if (storage === null || !storage.get) {
+        return null;
+      }
+      var store = storage.get(PREWARM_STORE_KEY);
+      if (store === null || typeof store === "undefined" || typeof store.putIfAbsent !== "function") {
+        store = new java.util.concurrent.ConcurrentHashMap();
+        if (storage.set) {
+          storage.set(PREWARM_STORE_KEY, store);
+        } else {
+          storage.put(PREWARM_STORE_KEY, store);
+        }
+      }
+      return store;
+    } catch (_ignorePrewarmStore) {
+      return null;
+    }
+  }
+
+  function prewarmStoreKey(userKey, provider) {
+    return String(userKey) + "|" + String(provider);
+  }
+
+  function parsePrewarm(text) {
+    try {
+      return text === null || typeof text === "undefined" ? null : JSON.parse(String(text));
+    } catch (_ignoreParsePrewarm) {
+      return null;
+    }
+  }
+
+  // {record, text} of the user's spare for this agent, or null
+  function readPrewarm(userKey, provider) {
+    var store = prewarmStore();
+    var text = null;
+    if (store !== null) {
+      text = store.get(prewarmStoreKey(userKey, provider));
+    } else {
+      try {
+        text = context && context.httpSession ? context.httpSession.getAttribute(PREWARM_SESSION_KEY) : null;
+      } catch (_ignoreReadPrewarm) {
+        text = null;
+      }
+    }
+    var record = parsePrewarm(text);
+    return record === null ? null : { record: record, text: String(text) };
+  }
+
+  // Records the spare. `previous` (the {record, text} read before) makes it a replacement of that exact record: when
+  // another request took it meanwhile (its conversation started), nothing is written back, or a later new conversation
+  // would take the id of a started one.
+  function writePrewarm(record, previous) {
+    var text = JSON.stringify(record);
+    var store = prewarmStore();
+    if (store !== null) {
+      var key = prewarmStoreKey(record.userKey, record.provider);
+      return previous ? store.replace(key, previous.text, text) === true : (store.put(key, text), true);
+    }
+    if (!context || !context.httpSession) {
+      return false;
+    }
+    context.httpSession.setAttribute(PREWARM_SESSION_KEY, text);
+    return true;
+  }
+
+  // removes and returns the user's spare record for this agent: one request only gets it
+  function removePrewarm(userKey, provider) {
+    var store = prewarmStore();
+    if (store !== null) {
+      return parsePrewarm(store.remove(prewarmStoreKey(userKey, provider)));
+    }
     try {
       var text = context && context.httpSession ? context.httpSession.getAttribute(PREWARM_SESSION_KEY) : null;
-      return text === null || typeof text === "undefined" ? null : JSON.parse(String(text));
-    } catch (_ignoreReadPrewarm) {
+      context.httpSession.removeAttribute(PREWARM_SESSION_KEY);
+      return parsePrewarm(text);
+    } catch (_ignoreTakePrewarm) {
       return null;
     }
   }
@@ -4762,10 +4849,15 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         return null;
       }
       provider = normalizeProvider(provider);
-      var current = readPrewarm();
-      if (current !== null && current.provider === provider && now() - Number(current.at || 0) < PREWARM_REUSE_MS) {
-        return current;
+      var userKey = normalizeUserKey(options.userId);
+      var current = readPrewarm(userKey, provider);
+      var age = current === null ? -1 : now() - Number(current.record.at || 0);
+      if (current !== null && age >= 0 && age < PREWARM_REUSE_MS) {
+        return current.record;
       }
+      // the spare the Bridge may still keep is asked for again, same conversation: while its process lives the Bridge
+      // answers at once and keeps it from expiring, else it starts it again; never a second process for the user
+      var again = current !== null && age >= 0 && age < prewarmTtlMs() && trim(current.record.threadid).length > 0;
       var prewarmOptions = {};
       for (var key in options) {
         if (Object.prototype.hasOwnProperty.call(options, key)) {
@@ -4773,14 +4865,17 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         }
       }
       prewarmOptions.provider = provider;
-      prewarmOptions.threadid = "";
+      prewarmOptions.threadid = again ? trim(current.record.threadid) : "";
       var state = ensureState(createState(prewarmOptions));
+      var record = { threadid: state.threadid, provider: provider, userKey: state.userKey, at: Number(now()) };
+      if (!writePrewarm(record, again ? current : null)) {
+        // taken by a conversation in the meantime: its first message refills the spare
+        return null;
+      }
       var payload = agentStartPayload(state, prewarmOptions, provider, false);
       payload.prewarm = "true";
       bridgeCall(state, providerSequence(provider, "start"), payload, 90000, true);
-      var record = { threadid: state.threadid, provider: provider, userKey: state.userKey, at: Number(now()) };
-      context.httpSession.setAttribute(PREWARM_SESSION_KEY, JSON.stringify(record));
-      sendMark("prewarm");
+      sendMark(again ? "prewarm/again" : "prewarm");
       return record;
     } catch (_ignorePrewarm) {
       return null;
@@ -4793,18 +4888,21 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     if (normalizeThreadId(options.threadid).length || !provider.length || normalizeSkillProfile(options) !== "nocode") {
       return "";
     }
-    var record = readPrewarm();
+    provider = normalizeProvider(provider);
+    var userKey = normalizeUserKey(options.userId);
+    var record = removePrewarm(userKey, provider);
     if (record === null) {
       return "";
     }
-    try {
-      context.httpSession.removeAttribute(PREWARM_SESSION_KEY);
-    } catch (_ignoreTakePrewarm) {}
-    if (record.provider !== normalizeProvider(provider) || record.userKey !== normalizeUserKey(options.userId)
-        || now() - Number(record.at || 0) > PREWARM_TAKE_MS) {
+    if (record.provider !== provider || record.userKey !== userKey || now() - Number(record.at || 0) > prewarmTtlMs()) {
       return "";
     }
-    return trim(record.threadid);
+    var threadid = trim(record.threadid);
+    // never the id of a conversation that already started
+    if (!threadid.length || readState(threadid) !== null) {
+      return "";
+    }
+    return threadid;
   }
 
   function prewarmCodexAppServer(state, options) {

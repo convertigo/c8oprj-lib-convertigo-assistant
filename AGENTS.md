@@ -630,11 +630,17 @@ rediscovering the same context.
 - Opening the No Code panel (createConversation without a conversation) prewarms
   the Vibe of the user's next conversation: `prewarmNoCodeConversation` posts
   agent_vibe_start with `prewarm` from a background thread (Bridge 0.4.28 and
-  later) and keeps the conversation id in the HTTP session; the first message of
-  a new conversation takes it (`takePrewarmedConversation`) and, once its prompt
-  is sent, prewarms the next conversation's. Nothing is saved
-  before that message; the Bridge stops the process after 3 min idle without a
-  message and keeps one prewarm per user. Never in the Studio, nor for Codex or
+  later) and keeps the conversation id in the server store under its user and
+  agent (`PREWARM_STORE_KEY`; the HTTP session only without a server store), so
+  a new HTTP session of the user finds it; the first message of a new
+  conversation takes it (`takePrewarmedConversation`: removed atomically, one
+  taker, never the id of a started conversation) and, once its prompt is sent,
+  prewarms the next conversation's. A panel opening again past 150 s asks the
+  Bridge again for the same conversation, which keeps the spare from expiring
+  (never a second process). Nothing is saved before that message; the Bridge
+  stops the process after `agentbridge.vibe.prewarm_ttl_seconds` idle without a
+  message (30 min by default; the Assistant takes a spare within the same time)
+  and keeps one prewarm per user. Never in the Studio, nor for Codex or
   Claude. Cover with `node --test tests/assistant_prewarm.test.cjs`.
 - AgentWorkspaceImage serves the thumbnails of the agent's image calls: the
   Studio (WEB_ADMIN) as before; a No Code session the images of its user's own
