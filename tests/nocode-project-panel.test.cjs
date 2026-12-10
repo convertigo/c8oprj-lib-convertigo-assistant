@@ -13,7 +13,8 @@ const { read, pageClass } = require('./helpers/assistant-source.cjs');
 const plain = value => JSON.parse(JSON.stringify(value));
 const PM = ['pmActive', 'pmFormId', 'pmView', 'pmLoad', 'pmShape', 'pmText', 'pmLanguage', 'pmAppName', 'pmTitle', 'pmOnlineVersion',
   'pmStrip', 'pmGroups', 'pmItemLine', 'pmPublication', 'pmPrepare', 'pmWhen', 'pmEntryTitle', 'pmEntryAnswer', 'pmEntryDetail',
-  'pmToggle', 'pmToggleMenu', 'pmShowJournal', 'pmOpen', 'pmAskClear', 'pmCancelClear', 'pmClear'];
+  'pmToggle', 'pmToggleMenu', 'pmShowJournal', 'pmOpen', 'pmAskClear', 'pmCancelClear', 'pmClear',
+  'pmCardsFor', 'pmTime', 'pmRequestTitle', 'pmFrameSrc', 'pmAccessView', 'pmGoView', 'pmCardInput', 'pmOpenInput', 'pmAct'];
 
 function subject(source, names, sandbox = {}) {
   const ast = ts.createSourceFile('source.ts', source, ts.ScriptTarget.Latest, true);
@@ -26,7 +27,7 @@ function subject(source, names, sandbox = {}) {
 
 // a page in the No Code panel on application 4521, the sequences answered by `answers`
 function panel({ nocode = true, formId = '4521', name = 'Cong\u00e9s', answers = {}, lang = 'fr' } = {}) {
-  const p = subject(pageClass(), PM);
+  const p = subject(pageClass(), PM, { window: { location: { href: 'http://pmui.localhost:38087/convertigo/projects/lib_ConvertigoAssistant/DisplayObjects/mobile/index.html' } } });
   p.calls = [];
   p.ticks = 0;
   p.isEmbeddedNoCodeAgent = () => nocode;
@@ -196,4 +197,99 @@ test('the strip is the last part of the header; the clear action sits in the men
   assert.match(template, /role="alertdialog".*\(click\)="pmClear\(\)"/);
   assert.ok(page.includes('\u2193TigoProjectStyle [ngx.components.UIStyle-1797610000102]: '));
   assert.match(page, /@media \(max-width: 429px\) \{\n {10}\.tigo-pm-strip \{/);
+});
+
+// ---- the cards under the last answer ------------------------------------------------------------------------------------
+
+const DECISION = { id: 'd4m1q', state: 'open', question: 'Motif ?', why: 'Pourquoi.', topic: 'Motif', requestId: 'r7k2p', askedAt: '2026-12-11T09:00:00.000Z',
+  options: [{ label: 'Liste fixe', recommended: 'true' }, { label: 'Texte libre' }] };
+const VALIDATION = { id: 'v8k2c', state: 'open', requestId: 'r2b8c', page: { name: 'Validation', techName: 'validation_page' }, beforeVersion: '2', askedAt: '2026-12-11T09:05:00.000Z' };
+const PUBLISH = { id: 'p3n7d', state: 'asked', rev: '45-abc', version: '3', current: { version: '2', access: 'authenticated' },
+  access: { status: 'computed', key: 'k1', losingCount: 7, gainingCount: 0, reach: { users: 12, groups: 2, anyone: false } },
+  validation: { errorCount: 0, warningCount: 1 }, checks: '3 pages regard\u00e9es', askedAt: '2026-12-11T09:10:00.000Z' };
+const CARDS_VIEW = { ...VIEW, open: { decisions: DECISION, validations: [VALIDATION], publish: PUBLISH }, decided: [] };
+
+function cardsPanel(answers = {}) {
+  const p = panel({ answers: { 'AgentProjectState:read': { ok: true, project: CARDS_VIEW }, ...answers } });
+  p.answer = { type: 'assistant', id: 'run-1', msg: 'Une question.' };
+  p.lastAgentMessageItem = () => p.answer;
+  p.pmSanitizer = { bypassSecurityTrustResourceUrl: url => ({ safe: url }) };
+  p.sent = [];
+  p.chatfooter = { setQuestionText(text) { p.composer = text; }, submitQuestionFromUI() { p.sent.push(p.composer); } };
+  return p;
+}
+
+test('the open cards show under the last answer only, once the turn is over; the calls of a turn read the list again', async () => {
+  const p = cardsPanel();
+  p.pmView();
+  await settle();
+  const cards = p.pmCardsFor(p.answer);
+  assert.deepEqual(plain(cards.decisions.map(d => d.id)), ['d4m1q'], 'a single decision comes back as a list');
+  assert.deepEqual(plain(cards.decisions[0].options.map(o => o.label)), ['Liste fixe', 'Texte libre']);
+  assert.equal(cards.validations[0].id, 'v8k2c');
+  assert.equal(cards.publish.id, 'p3n7d');
+  assert.equal(p.pmCardsFor({ type: 'assistant', id: 'run-0' }), null, 'never under an older answer');
+  p.local.IsProcessing = true;
+  assert.equal(p.pmCardsFor(p.answer), null, 'not while a turn runs');
+  p.local.IsProcessing = false;
+  p.answer.projectCalls = [{ kind: 'decision', callId: 'c1', answer: { status: 'ok', id: 'd4m1q' } }];
+  const before = p.calls.length;
+  p.pmCardsFor(p.answer);
+  p.pmCardsFor(p.answer);
+  await settle();
+  assert.equal(p.calls.length, before + 1, 'read again once for the calls of this turn');
+});
+
+test('the frames: the viewer of the open application on the page of the card, the version online or the draft, never an address from the answer', () => {
+  const p = cardsPanel();
+  p.local.NoCodeSelectedFormId = '4521';
+  const after = p.pmFrameSrc(VALIDATION, false).safe;
+  const before = p.pmFrameSrc(VALIDATION, true).safe;
+  assert.match(after, /\/projects\/C8Oforms\/DisplayObjects\/mobile\/viewer\/4521\/:edit\/:i\?previewFrame=1&previewPage=validation_page$/);
+  assert.match(before, /\/projects\/C8Oforms\/DisplayObjects\/mobile\/viewer\/published_4521\/:edit\/:i\?previewFrame=1&previewPage=validation_page$/);
+  assert.equal(p.pmFrameSrc(VALIDATION, false), p.pmFrameSrc(VALIDATION, false), 'one safe value per address');
+  assert.equal(p.pmFrameSrc({ ...VALIDATION, page: { techName: '../x' } }, false), null);
+});
+
+test('the go card says access as section 3.5: names and "et N autres", "personne" only for a computed 0, nothing guessed', () => {
+  const p = cardsPanel();
+  const calls = [{ kind: 'publish', answer: { id: 'p3n7d', access: { status: 'computed', losingCount: 7, gainingCount: 0,
+    losing: [1, 2, 3, 4, 5].map(i => ({ who: 'u' + i + '@corp.example', kind: 'user', roles: ['shared'] })), reach: { users: 12, groups: 2 } } } }];
+  const live = p.pmAccessView(PUBLISH, calls);
+  assert.equal(live.losing, 'u1@corp.example \u00b7 partage ; u2@corp.example \u00b7 partage ; u3@corp.example \u00b7 partage ; u4@corp.example \u00b7 partage ; u5@corp.example \u00b7 partage et 2 autres');
+  assert.equal(live.gaining, 'personne');
+  assert.equal(live.reach, '12 comptes, 2 groupes');
+  assert.equal(p.pmAccessView(PUBLISH, []).losing, '7 comptes', 'reopened: the list keeps the numbers only');
+  const first = p.pmAccessView({ ...PUBLISH, access: { status: 'computed', firstPublication: true, losingCount: 0, reach: { users: 3, anyone: true } } }, []);
+  assert.deepEqual(plain(first), { computed: true, losing: 'personne', gaining: '', reach: '3 comptes, toute personne qui a le lien' });
+  const unavailable = p.pmAccessView({ ...PUBLISH, access: { status: 'unavailable', reason: 'unsupported', settingsChanged: true } }, []);
+  assert.deepEqual(plain(unavailable), { computed: false, online: 'En ligne : avec connexion', settingsChanged: 'Les r\u00e9glages d\u2019acc\u00e8s ont chang\u00e9 depuis la v2.' });
+  const go = p.pmGoView(PUBLISH);
+  assert.equal(go.title, 'Publier la v3 de Cong\u00e9s ?');
+  assert.equal(go.checked, 'aucune erreur \u00b7 1 avertissement \u00b7 3 pages regard\u00e9es');
+  assert.equal(go.button, 'Publier la v3');
+  const source = pageClass();
+  assert.equal(/comme la v|same as v|come la v|como la v/i.test(source.slice(source.indexOf('public pmText('), source.indexOf('public pmLanguage('))), false, 'never "as vN"');
+});
+
+test('a click is recorded, then its message sent as the user\u2019s; put off and not now send nothing', async () => {
+  const p = cardsPanel({
+    'AgentProjectAction:decide': { ok: true, message: 'Liste fixe', line: 'x', project: CARDS_VIEW },
+    'AgentProjectAction:put_off': { ok: true, message: '', line: '', project: CARDS_VIEW },
+    'AgentProjectAction:go': { ok: false, error: { code: 'stale_card' }, project: CARDS_VIEW }
+  });
+  p.pmView();
+  await settle();
+  p.pmAct({ action: 'decide', decisionId: 'd4m1q', option: 1 });
+  p.pmAct({ action: 'decide', decisionId: 'd4m1q', option: 2 });
+  await settle();
+  assert.deepEqual(p.calls.slice(-1), [['lib_ConvertigoAssistant.AgentProjectAction', { formId: '4521', action: 'decide', decisionId: 'd4m1q', option: '1' }]], 'one click at a time');
+  assert.deepEqual(p.sent, ['Liste fixe']);
+  p.pmAct({ action: 'put_off', decisionId: 'd4m1q' });
+  await settle();
+  assert.deepEqual(p.sent, ['Liste fixe'], 'put off sends nothing');
+  p.pmAct({ action: 'go', publishId: 'p3n7d', text: 'Publie la v3.' });
+  await settle();
+  assert.deepEqual(p.sent, ['Liste fixe'], 'a refused click sends nothing');
+  assert.equal(p.local.PmCardError, 'Le clic n\u2019a pas \u00e9t\u00e9 enregistr\u00e9. R\u00e9essayez.');
 });

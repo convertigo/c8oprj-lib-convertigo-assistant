@@ -865,9 +865,12 @@ C8O.nocodeProject = C8O.nocodeProject || {};
           putOff: d.state === "put_off" ? true : undefined });
       }
     });
+    // the decisions answered last, with their options, for Changer
+    var decided = project.decisions.filter(function (d) { return d.state === "decided"; }).slice(-10);
     return {
       formId: project.formId,
       updatedAt: project.updatedAt,
+      decided: decided,
       counts: {
         waiting: groups.waiting.length + (open.publish ? 1 : 0),
         inProgress: groups.inProgress.length,
