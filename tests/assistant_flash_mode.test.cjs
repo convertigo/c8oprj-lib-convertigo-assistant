@@ -21,7 +21,7 @@ const CREATED_FALLBACK = { status: 'created', id: 'form-43', route: 'form', atte
   modelFallback: { from: 'mistral/deepseek-v4-1-flash-1017', to: 'mistral/mistral-large-4', reason: 'HTTP 403: tier_not_allowed: not available in your subscription tier' },
   usage: { model: 'mistral/mistral-large-4', requests: 2, inputTokens: 11664, cachedTokens: 10752, outputTokens: 422, cost: 0.0023, keySource: 'server' } };
 
-const SERVER = backendParts(['flashNumber', 'flashBaseTables', 'flashTableList', 'flashModelFallback', 'flashAnswer', 'flashFill', 'flashSummaryText', 'flashDataNote', 'flashAgentNote',
+const SERVER = backendParts(['flashNumber', 'flashBaseTables', 'flashTableList', 'flashEntities', 'flashModelFallback', 'flashAnswer', 'flashFill', 'flashSummaryText', 'flashDataNote', 'flashSpecNote', 'flashAgentNote',
   'recordFlashConversation', 'flashFormFromScope'], ['FLASH_GENERATOR_PROJECT', 'FLASH_GENERATOR_SEQUENCE', 'FLASH_TEXTS']);
 
 function server({ scope = {}, answers = [], userKeys = false, keyAnswer = { ok: true, handle: 'lib_ConvertigoAssistant.gatewayKey.abcdef0123456789' }, tokens = ['tok-1', 'tok-2'] } = {}) {
@@ -97,7 +97,30 @@ test('a data application is summed up with its tables and its base', () => {
   assert.equal(out.route, 'app');
   assert.equal(s.transcript[1].content, '⚡ Flash a créé l’application « Prêts » en 16 s : 5 pages, 1 table dans la base no-code « Prêts de matériel ». Il est ouvert dans l’éditeur.');
   assert.match(s.saved[0].flashNote, /data application "Prêts" \(id app-7, 5 pages, 1 tables in the no-code database "Prêts de matériel"\)/);
-  assert.match(s.saved[0].flashNote, /Its data is in the no-code database "Prêts de matériel" \(id 2180\), in new and empty tables: Prêts \(table id 5721\); use these ids for its data, with no catalog search and no read of the empty tables before adding rows\./);
+  assert.match(s.saved[0].flashNote, /Its data is in the no-code database "Prêts de matériel" \(id 2180\), in Prêts \(table id 5721, new\); use these ids for its data, with no catalog search and no read of the empty tables before adding rows\./);
+  assert.match(s.saved[0].flashNote, /Its outline \(tables, the data, inputs and buttons of each page\) is in the turn context: start from it, read with nocode-form-get only the parts you need/);
+});
+
+// test-nocode 10/12: the note said "new and empty tables" of a table an earlier « Suivi de projets » had filled, and named
+// neither the fields nor the model. It now says what Flash wrote and each table as it is.
+test('the note of a data application says its spec, its model, and each table as it is: new and empty, or reused with its rows', () => {
+  const s = server({ answers: [{ status: 'created', id: 'app-8', route: 'app', durationMs: 19000, model: 'mistral/deepseek-v4-1-flash-1017', modelLabel: 'DeepSeek V4.1 Flash',
+    summary: { name: 'Suivi de projets', pages: 5, tables: 1, base: 'Suivi de projets 2' },
+    base: { id: 3001, name: 'Suivi de projets 2', created: true, insteadOf: 'Suivi de projets' },
+    baseNote: 'The application has a base of its own, Suivi de projets 2: base Suivi de projets already has a table Projets (6895) whose primary field is Projet.',
+    tables: [{ id: 7001, name: 'Projets', created: true, rows: 0, columns: ['Nom du projet', 'Client', 'Statut'] }],
+    entities: [{ name: 'projet', fields: ['Nom du projet:text*', 'Client:text', 'Statut:single_select'], screens: ['list', 'form', 'detail', 'dashboard'] }], usage: {} }] });
+  s.run();
+  const note = s.saved[0].flashNote;
+  assert.match(note, /from the user's request "Fais un questionnaire de satisfaction", with DeepSeek V4\.1 Flash\. It is valid/);
+  assert.match(note, /Flash wrote it from this spec \(fields as Name:type, \* mandatory, the first text field is the primary field\): projet \[Nom du projet:text\*, Client:text, Statut:single_select\] with screens list, form, detail, dashboard\. Flash writes no row\./);
+  assert.match(note, /database "Suivi de projets 2" \(id 3001\), a base of its own: The application has a base of its own, Suivi de projets 2: base Suivi de projets already has a table Projets \(6895\) whose primary field is Projet\., in Projets \(table id 7001, new, empty; columns Nom du projet, Client, Statut\); use these ids for its data, with no catalog search and no read of the empty tables before adding rows\./);
+  // a table reused with rows: never "empty", and its rows may be read
+  const reused = server({ answers: [{ status: 'created', id: 'app-9', route: 'app', durationMs: 9000, summary: { name: 'Prêts', pages: 2, tables: 1, base: 'Prêts' },
+    base: { id: 2180, name: 'Prêts' }, tables: [{ id: 5721, name: 'Prêts', created: false, rows: 6 }], usage: {} }] });
+  reused.run();
+  assert.match(reused.saved[0].flashNote, /in Prêts \(table id 5721, reused, 6 rows already in it\); use these ids for its data, with no catalog search\. /);
+  assert.doesNotMatch(reused.saved[0].flashNote, /empty/);
 });
 
 test('the panel\'s model goes to the generator; the model it wrote with is answered, said and recorded', () => {

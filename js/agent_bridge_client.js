@@ -454,14 +454,27 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         return (t.name || "table") + " (table id " + t.id + (t.base ? ", database " + t.base : "") + ")";
       }).join("; ") + ".");
     }
+    var outline = Array.isArray(options.nocodeAppOutline) ? options.nocodeAppOutline : [];
+    if (outline.length) {
+      lines.push("- Outline of the current application as saved (nocode-form-get outline \"app\", read once per revision; its tables are the current application's tables):");
+      for (var o = 0; o < outline.length; o++) {
+        lines.push("  " + outline[o]);
+      }
+    }
     if (language.length) {
       lines.push("- Reply to the user and write progress/details in " + language + ".");
     }
     lines.push(writeConfirmModule().promptLine(typeof options.writeConfirmOn === "boolean" ? options.writeConfirmOn : noCodeWriteConfirmOn(options)));
     lines.push("- If a current form/application id or URL is provided, use it as the default target for edits unless the user explicitly names another target.");
-    lines.push("- Read the latest saved form with `nocode-form-get` using its document id before auditing, proposing improvements, or editing it. Reading or writing its data (rows) needs no form read. The contract tool describes supported components, not this form's content.");
+    if (outline.length) {
+      lines.push("- The outline above maps the current application: which table and columns each screen shows, what each button writes. Start from it: before a change, read with `nocode-form-get` only the parts it touches (component, page or flow by the names of the outline, or find), never the whole form to learn what the outline says. Reading or writing its data (rows) needs no form read. The contract tool describes supported components, not this form's content.");
+    } else {
+      lines.push("- Read the latest saved form with `nocode-form-get` using its document id before auditing, proposing improvements, or editing it. Reading or writing its data (rows) needs no form read. The contract tool describes supported components, not this form's content.");
+    }
     lines.push("- If a selected element id is provided, locate it in the form returned by `nocode-form-get`. Apply the smallest `nocode-form-edit` operation only when the user requests a change; suggestions and audits are read-only.");
-    lines.push("- If a Baserow database or table is selected, or the tables of the current application are listed above, treat them as the exact default data target and use their ids: no catalog search. Read the columns with `nocode-baserow-catalog-list` filtered by that tableId (includeColumns) only when you need them, then apply a minimal `nocode-baserow-schema-apply` change; its answer lists the rows it wrote, which is the proof: no read afterwards.");
+    lines.push("- If a Baserow database or table is selected, or the tables of the current application are listed above, treat them as the exact default data target and use their ids: no catalog search. " +
+      (outline.length ? "The outline gives their columns (the primary field marked *): no catalog read for them. Apply" : "Read the columns with `nocode-baserow-catalog-list` filtered by that tableId (includeColumns) only when you need them, then apply") +
+      " a minimal `nocode-baserow-schema-apply` change; its answer lists the rows it wrote, which is the proof: no read afterwards.");
     lines.push("- The form revision and selected element context are a snapshot taken when this message was sent. Re-read with `nocode-form-get` and refuse or re-plan on a revision/identity mismatch instead of silently editing another element. Saved content may differ from unsaved editor changes.");
     lines.push("- Use only the managed no-code tools. If discovery fails, search for `nocode-form-get nocode_form_get` and the exact required no-code tool before reporting a blocker. Never fall back to requestable-execute, databaseobject/project tools, raw HTTP or shell, and never use an empty edit/update as a read.");
     return lines.join("\n");
@@ -1583,6 +1596,69 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     }
   }
 
+  // The outline of the application the panel has open (lib_ConvertigoMCP nocode-form-get outline "app", an MCP that has it, and
+  // later): its tables with their columns, primary field and rows, and for each page the data it shows, its inputs and
+  // what each button does. Read once per form revision with the No Code token of the user and kept in the conversation
+  // state; [] without an open application, a token, or an MCP that gives it (the bound tables are named then).
+  // test-nocode 10/12: without it, the first turn after Flash read the same revision whole 6 times (about 100 s).
+  var NOCODE_OUTLINE_MAX_CHARS = 7000;
+
+  function noCodeOutlineLines(value) {
+    var items = catalogArray(value);
+    if (!items.length && typeof value === "string") {
+      items = value.split("\n");
+    }
+    var out = [];
+    var size = 0;
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      var line = trim(item && typeof item === "object" ? (item.text || item.value || item.str || "") : item);
+      if (!line.length) {
+        continue;
+      }
+      if (size + line.length > NOCODE_OUTLINE_MAX_CHARS) {
+        out.push("(outline cut: read the other parts with nocode-form-get outline \"app\")");
+        break;
+      }
+      out.push(line);
+      size += line.length + 1;
+    }
+    return out;
+  }
+
+  function noCodeAppOutline(state, options) {
+    var formId = firstOptionValue(options, ["currentFormId", "nocodeCurrentFormId", "formId", "applicationId", "currentApplicationId"]);
+    if (!formId.length) {
+      return [];
+    }
+    var revision = firstOptionValue(options, ["currentFormRevision", "formRevision"]);
+    var kept = state.nocodeAppOutline;
+    if (kept && kept.formId === formId && revision.length && kept.revision === revision && Array.isArray(kept.lines)) {
+      return kept.lines;
+    }
+    try {
+      var handle = noCodeMcpTokenHandle(options);
+      var token = handle.length ? sharedSecretGet(handle) : "";
+      if (!token.length) {
+        return [];
+      }
+      var payload = sequencePayload(callLocalSequence("lib_ConvertigoMCP", "tools_nocode_form_get", {
+        token: token,
+        id: formId,
+        outline: "app",
+        __nolog: "true"
+      }));
+      var lines = noCodeOutlineLines(payload && payload.appOutline);
+      if (!lines.length) {
+        return [];
+      }
+      state.nocodeAppOutline = { formId: formId, revision: revision.length ? revision : trim(payload.rev), lines: lines };
+      return lines;
+    } catch (_ignoreOutline) {
+      return [];
+    }
+  }
+
   function loadNoCodeFormDetails(formId) {
     formId = trim(formId);
     if (!formId.length) {
@@ -1803,15 +1879,38 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   }
 
   // What the panel shows of the generator's answer (never the reduced form, the spec or a key).
-  // The tables of a data application Flash created: [{id, name}] (ids as text), at most 12.
+  // The tables of a data application Flash created: [{id, name, created, rows, columns}] (ids as text), at most 12; created
+  // false for a table it reused, rows when the generator counted them (an MCP with the outline of an application).
   function flashTableList(value) {
     var list = Array.isArray(value) ? value : [];
     var out = [];
     for (var i = 0; i < list.length && out.length < 12; i++) {
       var t = list[i] || {};
       if (trim(t.id).length) {
-        out.push({ id: trim(t.id), name: trim(t.name) });
+        var table = { id: trim(t.id), name: trim(t.name), created: t.created !== false };
+        if (t.rows !== null && typeof t.rows !== "undefined" && isFinite(Number(t.rows))) {
+          table.rows = Number(t.rows);
+        }
+        if (Array.isArray(t.columns)) {
+          table.columns = t.columns.slice(0, 40).map(function (c) { return trim(c); });
+        }
+        out.push(table);
       }
+    }
+    return out;
+  }
+
+  // The entities of the spec Flash wrote: [{name, fields ("Name:type*"), screens}], at most 4 of 40 fields each.
+  function flashEntities(value) {
+    var list = Array.isArray(value) ? value : [];
+    var out = [];
+    for (var i = 0; i < list.length && out.length < 4; i++) {
+      var e = list[i] || {};
+      out.push({
+        name: trim(e.name),
+        fields: (Array.isArray(e.fields) ? e.fields : []).slice(0, 40).map(function (f) { return trim(f); }),
+        screens: (Array.isArray(e.screens) ? e.screens : []).slice(0, 6).map(function (x) { return trim(x); })
+      });
     }
     return out;
   }
@@ -1847,7 +1946,11 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       tables: flashNumber(summary.tables),
       base: trim(summary.base),
       baseId: trim(payload.base && payload.base.id),
+      baseCreated: !!(payload.base && payload.base.created === true),
+      baseInsteadOf: trim(payload.base && payload.base.insteadOf),
+      baseNote: trim(payload.baseNote).substring(0, 600),
       tableList: flashTableList(payload.tables),
+      entities: flashEntities(payload.entities),
       language: trim(summary.language),
       kind: trim(payload.kind),
       reason: trim(payload.reason),
@@ -1899,25 +2002,46 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       seconds: Math.max(1, Math.round(answer.durationMs / 1000)), detail: detail, model: model ? flashFill(texts.model, { model: model }) : "" });
   }
 
-  // Where the data of an application Flash created lives: its database and its new tables, empty, with their ids.
+  // Where the data of an application Flash created lives: its database, and each table as it is: new and empty, or reused
+  // with the rows it already held (test-nocode 10/12: "new and empty tables" was said of a table an earlier application
+  // of the same name had filled).
   function flashDataNote(answer) {
     if (answer.route !== "app" || !answer.tableList || !answer.tableList.length) {
       return "";
     }
-    return "Its data is in the no-code database \"" + answer.base + "\"" + (answer.baseId.length ? " (id " + answer.baseId + ")" : "") + ", in new and empty tables: " +
-      answer.tableList.map(function (t) { return t.name + " (table id " + t.id + ")"; }).join(", ") +
-      "; use these ids for its data, with no catalog search and no read of the empty tables before adding rows. ";
+    var tables = answer.tableList.map(function (t) {
+      var state = t.created === false
+        ? "reused, " + (typeof t.rows === "number" ? t.rows + " row" + (t.rows === 1 ? "" : "s") + " already in it" : "it may already hold rows")
+        : "new" + (typeof t.rows === "number" && t.rows === 0 ? ", empty" : "");
+      return t.name + " (table id " + t.id + ", " + state + (t.columns && t.columns.length ? "; columns " + t.columns.join(", ") : "") + ")";
+    });
+    var allNew = answer.tableList.every(function (t) { return t.created !== false && (typeof t.rows !== "number" || t.rows === 0); });
+    return "Its data is in the no-code database \"" + answer.base + "\"" + (answer.baseId.length ? " (id " + answer.baseId + ")" : "") +
+      (answer.baseInsteadOf && answer.baseInsteadOf.length ? ", a base of its own: " + (answer.baseNote || "\"" + answer.baseInsteadOf + "\" holds the tables of another application") : "") +
+      ", in " + tables.join(", ") + "; use these ids for its data, with no catalog search" + (allNew ? " and no read of the empty tables before adding rows" : "") + ". ";
+  }
+
+  // The entities, fields and screens of the spec Flash wrote, in one line.
+  function flashSpecNote(answer) {
+    if (answer.route !== "app" || !answer.entities || !answer.entities.length) {
+      return "";
+    }
+    return "Flash wrote it from this spec (fields as Name:type, * mandatory, the first text field is the primary field): " + answer.entities.map(function (e) {
+      return e.name + " [" + e.fields.join(", ") + "]" + (e.screens.length ? " with screens " + e.screens.join(", ") : "");
+    }).join("; ") + ". Flash writes no row. ";
   }
 
   // What the agent learns at the first turn of the conversation (once, see sendMessage).
   function flashAgentNote(answer, request) {
     var isApp = answer.route === "app";
+    var model = answer.modelLabel || answer.model;
     return "[Context from the Tigo panel, not typed by the user: before this turn, the Flash mode of the panel created the No Code " +
       (isApp ? "data application" : "form") + " \"" + (answer.formName || answer.formId) + "\" (id " + answer.formId + ", " + answer.pages + " pages, " +
       (isApp ? answer.tables + " tables in the no-code database" + (answer.base.length ? " \"" + answer.base + "\"" : "") : answer.fields + " fields") +
-      ") from the user's request \"" + request.replace(/\s+/g, " ").substring(0, 600) + "\". It is valid, saved and open in the editor. " +
-      flashDataNote(answer) +
-      "Work on this " + (isApp ? "application" : "form") + ": read it with nocode-form-get when needed and change it with nocode-form-edit; never create it again.]";
+      ") from the user's request \"" + request.replace(/\s+/g, " ").substring(0, 600) + "\"" + (model ? ", with " + model : "") + ". It is valid, saved and open in the editor. " +
+      flashSpecNote(answer) + flashDataNote(answer) +
+      "Its outline (tables, the data, inputs and buttons of each page) is in the turn context: start from it, read with nocode-form-get only the parts you need, " +
+      "and change it with nocode-form-edit; never create it again.]";
   }
 
   // A created form or application starts a conversation of the user: its transcript keeps the request and Flash's
@@ -13293,9 +13417,13 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
           options.writeConfirmMode = writeConfirmModule().lastMode;
         } catch (_ignoreWriteConfirm) {}
       }
-      // the tables of the application open in the panel, named in the turn context (No Code, an application open)
+      // the outline of the application open in the panel in the turn context (No Code, an application open), or its tables
+      // where the MCP gives no outline
       if (normalizeSkillProfile(state) === "nocode" && trim(options.currentFormId || options.nocodeCurrentFormId || options.formId || options.applicationId || options.currentApplicationId).length) {
-        options.nocodeBoundTables = noCodeBoundTables(state, options);
+        options.nocodeAppOutline = noCodeAppOutline(state, options);
+        if (!options.nocodeAppOutline.length) {
+          options.nocodeBoundTables = noCodeBoundTables(state, options);
+        }
       }
       // Known here, never from the page: the Convertigo MCP lists its report tool to the agent only with the user's consent.
       options.feedbackReportListed = feedbackCatalogKey(state) === "feedback:on";
