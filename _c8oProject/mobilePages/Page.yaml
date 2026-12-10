@@ -10725,7 +10725,6 @@ scriptContent:
                 var formId = this.pmFormId();
                 if (!local || !formId || local.PmLoading === formId) { return; }
                 local.PmLoading = formId;
-                this.pmSweepOnce();
                 var done = (result: any) => {
                     if (local.PmLoading === formId) { local.PmLoading = ""; }
                     if (local.PmFormId !== formId) { return; }
@@ -10736,13 +10735,6 @@ scriptContent:
                     this.c8o.callJsonObject("lib_ConvertigoAssistant.AgentProjectState", { formId: formId }).async()
                         .then((response: any) => done(response && response.result ? response.result : null)).catch(() => done(null));
                 } catch (e) { done(null); }
-            }
-            public pmSweepOnce() {
-                // the lists of the applications deleted since: at most once a day on the server, asked once per panel load
-                var local: any = this.local;
-                if (!local || local.PmSweepAsked === true) { return; }
-                local.PmSweepAsked = true;
-                try { this.c8o.callJsonObject("lib_ConvertigoAssistant.AgentProjectState", { action: "sweep" }).async().then(() => null).catch(() => null); } catch (e) {}
             }
             public pmShape(project: any) {
                 // the view AgentProjectState answers, every list present whatever the XML round trip left

@@ -1,6 +1,6 @@
 accessibility: Hidden
 authenticatedContextRequired: true
-comment: 'No Code project-manager mode, stage 1 (js/nocode_project.js): the requests, open cards, publication and journal of the user of the session on one application (read), or the sweep of the lists of deleted applications, at most once a day (sweep). Hidden: the Tigo panel calls it over HTTP; the user is the one of the session and needs the Tigo right.'
+comment: 'No Code project-manager mode, stage 1 (js/nocode_project.js): the requests, open cards, publication and journal of the user of the session on one application. Nothing is ever deleted here (no sweep at stage 1). Hidden: the Tigo panel calls it over HTTP; the user is the one of the session and needs the Tigo right.'
 responseTimeout: 30
 ↓Run [steps.SimpleStep-1797610000001]: 
   expression: |
@@ -8,8 +8,7 @@ responseTimeout: 30
     include("js/agent_bridge_client.js");
     include("js/nocode_project.js");
     result = C8O.nocodeProject.handleState(C8O.assistantAgentBridge.noCodeProjectHost(), {
-      formId: typeof formId === "undefined" ? "" : formId,
-      action: typeof action === "undefined" ? "" : action
+      formId: typeof formId === "undefined" ? "" : formId
     });'
 ↓result [steps.JsonToXmlStep-1797610000002]: 
   jsonObject: 
@@ -25,8 +24,5 @@ responseTimeout: 30
         - ↑mode: PLAIN
         - →→: result
 ↓formId [variables.RequestableVariable-1797610000003]: 
-  comment: Id of the C8Oforms application (digits only). Required by read.
-  description: Id of the C8Oforms application (digits only). Required by read.
-↓action [variables.RequestableVariable-1797610000004]: 
-  comment: read (default) or sweep.
-  description: read (default) or sweep.
+  comment: Id of the C8Oforms application (digits only).
+  description: Id of the C8Oforms application (digits only).

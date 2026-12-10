@@ -318,15 +318,20 @@ test('reading a file: another application, another version or broken entries nev
   assert.equal(read.decisions.length, 0);
 });
 
-test('the sweep deletes only on an unambiguous "gone", at most once a day', () => {
+test('no sweep at stage 1: the decision table kept for a later source deletes only on an unambiguous "gone"', () => {
   deq(api.sweepPlan(['1', '2', '3', '4', '5', '../6'], { 1: 'gone', 2: 'present', 3: 'unknown', 4: 'error', '../6': 'gone' }), ['1']);
   assert.equal(api.sweepDue('', T0), true);
   assert.equal(api.sweepDue(new Date(T0).toISOString(), at(60)), false);
   assert.equal(api.sweepDue(new Date(T0).toISOString(), at(24 * 60)), true);
-  assert.equal(api.sweepDue(new Date(at(60)).toISOString(), T0), true, 'a date in the future does not block the sweep');
+  assert.equal(api.sweepDue(new Date(at(60)).toISOString(), T0), true, 'a date in the future does not block it');
+  const { api: engineSide, Packages } = load();
+  const engine = engineSide.engine({ userDirectory: () => null, now: () => T0 });
+  assert.equal(typeof engine.sweep, 'undefined', 'nothing wired');
+  assert.equal(source.includes('formVerdict'), false);
+  assert.ok(Packages);
 });
 
-test('engine: files on disk per user and application, written whole, cleared on demand, swept on "gone" only', () => {
+test('engine: files on disk per user and application, written whole, cleared on demand only', () => {
   const Packages = fakePackages();
   const box = { Packages };
   vm.runInNewContext(source, box);
@@ -334,11 +339,9 @@ test('engine: files on disk per user and application, written whole, cleared on 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-'));
   let user = 'alice';
   let clock = T0;
-  const verdicts = { 4521: 'gone', 4522: 'unknown', 4523: 'present' };
   const host = {
     callerRefusal: () => null, writeRefusal: () => null, now: () => clock,
-    userDirectory: () => new Packages.java.io.File(path.join(dir, 'agents', 'nocode', 'users', user)),
-    formVerdict: id => { if (id === '4524') throw new Error('network'); return verdicts[id]; }
+    userDirectory: () => new Packages.java.io.File(path.join(dir, 'agents', 'nocode', 'users', user))
   };
   const engine = pm.engine(host);
   engine.update('4521', project => { pm.applyCall(project, { tool: 'nocode-requests-update', callId: 'c1', answer: { status: 'ok', requests: [{ id: 'r7k2p', title: 'Motif', status: 'not_started' }] } }, clock); });
@@ -350,15 +353,8 @@ test('engine: files on disk per user and application, written whole, cleared on 
   user = 'bob';
   assert.equal(pm.handleState(host, { formId: '4521' }).project.empty, true, 'another user does not see alice’s list');
   user = 'alice';
-  for (const id of ['4522', '4523', '4524']) engine.update(id, project => { project.archivedDone = 1; });
-  const sweep = pm.handleState(host, { action: 'sweep' });
-  deq([sweep.swept, sweep.removed], [true, 1]);
-  assert.equal(fs.existsSync(path.dirname(file)), false);
-  for (const id of ['4522', '4523', '4524']) assert.ok(fs.existsSync(path.join(dir, 'agents', 'nocode', 'users', 'alice', 'apps', id, 'project.json')), id);
-  verdicts['4522'] = 'gone';
-  assert.equal(pm.handleState(host, { action: 'sweep' }).swept, false, 'once a day');
-  clock = at(24 * 60 + 1);
-  assert.equal(pm.handleState(host, { action: 'sweep' }).removed, 1);
+  engine.update('4523', project => { project.archivedDone = 1; });
+  assert.equal(pm.handleState(host, { formId: '4521', action: 'sweep' }).project.groups.notStarted.length, 1, 'no sweep: the file stays');
   const cleared = pm.handleAction(host, { formId: '4523', action: 'clear' });
   assert.equal(cleared.ok, true);
   assert.equal(fs.existsSync(path.join(dir, 'agents', 'nocode', 'users', 'alice', 'apps', '4523')), false);
@@ -389,7 +385,7 @@ test('entry points: the caller checks first; a write also needs the same-site ch
 test('the two sequences: Hidden, authenticated, listed in the project, no variable named steps; the host takes the user of the session', () => {
   const project = fs.readFileSync(path.join(root, 'c8oProject.yaml'), 'utf8');
   for (const [name, call, variables] of [
-    ['AgentProjectState', 'handleState', ['formId', 'action']],
+    ['AgentProjectState', 'handleState', ['formId']],
     ['AgentProjectAction', 'handleAction', ['formId', 'action', 'decisionId', 'validationId', 'publishId', 'option', 'text']]
   ]) {
     const yaml = fs.readFileSync(path.join(root, '_c8oProject', 'sequences', name + '.yaml'), 'utf8');
@@ -407,7 +403,7 @@ test('the two sequences: Hidden, authenticated, listed in the project, no variab
   assert.ok(host.includes('bridgeCallerRefusal() || noCodeAgentRefusal(false)'));
   assert.ok(host.includes('noCodeServerSettingsWriteRefusal()'));
   assert.ok(host.includes('if (isLocalStudio())'));
-  assert.ok(host.includes('return "unknown";'), 'no sweep source decided yet: nothing is ever gone');
+  assert.equal(host.includes('formVerdict'), false, 'no sweep source at stage 1');
 });
 
 test('the journal reads like the board: question, answer, recommended, request, Changer on the newest entry only', () => {

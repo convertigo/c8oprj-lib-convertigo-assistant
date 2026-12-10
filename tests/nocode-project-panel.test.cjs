@@ -11,7 +11,7 @@ const ts = require(path.join(root, '_private/ionic/node_modules/typescript'));
 const { read, pageClass } = require('./helpers/assistant-source.cjs');
 
 const plain = value => JSON.parse(JSON.stringify(value));
-const PM = ['pmActive', 'pmFormId', 'pmView', 'pmLoad', 'pmSweepOnce', 'pmShape', 'pmText', 'pmLanguage', 'pmAppName', 'pmTitle', 'pmOnlineVersion',
+const PM = ['pmActive', 'pmFormId', 'pmView', 'pmLoad', 'pmShape', 'pmText', 'pmLanguage', 'pmAppName', 'pmTitle', 'pmOnlineVersion',
   'pmStrip', 'pmGroups', 'pmItemLine', 'pmPublication', 'pmPrepare', 'pmWhen', 'pmEntryTitle', 'pmEntryAnswer', 'pmEntryDetail',
   'pmToggle', 'pmToggleMenu', 'pmShowJournal', 'pmOpen', 'pmAskClear', 'pmCancelClear', 'pmClear'];
 
@@ -76,15 +76,12 @@ test('outside the No Code panel or without an open application, no strip and no 
   }
 });
 
-test('the list of the open application is read once, with one sweep per panel load; another application starts over', async () => {
+test('the list of the open application is read once, nothing is ever swept; another application starts over', async () => {
   const p = panel({ answers: { 'AgentProjectState:read': { ok: true, project: VIEW } } });
   assert.equal(p.pmView(), null, 'nothing shown before the answer');
   assert.equal(p.pmView(), null);
   await settle();
-  assert.deepEqual(p.calls, [
-    ['lib_ConvertigoAssistant.AgentProjectState', { action: 'sweep' }],
-    ['lib_ConvertigoAssistant.AgentProjectState', { formId: '4521' }]
-  ]);
+  assert.deepEqual(p.calls, [['lib_ConvertigoAssistant.AgentProjectState', { formId: '4521' }]]);
   const pm = p.pmView();
   assert.equal(pm.counts.waiting, 2);
   assert.equal(pm.groups.inProgress.length, 1, 'a single item comes back as a list');
@@ -94,7 +91,7 @@ test('the list of the open application is read once, with one sweep per panel lo
   assert.equal(p.pmView(), null);
   assert.equal(p.local.PmSheetOpen, false);
   await settle();
-  assert.deepEqual(p.calls.slice(2), [['lib_ConvertigoAssistant.AgentProjectState', { formId: '4522' }]], 'one sweep per panel load');
+  assert.deepEqual(p.calls.slice(1), [['lib_ConvertigoAssistant.AgentProjectState', { formId: '4522' }]]);
 });
 
 test('the strip counts as on the S1 boards, and says it in words when the list is empty or nothing waits', () => {

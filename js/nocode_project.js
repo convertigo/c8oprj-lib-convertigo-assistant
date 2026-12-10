@@ -929,8 +929,10 @@ C8O.nocodeProject = C8O.nocodeProject || {};
   };
 
   // ---------------------------------------------------------------------------------------------------------------
-  // The sweep of the files of deleted applications (decision of 10/12): only an unambiguous "gone" deletes. verdicts:
-  // {formId: "gone" | "present" | "unknown"}; anything else, a missing verdict, an error, keeps the file.
+  // No sweep at stage 1 (decision of 11/12): a file stays until the user clears it or the account is removed. The
+  // decision table is kept for the day C8Oforms answers, with the rights of the user, whether an application is gone for
+  // good: only an unambiguous "gone" would delete. verdicts: {formId: "gone" | "present" | "unknown"}; anything else, a
+  // missing verdict, an error, keeps the file. Nothing calls it.
 
   api.SWEEP_EVERY_MS = 24 * 60 * 60 * 1000;
 
@@ -956,7 +958,6 @@ C8O.nocodeProject = C8O.nocodeProject || {};
   //   writeRefusal() -> null or {ok:false, error}   (POST from this server's page: same checks as the settings writes)
   //   userDirectory() -> java.io.File of agents/nocode/users/<userKey>, from the session's user, or null
   //   attachmentAvailable(attachment) -> boolean (its conversation still has it)
-  //   formVerdict(formId) -> "gone" | "present" | "unknown" (the sweep)
   //   now() -> ms
 
   api.engine = function (host) {
@@ -1109,37 +1110,6 @@ C8O.nocodeProject = C8O.nocodeProject || {};
       return ids;
     };
 
-    // at most once a day per user; only "gone" deletes
-    engineApi.sweep = function () {
-      var apps = appsDirectory();
-      if (apps === null || !apps.isDirectory() || typeof host.formVerdict !== "function") {
-        return { swept: false, removed: [] };
-      }
-      var marker = new File(apps, ".sweep.json");
-      var last = "";
-      try { last = (JSON.parse(readText(marker) || "{}") || {}).at || ""; } catch (_ignoreMarker) {}
-      if (!api.sweepDue(last, now())) {
-        return { swept: false, removed: [] };
-      }
-      writeAtomic(marker, JSON.stringify({ at: nowIso(now()) }));
-      var ids = engineApi.listFormIds();
-      var verdicts = {};
-      ids.forEach(function (formId) {
-        try {
-          verdicts[formId] = str(host.formVerdict(formId));
-        } catch (_unknown) {
-          verdicts[formId] = "unknown";
-        }
-      });
-      var removed = [];
-      api.sweepPlan(ids, verdicts).forEach(function (formId) {
-        try {
-          if (engineApi.remove(formId)) { removed.push(formId); }
-        } catch (_keep) {}
-      });
-      return { swept: true, removed: removed };
-    };
-
     return engineApi;
   };
 
@@ -1161,7 +1131,7 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     });
   }
 
-  // options: {formId, action: "read" | "sweep"}
+  // options: {formId}
   api.handleState = function (host, options) {
     var refusal = host.callerRefusal();
     if (refusal) {
@@ -1170,10 +1140,6 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     options = options || {};
     try {
       var engineApi = api.engine(host);
-      if (str(options.action) === "sweep") {
-        var sweep = engineApi.sweep();
-        return { ok: true, status: "ok", swept: sweep.swept, removed: sweep.removed.length };
-      }
       if (!api.validFormId(options.formId)) {
         return refused("invalid_form_id", "The application id is not valid.");
       }

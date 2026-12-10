@@ -15150,10 +15150,6 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         }
         return false;
       },
-      // the sweep of the lists of deleted applications: nothing is ever "gone" until its source is decided
-      formVerdict: function () {
-        return "unknown";
-      },
       now: function () {
         return Date.now();
       }
