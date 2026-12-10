@@ -232,7 +232,8 @@ test('the go: counts only are kept, never the accounts; the click carries the ac
   assert.equal(api.view(project).counts.waiting, 1);
   const go = api.click(project, { action: 'go', publishId: 'p3n7d', text: 'Publier la v3' }, at(6));
   assert.equal(go.line, 'This message gives the go p3n7d: publish revision 45-abc of application 4521 now (nocode-form-publish confirm:true, accessKey k1f00d).');
-  assert.equal(go.pass, null, 'the single-use pass is not wired yet');
+  assert.equal('pass' in go, false, 'the lock of the go is not wired');
+  assert.equal(JSON.stringify(project).includes('pass'), false, 'the list never keeps a pass');
   assert.equal(api.click(project, { action: 'not_now', publishId: 'p3n7d' }).error.code, 'stale_card');
 
   const other = withRequests();
@@ -243,13 +244,16 @@ test('the go: counts only are kept, never the accounts; the click carries the ac
   assert.equal(goUnavailable.line, 'This message gives the go p1unav: publish revision 9-x of application 4521 now (nocode-form-publish confirm:true).');
 });
 
-test('the single-use pass of a go can be recorded (not wired): tied to the revision and the access key, it expires', () => {
-  const project = withRequests();
-  api.applyCall(project, { tool: 'nocode-publish-ask', callId: 'c8', answer: { status: 'ok', id: 'p3n7d', rev: '45-abc', version: '3',
-    access: { status: 'computed', key: 'k1f00d', losingCount: 0, gainingCount: 0 } } }, at(5));
-  const go = api.click(project, { action: 'go', publishId: 'p3n7d', issuePass: true }, at(6));
-  deq(plain(go.pass), { rev: '45-abc', issuedAt: new Date(at(6)).toISOString(), expiresAt: new Date(at(21)).toISOString(), accessKey: 'k1f00d' });
+test('the lock of the go, drawn as contract 3.7 (not wired): a record of what the user saw, 10 minutes, the server store', () => {
+  const publish = { id: 'p3n7d', rev: '45-abc', access: { status: 'computed', key: 'k1f00d' } };
+  deq(api.goPass(publish, '4521', 'pm-alice_test.local--d6f9e37a163c7e70', at(6)),
+    { user: 'pm-alice_test.local--d6f9e37a163c7e70', formId: '4521', rev: '45-abc', goId: 'p3n7d', at: at(6), accessKey: 'k1f00d' });
+  deq(api.goPass({ id: 'p1unav', rev: '9-x', access: { status: 'unavailable', key: 'ignored' } }, '4521', 'u', at(6)),
+    { user: 'u', formId: '4521', rev: '9-x', goId: 'p1unav', at: at(6) });
+  assert.equal(api.GO_PASS_TTL_MS, 10 * 60 * 1000);
+  assert.equal(api.PUBLISH_PASSES_KEY, 'lib_ConvertigoMCP.publishPasses');
   assert.equal(api.GO_PASS_ENABLED, false);
+  assert.equal(/PUBLISH_PASSES_KEY\)|publishPasses\)/.test(source), false, 'nothing writes the store');
 });
 
 test('not now is told to the next turn; the publication marks done requests online and keeps its counts', () => {

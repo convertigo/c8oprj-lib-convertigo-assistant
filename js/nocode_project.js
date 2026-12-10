@@ -45,10 +45,14 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     writeBytes: 256 * 1024, // written at most: the oldest answered entries go first (fitToSize)
     context: 2000
   };
-  // The single-use pass of a go (asked 10/12, not wired yet): kept on the go, ready for the MCP to check before a
-  // publication when the user decides that a publication needs the click.
+  // The lock of the go (contract 3.7), drawn but not wired until the user decides it: at the click on Publish vN, a
+  // sequence of the Assistant (AgentPublishGo) would write in the server store, under PUBLISH_PASSES_KEY, the record
+  // goPass makes: {user, formId, rev, accessKey, goId, at}, the user being the one of the panel's session. The MCP would
+  // consume it once, for the same user, application and revision, within GO_PASS_TTL_MS. Nothing writes it at stage 1,
+  // and the list file never keeps it.
   api.GO_PASS_ENABLED = false;
-  api.GO_PASS_TTL_MS = 15 * 60 * 1000;
+  api.PUBLISH_PASSES_KEY = "lib_ConvertigoMCP.publishPasses";
+  api.GO_PASS_TTL_MS = 10 * 60 * 1000;
 
   function str(value) {
     return value == null ? "" : String(value);
@@ -308,12 +312,6 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     if (note.length) { out.note = note; }
     var sharing = asObject(p.sharing);
     if (sharing) { out.sharing = { losingCount: asNumber(sharing.losingCount), gainingCount: asNumber(sharing.gainingCount) }; }
-    var pass = asObject(p.pass);
-    if (pass && trim(pass.issuedAt).length) {
-      out.pass = { rev: line(pass.rev, 80), issuedAt: line(pass.issuedAt, 40), expiresAt: line(pass.expiresAt, 40) };
-      if (trim(pass.accessKey).length) { out.pass.accessKey = line(pass.accessKey, 128); }
-      if (trim(pass.usedAt).length) { out.pass.usedAt = line(pass.usedAt, 40); }
-    }
     ["publishedVersion", "conversationId", "askedAt", "answeredAt", "publishedAt"].forEach(function (key) {
       if (trim(p[key]).length) { out[key] = line(p[key], 120); }
     });
@@ -644,11 +642,14 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     return id ? findById(project.requests, id) : null;
   }
 
-  function goPass(publish, at, now) {
-    var issued = typeof now === "number" ? now : Date.now();
-    var pass = { rev: publish.rev || "", issuedAt: at, expiresAt: nowIso(issued + api.GO_PASS_TTL_MS) };
-    if (publish.access && publish.access.key) { pass.accessKey = publish.access.key; }
-    return pass;
+  // the record of the lock of the go (contract 3.7): what the user saw when clicking, for the MCP to check
+  function goPass(publish, formId, user, now) {
+    var record = { user: str(user), formId: str(formId), rev: str(publish && publish.rev), goId: str(publish && publish.id),
+      at: typeof now === "number" ? now : Date.now() };
+    if (publish && publish.access && publish.access.status === "computed" && publish.access.key) {
+      record.accessKey = publish.access.key;
+    }
+    return record;
   }
   api.goPass = goPass;
 
@@ -759,12 +760,9 @@ C8O.nocodeProject = C8O.nocodeProject || {};
         return { ok: true, message: "", line: "" };
       }
       p.state = "go";
-      if (api.GO_PASS_ENABLED || input.issuePass === true) {
-        p.pass = goPass(p, at, now);
-      }
       var key = p.access && p.access.status === "computed" && p.access.key ? ", accessKey " + p.access.key : "";
       trimProject(project);
-      return { ok: true, message: text, pass: p.pass || null,
+      return { ok: true, message: text,
         line: "This message gives the go " + p.id + ": publish revision " + (p.rev || "?") + " of application " + project.formId + " now (nocode-form-publish confirm:true" + key + ")." };
     }
     return refused("unknown_action", "Unknown action.");

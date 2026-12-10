@@ -99,7 +99,8 @@ test('the strip counts as on the S1 boards, and says it in words when the list i
   const p = panel();
   const pm = p.pmShape(VIEW);
   assert.deepEqual(plain(p.pmStrip(pm)), { empty: '', parts: [
-    { kind: 'waiting', text: '2 vous attendent' }, { kind: 'progress', text: '1 en cours' }, { kind: 'done', text: '4 faites' }] });
+    { kind: 'waiting', text: '2 vous attendent' }, { kind: 'progress', text: '1 en cours' }, { kind: 'done', text: '3 faites' }] });
+  assert.equal(p.pmGroups(pm).find(g => g.kind === 'done').items.length, 3, 'the strip counts what the list shows');
   assert.equal(p.pmStrip(p.pmShape({ formId: '4521', empty: true })).empty, 'Aucune demande pour l\u2019instant');
   const quiet = p.pmShape({ ...VIEW, counts: { waiting: 0, inProgress: 0, notStarted: 0, done: 0, online: 4 }, online: { version: '3' } });
   assert.equal(p.pmStrip(quiet).empty, 'Rien ne vous attend \u00b7 v3 en ligne');
@@ -292,4 +293,16 @@ test('a click is recorded, then its message sent as the user\u2019s; put off and
   await settle();
   assert.deepEqual(p.sent, ['Liste fixe'], 'a refused click sends nothing');
   assert.equal(p.local.PmCardError, 'Le clic n\u2019a pas \u00e9t\u00e9 enregistr\u00e9. R\u00e9essayez.');
+});
+
+test('the catalog says never published while the journal speaks of a v2: the box says why and offers no v1', () => {
+  const p = panel();
+  p.local.NoCodeContextCatalog = { selectedForm: { id: '4521', publication: { status: 'never' } } };
+  const pm = p.pmShape(VIEW);
+  assert.deepEqual(plain(p.pmPublication(pm)), { title: 'Pas encore publi\u00e9e',
+    line: 'Le journal parle d\u2019une v2, mais l\u2019appli n\u2019est plus en ligne. 3 changements valid\u00e9s ne sont pas encore en ligne.', next: '' });
+  assert.equal(p.pmGroups(pm).find(g => g.kind === 'done').title, 'Faites', 'the same title at every width, from the catalog');
+  p.local.NoCodeContextCatalog = { selectedForm: { id: '4521', publication: { status: 'published', version: '2' } } };
+  assert.equal(p.pmGroups(pm).find(g => g.kind === 'done').title, 'Faites depuis la v2');
+  assert.equal(p.pmPublication(pm).next, '3');
 });
