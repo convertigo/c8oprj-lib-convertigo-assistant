@@ -409,3 +409,15 @@ test('the two sequences: Hidden, authenticated, listed in the project, no variab
   assert.ok(host.includes('if (isLocalStudio())'));
   assert.ok(host.includes('return "unknown";'), 'no sweep source decided yet: nothing is ever gone');
 });
+
+test('the journal reads like the board: question, answer, recommended, request, Changer on the newest entry only', () => {
+  const project = withRequests();
+  askDecision(project, 'c5', 'run2');
+  api.click(project, { action: 'decide', decisionId: 'd4m1q', option: 1 }, at(5));
+  let journal = api.journal(project);
+  deq(journal.map(e => [e.kind, e.answer, e.recommended, e.request, e.current]), [['decided', 'liste fixe', true, 'Ajouter le motif d’absence', true]]);
+  assert.equal(journal[0].question, 'Motif d’absence : une liste fixe ou un texte libre ?');
+  api.click(project, { action: 'change', decisionId: 'd4m1q', option: 2 }, at(7));
+  journal = api.journal(project);
+  deq(journal.map(e => [e.kind, e.answer, e.recommended, e.current]), [['changed', 'texte libre', false, true], ['decided', 'liste fixe', true, false]]);
+});

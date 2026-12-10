@@ -817,6 +817,8 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     };
   };
 
+  // Newest first. A decision gives its first answer then each change; the newest entry of a decision is "current" (the
+  // panel offers Changer there).
   api.journal = function (project) {
     var entries = [];
     var titleOf = function (requestId) {
@@ -825,16 +827,27 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     };
     project.decisions.forEach(function (d) {
       if (d.state === "decided" && d.answer) {
-        var answer = d.answer.own ? d.answer.text : (d.answer.short || d.answer.label);
         var history = d.changes || [];
-        // the first answer, then each change
-        entries.push({ kind: "decided", at: d.decidedAt || d.answeredAt, id: d.id,
-          title: d.topic || d.question, detail: history.length ? history[0].from : answer, own: d.answer.own === true });
-        history.forEach(function (c) {
-          entries.push({ kind: "changed", at: c.at, id: d.id, title: d.topic || d.question, detail: c.to, from: c.from });
+        var label = function (text) {
+          for (var i = 0; i < d.options.length; i++) {
+            if (d.options[i].label === text) { return d.options[i]; }
+          }
+          return null;
+        };
+        var first = history.length ? history[0].from : (d.answer.own ? d.answer.text : d.answer.label);
+        var push = function (kind, at, answer, extra) {
+          var option = label(answer);
+          var entry = { kind: kind, at: at, id: d.id, question: d.question, topic: d.topic || "", answer: (option && option.short) || answer,
+            recommended: !!(option && option.recommended), request: titleOf(d.requestId) };
+          for (var key in extra) { if (Object.prototype.hasOwnProperty.call(extra, key)) { entry[key] = extra[key]; } }
+          entries.push(entry);
+        };
+        push("decided", d.decidedAt || d.answeredAt, first, { own: !history.length && d.answer.own === true, current: !history.length });
+        history.forEach(function (c, i) {
+          push("changed", c.at, c.to, { from: c.from, current: i === history.length - 1 });
         });
       } else if (d.state === "put_off") {
-        entries.push({ kind: "put_off", at: d.answeredAt, id: d.id, title: d.topic || d.question });
+        entries.push({ kind: "put_off", at: d.answeredAt, id: d.id, question: d.question, topic: d.topic || "", request: titleOf(d.requestId) });
       }
     });
     project.validations.forEach(function (v) {
