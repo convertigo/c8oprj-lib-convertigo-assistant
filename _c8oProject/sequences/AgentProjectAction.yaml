@@ -1,0 +1,52 @@
+accessibility: Hidden
+authenticatedContextRequired: true
+comment: 'No Code project-manager mode, stage 1 (js/nocode_project.js): a click of the user on a card (decide, decide_own, put_off, change, validate, retouch, go, not_now) or the clearing of the list and journal of one application (clear). Answers the message to send and its context line. Hidden, POST from this server only (the checks of the settings writes); the user is the one of the session and needs the Tigo right.'
+responseTimeout: 30
+↓Run [steps.SimpleStep-1797610000011]: 
+  expression: |
+    'include("js/tigo_request_logs.js");
+    include("js/agent_bridge_client.js");
+    include("js/nocode_project.js");
+    result = C8O.nocodeProject.handleAction(C8O.assistantAgentBridge.noCodeProjectHost(), {
+      formId: typeof formId === "undefined" ? "" : formId,
+      action: typeof action === "undefined" ? "" : action,
+      decisionId: typeof decisionId === "undefined" ? "" : decisionId,
+      validationId: typeof validationId === "undefined" ? "" : validationId,
+      publishId: typeof publishId === "undefined" ? "" : publishId,
+      option: typeof option === "undefined" ? "" : option,
+      text: typeof text === "undefined" ? "" : text
+    });'
+↓result [steps.JsonToXmlStep-1797610000012]: 
+  jsonObject: 
+    - xmlizable: 
+      - ↑classname: com.twinsoft.convertigo.beans.steps.SmartType
+      - SmartType: 
+        - ↑mode: JS
+        - →→: result
+  key: 
+    - xmlizable: 
+      - ↑classname: com.twinsoft.convertigo.beans.steps.SmartType
+      - SmartType: 
+        - ↑mode: PLAIN
+        - →→: result
+↓formId [variables.RequestableVariable-1797610000013]: 
+  comment: Id of the C8Oforms application (digits only).
+  description: Id of the C8Oforms application (digits only).
+↓action [variables.RequestableVariable-1797610000014]: 
+  comment: decide, decide_own, put_off, change, validate, retouch, go, not_now or clear.
+  description: decide, decide_own, put_off, change, validate, retouch, go, not_now or clear.
+↓decisionId [variables.RequestableVariable-1797610000015]: 
+  comment: The decision of the card (decide, decide_own, put_off, change).
+  description: The decision of the card (decide, decide_own, put_off, change).
+↓validationId [variables.RequestableVariable-1797610000016]: 
+  comment: The change to validate (validate, retouch).
+  description: The change to validate (validate, retouch).
+↓publishId [variables.RequestableVariable-1797610000017]: 
+  comment: The publication of the go card (go, not_now).
+  description: The publication of the go card (go, not_now).
+↓option [variables.RequestableVariable-1797610000018]: 
+  comment: The option chosen, from 1 (decide, change).
+  description: The option chosen, from 1 (decide, change).
+↓text [variables.RequestableVariable-1797610000019]: 
+  comment: The user's words (decide_own, retouch) or the message the panel shows (validate, go).
+  description: The user's words (decide_own, retouch) or the message the panel shows (validate, go).

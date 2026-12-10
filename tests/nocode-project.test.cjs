@@ -1,0 +1,411 @@
+// Tigo No Code in project-manager mode, stage 1: the requests, decisions, validations and go of one user on one
+// application, kept by the Assistant (js/nocode_project.js). The MCP half (the four shared tools) is tested in
+// lib_ConvertigoMCP.
+// node --test tests/nocode-project.test.cjs
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const root = path.resolve(__dirname, '..');
+const source = fs.readFileSync(path.join(root, 'js', 'nocode_project.js'), 'utf8');
+
+// A small java.io / java.nio over Node's fs, enough for the engine side.
+function fakePackages() {
+  class JString {
+    constructor(value, charset) { this.text = Buffer.isBuffer(value) ? value.toString('utf8') : String(value); }
+    getBytes() { return Buffer.from(this.text, 'utf8'); }
+    toString() { return this.text; }
+  }
+  class JPath { constructor(p) { this.p = p; } }
+  class JFile {
+    constructor(parent, child) {
+      this.p = child === undefined ? String(parent) : path.join(parent instanceof JFile ? parent.p : String(parent), String(child));
+    }
+    getPath() { return this.p; }
+    getName() { return path.basename(this.p); }
+    getParentFile() { const d = path.dirname(this.p); return d === this.p ? null : new JFile(d); }
+    getCanonicalFile() { return new JFile(path.resolve(this.p)); }
+    isDirectory() { try { return fs.statSync(this.p).isDirectory(); } catch (e) { return false; } }
+    isFile() { try { return fs.statSync(this.p).isFile(); } catch (e) { return false; } }
+    exists() { return fs.existsSync(this.p); }
+    mkdirs() { fs.mkdirSync(this.p, { recursive: true }); return true; }
+    length() { return fs.statSync(this.p).size; }
+    listFiles() { return this.isDirectory() ? fs.readdirSync(this.p).map(n => new JFile(this.p, n)) : null; }
+    delete() { try { fs.rmSync(this.p, { recursive: false }); return true; } catch (e) { try { fs.rmdirSync(this.p); return true; } catch (e2) { return false; } } }
+    toPath() { return new JPath(this.p); }
+    toString() { return this.p; }
+    static createTempFile(prefix, suffix, dir) { const f = new JFile(dir, prefix + Math.random().toString(36).slice(2) + suffix); fs.writeFileSync(f.p, ''); return f; }
+  }
+  const locks = new Set();
+  return {
+    java: {
+      io: {
+        File: JFile,
+        RandomAccessFile: class {
+          constructor(file) { this.file = file.p; fs.writeFileSync(this.file, ''); }
+          getChannel() {
+            const file = this.file;
+            return {
+              tryLock() { if (locks.has(file)) return null; locks.add(file); return { release() { locks.delete(file); } }; },
+              close() {}
+            };
+          }
+        }
+      },
+      lang: { String: JString, Thread: { sleep() {} } },
+      nio: {
+        file: {
+          Files: {
+            readAllBytes: p => fs.readFileSync(p.p),
+            write: (p, bytes) => fs.writeFileSync(p.p, bytes),
+            move: (a, b) => fs.renameSync(a.p, b.p)
+          },
+          StandardCopyOption: { ATOMIC_MOVE: 'ATOMIC_MOVE', REPLACE_EXISTING: 'REPLACE_EXISTING' }
+        },
+        charset: { StandardCharsets: { UTF_8: 'UTF-8' } }
+      }
+    },
+    locks
+  };
+}
+
+function load() {
+  const box = { Packages: fakePackages() };
+  vm.runInNewContext(source, box);
+  return { api: box.C8O.nocodeProject, Packages: box.Packages };
+}
+
+const { api } = load();
+const plain = value => JSON.parse(JSON.stringify(value));
+// values made in the vm realm: compared as plain JSON
+const deq = (actual, expected, message) => assert.deepEqual(plain(actual), plain(expected), message);
+const T0 = Date.parse('2026-12-10T22:00:00Z');
+const at = minutes => T0 + minutes * 60000;
+
+function withRequests() {
+  const project = api.empty('4521', T0);
+  api.applyCall(project, { tool: 'mcp__convertigo__nocode-requests-update', callId: 'c1', runId: 'run1', conversationId: 'conv1', answer: {
+    status: 'ok',
+    requests: [
+      { id: 'r7k2p', title: 'Ajouter le motif d’absence', status: 'not_started', page: 'Demande' },
+      { id: 'r2b8c', title: 'Boutons Valider et Refuser pour le manager', status: 'in_progress', page: 'Validation' },
+      { id: 'r5t1z', title: 'Afficher le solde de congés', status: 'in_progress', page: 'Demande', attachment: 'capture.png' },
+      { id: 'r6y3w', title: 'Calculer la date de retour', status: 'not_started', after: 'r5t1z', page: 'Demande' }
+    ],
+    created: ['r7k2p', 'r2b8c', 'r5t1z', 'r6y3w'], next: '...'
+  } }, at(1));
+  return project;
+}
+
+function askDecision(project, callId, runId, id = 'd4m1q') {
+  return api.applyCall(project, { tool: 'Convertigo_nocode-decision-ask', callId, runId, conversationId: 'conv1', answer: JSON.stringify({
+    status: 'ok', id, question: 'Motif d’absence : une liste fixe ou un texte libre ?', why: 'Votre réponse change la page Demande.',
+    topic: 'Motif d’absence', requestId: 'r7k2p',
+    options: [
+      { label: 'Liste fixe : Congés payés, RTT, Maladie, Sans solde', short: 'liste fixe', recommended: true },
+      { label: 'Texte libre', short: 'texte libre' },
+      { label: 'Liste fixe et précision libre' }
+    ]
+  }) }, at(2));
+}
+
+test('formId: only a C8Oforms application id ever reaches a path', () => {
+  for (const ok of ['1', '4521', '12345678901234567890']) assert.equal(api.validFormId(ok), true, ok);
+  for (const bad of [undefined, null, '', ' 12', '12 ', '..', '../1', '1/2', '1\\2', '12a', 'published_12', '%2e%2e',
+    '1\u0000', '123456789012345678901', '-1', '1.5', 'C8Oreserved_x']) {
+    assert.equal(api.validFormId(bad), false, JSON.stringify(bad));
+  }
+});
+
+test('the engine refuses an invalid formId before building any path, and keeps each user in their folder', () => {
+  const { api: engineSide } = load();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-'));
+  const host = { callerRefusal: () => null, writeRefusal: () => null, userDirectory: () => null, now: () => T0 };
+  const Packages = fakePackages();
+  const box = { Packages };
+  vm.runInNewContext(source, box);
+  const pm = box.C8O.nocodeProject;
+  host.userDirectory = () => new Packages.java.io.File(path.join(dir, 'users', 'alice'));
+  for (const bad of ['../bob', '..', '1/../../x', '']) {
+    const read = pm.handleState(host, { formId: bad });
+    assert.equal(read.ok, false);
+    assert.equal(read.error.code, 'invalid_form_id');
+    const write = pm.handleAction(host, { formId: bad, action: 'clear' });
+    assert.equal(write.error.code, 'invalid_form_id');
+  }
+  assert.equal(fs.existsSync(path.join(dir, 'users')), false, 'nothing created for a refused id');
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.ok(engineSide);
+});
+
+test('requests: created and updated by id, once per call, a failed call changes nothing', () => {
+  const project = withRequests();
+  deq(project.requests.map(r => r.id), ['r7k2p', 'r2b8c', 'r5t1z', 'r6y3w']);
+  assert.equal(project.requests[2].attachment.name, 'capture.png');
+  assert.equal(project.requests[2].attachment.conversationId, 'conv1');
+  const again = api.applyCall(project, { tool: 'nocode-requests-update', callId: 'c1', answer: { status: 'ok', requests: [{ id: 'r7k2p', title: 'X', status: 'done' }] } }, at(3));
+  assert.equal(again.reason, 'already_applied');
+  assert.equal(project.requests[0].title, 'Ajouter le motif d’absence');
+  const failed = api.applyCall(project, { tool: 'nocode-requests-update', callId: 'c2', answer: { status: 'error', error: { code: 'x' } } }, at(3));
+  assert.equal(failed.applied, false);
+  api.applyCall(project, { tool: 'mcp_Convertigo.nocode_requests_update', callId: 'c3', answer: { status: 'ok', requests: [{ id: 'r5t1z', status: 'done' }] } }, at(4));
+  const solde = project.requests.find(r => r.id === 'r5t1z');
+  assert.equal(solde.status, 'done');
+  assert.equal(solde.title, 'Afficher le solde de congés', 'a field left out keeps its value');
+  assert.ok(solde.doneAt);
+  assert.equal(api.applyCall(project, { tool: 'nocode-form-get', callId: 'c4', answer: { status: 'ok' } }).reason, 'not_a_project_tool');
+});
+
+test('a decision: one card per turn, the request waits, a choice answers it once', () => {
+  const project = withRequests();
+  askDecision(project, 'c5', 'run2', 'd1aaaa');
+  askDecision(project, 'c6', 'run2', 'd4m1q');
+  deq(project.decisions.map(d => [d.id, d.state]), [['d1aaaa', 'replaced'], ['d4m1q', 'open']]);
+  assert.equal(project.decisions[1].options[0].recommended, true);
+  const view = api.view(project);
+  assert.equal(view.groups.waiting[0].id, 'r7k2p');
+  assert.equal(view.groups.waiting[0].decisionId, 'd4m1q');
+  assert.equal(view.counts.waiting, 1);
+  const answer = api.click(project, { action: 'decide', decisionId: 'd4m1q', option: 1 }, at(5));
+  assert.equal(answer.ok, true);
+  assert.equal(answer.message, 'Liste fixe : Congés payés, RTT, Maladie, Sans solde');
+  assert.equal(answer.line, 'This message answers decision d4m1q: option 1 "Liste fixe : Congés payés, RTT, Maladie, Sans solde" (recommended).');
+  assert.equal(api.click(project, { action: 'decide', decisionId: 'd4m1q', option: 2 }, at(6)).error.code, 'stale_card');
+  const changed = api.click(project, { action: 'change', decisionId: 'd4m1q', option: 2 }, at(7));
+  assert.match(changed.line, /^This message changes decision d4m1q: from "Liste fixe : .*" to "Texte libre"\.$/);
+  const journal = api.journal(project);
+  deq(journal.map(e => e.kind), ['changed', 'decided']);
+  assert.equal(api.click(project, { action: 'decide', decisionId: 'dzzzzz', option: 1 }).error.code, 'unknown_card');
+  assert.equal(api.click(project, { action: 'decide_own', decisionId: 'd4m1q', text: '' }).error.code, 'stale_card');
+});
+
+test('put off: the question stays waiting, the next turn is told once; own words answer it', () => {
+  const project = withRequests();
+  askDecision(project, 'c5', 'run2');
+  const later = api.click(project, { action: 'put_off', decisionId: 'd4m1q' }, at(5));
+  deq([later.message, later.line], ['', '']);
+  assert.equal(api.view(project).groups.waiting[0].putOff, true);
+  deq(api.takePending(project), ['Decision d4m1q put off by the user: do not ask it again unless the user brings it back.']);
+  deq(api.takePending(project), []);
+  assert.equal(api.click(project, { action: 'decide_own', decisionId: 'd4m1q', text: '   ' }).error.code, 'empty_answer');
+  const own = api.click(project, { action: 'decide_own', decisionId: 'd4m1q', text: 'Une liste, mais avec Autre' }, at(8));
+  assert.equal(own.message, 'Une liste, mais avec Autre');
+  assert.equal(own.line, "This message answers decision d4m1q in the user's own words.");
+});
+
+test('a validation: Valider makes the request done, Retoucher sends it back with the user’s words', () => {
+  const project = withRequests();
+  api.applyCall(project, { tool: 'nocode-validation-ask', callId: 'c7', runId: 'run3', answer: {
+    status: 'ok', id: 'v8k2c', requestId: 'r2b8c', page: { name: 'Validation', pageTechName: 'validation_page' },
+    after: { url: 'viewer/4521/:edit/:i?previewFrame=1&previewPage=validation_page' },
+    before: { url: 'viewer/published_4521/:edit/:i?previewFrame=1&previewPage=validation_page', version: '2' }
+  } }, at(3));
+  assert.equal(api.view(project).groups.waiting[0].validationId, 'v8k2c');
+  assert.equal(project.validations[0].page.techName, 'validation_page');
+  assert.equal(project.validations[0].beforeVersion, '2');
+  assert.equal(api.click(project, { action: 'retouch', validationId: 'v8k2c', text: '' }).error.code, 'empty_answer');
+  const ok = api.click(project, { action: 'validate', validationId: 'v8k2c', text: 'C’est validé.' }, at(4));
+  assert.equal(ok.line, 'This message validates v8k2c (request r2b8c): it is done.');
+  assert.equal(project.requests.find(r => r.id === 'r2b8c').status, 'done');
+  assert.equal(api.view(project).groups.done[0].id, 'r2b8c');
+  assert.equal(api.click(project, { action: 'retouch', validationId: 'v8k2c', text: 'plus grand' }).error.code, 'stale_card');
+  assert.equal(api.journal(project)[0].kind, 'validated');
+});
+
+test('the go: counts only are kept, never the accounts; the click carries the access key; unavailable carries none', () => {
+  const project = withRequests();
+  api.applyCall(project, { tool: 'nocode-publish-ask', callId: 'c8', answer: {
+    status: 'ok', id: 'p3n7d', rev: '45-abc',
+    access: { status: 'computed', key: 'k1f00d', losing: [{ who: 'bob@corp.example', kind: 'user', roles: ['shared'] }], losingCount: 1,
+      gaining: [{ who: 'ines.t@corp.example', kind: 'user', roles: ['edit'] }], gainingCount: 1, reach: { users: 12, groups: 2, anyone: false } },
+    version: '3', current: { version: '2', access: 'authenticated' }, validation: { errorCount: 0, warningCount: 1 },
+    checks: ['3 pages regardées dans l’aperçu']
+  } }, at(5));
+  const stored = JSON.stringify(project);
+  assert.equal(stored.includes('bob@corp.example'), false);
+  assert.equal(stored.includes('ines.t@corp.example'), false);
+  deq(plain(project.publishes[0].access), { status: 'computed', key: 'k1f00d', losingCount: 1, gainingCount: 1, reach: { users: 12, groups: 2, anyone: false } });
+  assert.equal(api.view(project).open.publish.id, 'p3n7d');
+  assert.equal(api.view(project).counts.waiting, 1);
+  const go = api.click(project, { action: 'go', publishId: 'p3n7d', text: 'Publier la v3' }, at(6));
+  assert.equal(go.line, 'This message gives the go p3n7d: publish revision 45-abc of the open app now (nocode-form-publish confirm:true, accessKey k1f00d).');
+  assert.equal(go.pass, null, 'the single-use pass is not wired yet');
+  assert.equal(api.click(project, { action: 'not_now', publishId: 'p3n7d' }).error.code, 'stale_card');
+
+  const other = withRequests();
+  api.applyCall(other, { tool: 'nocode-publish-ask', callId: 'c9', answer: { status: 'ok', id: 'p1unav', rev: '9-x', version: '1',
+    access: { status: 'unavailable', reason: 'unsupported', key: 'ignored' }, current: null, validation: { errorCount: 0, warningCount: 0 } } }, at(5));
+  deq(plain(other.publishes[0].access), { status: 'unavailable', reason: 'unsupported' });
+  const goUnavailable = api.click(other, { action: 'go', publishId: 'p1unav' }, at(6));
+  assert.equal(goUnavailable.line, 'This message gives the go p1unav: publish revision 9-x of the open app now (nocode-form-publish confirm:true).');
+});
+
+test('the single-use pass of a go can be recorded (not wired): tied to the revision and the access key, it expires', () => {
+  const project = withRequests();
+  api.applyCall(project, { tool: 'nocode-publish-ask', callId: 'c8', answer: { status: 'ok', id: 'p3n7d', rev: '45-abc', version: '3',
+    access: { status: 'computed', key: 'k1f00d', losingCount: 0, gainingCount: 0 } } }, at(5));
+  const go = api.click(project, { action: 'go', publishId: 'p3n7d', issuePass: true }, at(6));
+  deq(plain(go.pass), { rev: '45-abc', issuedAt: new Date(at(6)).toISOString(), expiresAt: new Date(at(21)).toISOString(), accessKey: 'k1f00d' });
+  assert.equal(api.GO_PASS_ENABLED, false);
+});
+
+test('not now is told to the next turn; the publication marks done requests online and keeps its counts', () => {
+  const project = withRequests();
+  api.applyCall(project, { tool: 'nocode-requests-update', callId: 'c2', answer: { status: 'ok', requests: [{ id: 'r2b8c', status: 'done' }] } }, at(2));
+  api.applyCall(project, { tool: 'nocode-publish-ask', callId: 'c3', answer: { status: 'ok', id: 'p1aaaa', rev: '1-a', version: '3', current: { version: '2', access: 'authenticated' },
+    access: { status: 'computed', key: 'k', losingCount: 0, gainingCount: 0 } } }, at(3));
+  api.click(project, { action: 'not_now', publishId: 'p1aaaa' }, at(4));
+  deq(api.takePending(project), ['The user said "not now" to p1aaaa: do not publish.']);
+  api.applyCall(project, { tool: 'nocode-publish-ask', callId: 'c4', answer: { status: 'ok', id: 'p2bbbb', rev: '2-b', version: '3',
+    access: { status: 'computed', key: 'k2', losingCount: 1, gainingCount: 0 } } }, at(5));
+  api.click(project, { action: 'go', publishId: 'p2bbbb' }, at(6));
+  api.applyCall(project, { tool: 'nocode-form-publish', callId: 'c5', answer: { status: 'ok', published: true, version: '3',
+    sharing: { losing: [{ who: 'bob' }], gaining: [] } } }, at(7));
+  assert.equal(project.online.version, '3');
+  assert.equal(project.requests.find(r => r.id === 'r2b8c').publishedIn, '3');
+  deq(plain(project.publishes[1].sharing), { losingCount: 1, gainingCount: 0 });
+  assert.equal(JSON.stringify(project).includes('"bob"'), false);
+  const view = api.view(project);
+  assert.equal(view.counts.online, 1);
+  assert.equal(view.groups.done.length, 0);
+  deq(api.journal(project).map(e => e.kind), ['published', 'not_now']);
+});
+
+test('the context lines of a turn follow the contract and stay under 2,000 characters', () => {
+  const project = withRequests();
+  askDecision(project, 'c5', 'run2');
+  const text = api.contextLines(project, ['This message answers decision d4m1q: option 1 "Liste fixe" (recommended).']);
+  assert.match(text, /^- Requests of this application \(yours, kept by the panel; change them with nocode-requests-update by id\):\n/);
+  assert.match(text, /\n  - r7k2p · to decide \(d4m1q\) · "Ajouter le motif d’absence" · page Demande\n/);
+  assert.match(text, /\n  - r6y3w · not started · after r5t1z · "Calculer la date de retour" · page Demande/);
+  assert.match(text, /\n- Open decision: d4m1q "Motif/);
+  assert.match(text, /\n- This message answers decision d4m1q: option 1 "Liste fixe" \(recommended\)\.$/);
+  const big = api.empty('4521', T0);
+  const many = [];
+  for (let i = 0; i < 120; i++) many.push({ id: 'r' + String(10000 + i).padStart(5, '0').slice(-5).replace(/^/, '').slice(0, 5), title: 'Demande numéro ' + i + ' avec un titre assez long', status: i % 2 ? 'done' : 'in_progress' });
+  many.forEach((r, i) => { r.id = 'r' + (i + 36 * 36 * 36 * 36).toString(36).slice(-5); });
+  for (let i = 0; i < many.length; i += 4) api.applyCall(big, { tool: 'nocode-requests-update', callId: 'b' + i, answer: { status: 'ok', requests: many.slice(i, i + 4) } }, at(1));
+  const long = api.contextLines(big, ['This message validates v8k2c (request r2b8c): it is done.']);
+  assert.ok(long.length <= 2000, String(long.length));
+  assert.match(long, /This message validates v8k2c/);
+});
+
+test('bounds: answered entries are trimmed, open ones always stay, applied ids are bounded', () => {
+  const project = withRequests();
+  for (let i = 0; i < 230; i++) {
+    const id = 'd' + (i + 36 * 36 * 36 * 36).toString(36).slice(-5);
+    askDecision(project, 'k' + i, 'run' + i, id);
+    if (i < 229) api.click(project, { action: 'decide', decisionId: id, option: 1 }, at(10 + i));
+  }
+  assert.equal(project.decisions.filter(d => d.state === 'decided').length, 200);
+  assert.equal(project.decisions.filter(d => d.state === 'open').length, 1);
+  assert.ok(project.applied.length <= api.LIMITS.applied);
+  assert.ok(api.journal(project).length <= api.LIMITS.journal);
+});
+
+test('reading a file: another application, another version or broken entries never come back', () => {
+  const project = withRequests();
+  const text = JSON.parse(JSON.stringify(project));
+  assert.equal(api.normalize(text, '9999').requests.length, 0);
+  assert.equal(api.normalize({ ...text, v: 2 }, '4521').requests.length, 0);
+  text.requests.push({ id: '../x', title: 'bad' }, { id: 'r00000', title: '' }, { id: 'r7k2p', title: 'duplicate' });
+  text.decisions = [{ id: 'd00000', question: 'q', options: [{ label: 'only one' }] }];
+  const read = api.normalize(text, '4521');
+  deq(read.requests.map(r => r.id), ['r7k2p', 'r2b8c', 'r5t1z', 'r6y3w']);
+  assert.equal(read.decisions.length, 0);
+});
+
+test('the sweep deletes only on an unambiguous "gone", at most once a day', () => {
+  deq(api.sweepPlan(['1', '2', '3', '4', '5', '../6'], { 1: 'gone', 2: 'present', 3: 'unknown', 4: 'error', '../6': 'gone' }), ['1']);
+  assert.equal(api.sweepDue('', T0), true);
+  assert.equal(api.sweepDue(new Date(T0).toISOString(), at(60)), false);
+  assert.equal(api.sweepDue(new Date(T0).toISOString(), at(24 * 60)), true);
+  assert.equal(api.sweepDue(new Date(at(60)).toISOString(), T0), true, 'a date in the future does not block the sweep');
+});
+
+test('engine: files on disk per user and application, written whole, cleared on demand, swept on "gone" only', () => {
+  const Packages = fakePackages();
+  const box = { Packages };
+  vm.runInNewContext(source, box);
+  const pm = box.C8O.nocodeProject;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-'));
+  let user = 'alice';
+  let clock = T0;
+  const verdicts = { 4521: 'gone', 4522: 'unknown', 4523: 'present' };
+  const host = {
+    callerRefusal: () => null, writeRefusal: () => null, now: () => clock,
+    userDirectory: () => new Packages.java.io.File(path.join(dir, 'agents', 'nocode', 'users', user)),
+    formVerdict: id => { if (id === '4524') throw new Error('network'); return verdicts[id]; }
+  };
+  const engine = pm.engine(host);
+  engine.update('4521', project => { pm.applyCall(project, { tool: 'nocode-requests-update', callId: 'c1', answer: { status: 'ok', requests: [{ id: 'r7k2p', title: 'Motif', status: 'not_started' }] } }, clock); });
+  const file = path.join(dir, 'agents', 'nocode', 'users', 'alice', 'apps', '4521', 'project.json');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).requests[0].title, 'Motif');
+  deq(fs.readdirSync(path.dirname(file)).sort(), ['project.json', 'project.lock'], 'no temporary file left');
+  const read = pm.handleState(host, { formId: '4521' });
+  assert.equal(read.project.groups.notStarted[0].id, 'r7k2p');
+  user = 'bob';
+  assert.equal(pm.handleState(host, { formId: '4521' }).project.empty, true, 'another user does not see alice’s list');
+  user = 'alice';
+  for (const id of ['4522', '4523', '4524']) engine.update(id, project => { project.archivedDone = 1; });
+  const sweep = pm.handleState(host, { action: 'sweep' });
+  deq([sweep.swept, sweep.removed], [true, 1]);
+  assert.equal(fs.existsSync(path.dirname(file)), false);
+  for (const id of ['4522', '4523', '4524']) assert.ok(fs.existsSync(path.join(dir, 'agents', 'nocode', 'users', 'alice', 'apps', id, 'project.json')), id);
+  verdicts['4522'] = 'gone';
+  assert.equal(pm.handleState(host, { action: 'sweep' }).swept, false, 'once a day');
+  clock = at(24 * 60 + 1);
+  assert.equal(pm.handleState(host, { action: 'sweep' }).removed, 1);
+  const cleared = pm.handleAction(host, { formId: '4523', action: 'clear' });
+  assert.equal(cleared.ok, true);
+  assert.equal(fs.existsSync(path.join(dir, 'agents', 'nocode', 'users', 'alice', 'apps', '4523')), false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('entry points: the caller checks first; a write also needs the same-site checks of the settings', () => {
+  const Packages = fakePackages();
+  const box = { Packages };
+  vm.runInNewContext(source, box);
+  const pm = box.C8O.nocodeProject;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-'));
+  const denied = { ok: false, status: 'failed', error: { code: 'authentication_required', message: 'authentication_required: x' } };
+  const crossSite = { ok: false, status: 'failed', error: { code: 'request_origin_required', message: 'request_origin_required: x' } };
+  const host = { callerRefusal: () => denied, writeRefusal: () => crossSite, now: () => T0,
+    userDirectory: () => new Packages.java.io.File(path.join(dir, 'u')) };
+  deq(pm.handleState(host, { formId: '4521' }), denied);
+  deq(pm.handleAction(host, { formId: '4521', action: 'clear' }), denied);
+  host.callerRefusal = () => null;
+  assert.equal(pm.handleState(host, { formId: '4521' }).ok, true, 'reading needs no same-site check');
+  deq(pm.handleAction(host, { formId: '4521', action: 'clear' }), crossSite);
+  assert.equal(fs.existsSync(path.join(dir, 'u', 'apps')), false, 'a refused write creates nothing');
+  host.writeRefusal = () => null;
+  assert.equal(pm.handleAction(host, { formId: '4521', action: 'decide', decisionId: 'd4m1q', option: 1 }).error.code, 'unknown_card');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('the two sequences: Hidden, authenticated, listed in the project, no variable named steps; the host takes the user of the session', () => {
+  const project = fs.readFileSync(path.join(root, 'c8oProject.yaml'), 'utf8');
+  for (const [name, call, variables] of [
+    ['AgentProjectState', 'handleState', ['formId', 'action']],
+    ['AgentProjectAction', 'handleAction', ['formId', 'action', 'decisionId', 'validationId', 'publishId', 'option', 'text']]
+  ]) {
+    const yaml = fs.readFileSync(path.join(root, '_c8oProject', 'sequences', name + '.yaml'), 'utf8');
+    assert.match(yaml, /^accessibility: Hidden\nauthenticatedContextRequired: true\n/, name);
+    assert.ok(yaml.includes('result = C8O.nocodeProject.' + call + '(C8O.assistantAgentBridge.noCodeProjectHost(), {'), name);
+    assert.ok(project.includes('↓' + name + ' [sequences.GenericSequence]: \u{1F5CF} sequences/' + name + '.yaml'), name);
+    const declared = [...yaml.matchAll(/^↓(\w+) \[variables\.RequestableVariable-\d+\]: $/gm)].map(m => m[1]);
+    deq(declared, variables);
+    assert.equal(declared.includes('steps'), false);
+    assert.equal(/\n\s*\n/.test(yaml), false, 'no empty line inside a block');
+  }
+  const client = fs.readFileSync(path.join(root, 'js', 'agent_bridge_client.js'), 'utf8');
+  const host = client.slice(client.indexOf('C8O.assistantAgentBridge.noCodeProjectHost = function'));
+  assert.ok(host.includes('callerUserId("")'), 'the user of the session, never a page value');
+  assert.ok(host.includes('bridgeCallerRefusal() || noCodeAgentRefusal(false)'));
+  assert.ok(host.includes('noCodeServerSettingsWriteRefusal()'));
+  assert.ok(host.includes('if (isLocalStudio())'));
+  assert.ok(host.includes('return "unknown";'), 'no sweep source decided yet: nothing is ever gone');
+});

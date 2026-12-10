@@ -15103,4 +15103,60 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       bridge: bridge
     };
   };
+
+  // Tigo No Code in project-manager mode (js/nocode_project.js, sequences AgentProjectState and AgentProjectAction): the
+  // checks of the conversations and of the settings writes, and the user's No Code folder, for its list of requests.
+  // No Code only; the user is the one of the session, never a name the page sends.
+  C8O.assistantAgentBridge.noCodeProjectHost = function () {
+    var userKey = function () {
+      var userId = trim(callerUserId(""));
+      return userId.length ? normalizeUserKey(userId) : "";
+    };
+    return {
+      callerRefusal: function () {
+        if (isLocalStudio()) {
+          return { ok: false, status: "failed", error: { code: "nocode_only",
+            message: "nocode_only: The list of requests belongs to the No Code Studio." } };
+        }
+        var refusal = bridgeCallerRefusal() || noCodeAgentRefusal(false);
+        if (refusal) {
+          return refusal;
+        }
+        return userKey().length ? null : { ok: false, status: "failed", error: { code: "authentication_required",
+          message: "authentication_required: Authenticated Assistant session required" } };
+      },
+      writeRefusal: function () {
+        var refusal = noCodeServerSettingsWriteRefusal();
+        return refusal ? { ok: false, status: "failed", error: { code: refusal.error.code,
+          message: refusal.error.code + ": The list of requests is changed from the Tigo panel of this server, using POST." } } : null;
+      },
+      userDirectory: function () {
+        var key = userKey();
+        return key.length ? new File(new File(new File(agentsDirectory(resolveWorkspaceRoot({})), "nocode"), "users"), safePathPart(key)) : null;
+      },
+      // a capture lives in its conversation's folder and goes with it
+      attachmentAvailable: function (attachment) {
+        var key = userKey();
+        var conversationId = trim(attachment && attachment.conversationId);
+        if (!key.length || !conversationId.length) {
+          return false;
+        }
+        var providers = agentsDirectory(resolveWorkspaceRoot({})).listFiles();
+        for (var i = 0; providers !== null && i < providers.length; i++) {
+          var dir = new File(new File(new File(new File(providers[i], "users"), safePathPart(key)), "conversations"), safePathPart(conversationId));
+          if (dir.isDirectory()) {
+            return true;
+          }
+        }
+        return false;
+      },
+      // the sweep of the lists of deleted applications: nothing is ever "gone" until its source is decided
+      formVerdict: function () {
+        return "unknown";
+      },
+      now: function () {
+        return Date.now();
+      }
+    };
+  };
 }());
