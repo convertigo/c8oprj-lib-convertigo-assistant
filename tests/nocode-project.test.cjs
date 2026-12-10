@@ -458,3 +458,35 @@ test('a click leaves its line for the message it sends; the context takes it onc
   api.applyCall(project, { tool: 'nocode-validation-ask', callId: 'cv', runId: 'run3', answer: { status: 'ok', id: 'v1aaaa', requestId: 'r6y3w', page: { name: 'Demande', pageTechName: 'demande' }, after: { url: 'x' }, before: null, neverPublished: true } }, at(6));
   assert.equal(project.validations[0].neverPublished, true);
 });
+
+test('the values of a sequence arrive as Java strings (objects): a click still finds its card (bench 11/12, unknown_card)', () => {
+  const Packages = fakePackages();
+  const box = { Packages };
+  vm.runInNewContext(source, box);
+  const pm = box.C8O.nocodeProject;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-'));
+  const host = { callerRefusal: () => null, writeRefusal: () => null, now: () => T0,
+    userDirectory: () => new Packages.java.io.File(path.join(dir, 'u')) };
+  // what Rhino gives a sequence variable: an object, never === a primitive
+  const javaString = value => vm.runInContext('new String(v)', Object.assign(box, { v: value }));
+  assert.notEqual(javaString('d4m1q'), 'd4m1q');
+  pm.engine(host).update('4521', project => {
+    pm.applyCall(project, { tool: 'nocode-requests-update', callId: 'c1', answer: { status: 'ok', requests: [{ id: 'r7k2p', title: 'Motif', status: 'not_started' }] } }, T0);
+    pm.applyCall(project, { tool: 'nocode-decision-ask', callId: 'c2', runId: 'run1', answer: { status: 'ok', id: 'd4m1q', question: 'Q ?', requestId: 'r7k2p',
+      options: [{ label: 'Liste fixe', recommended: true }, { label: 'Texte libre' }] } }, T0);
+    pm.applyCall(project, { tool: 'nocode-validation-ask', callId: 'c3', runId: 'run2', answer: { status: 'ok', id: 'v8k2c', requestId: 'r7k2p', page: { name: 'Demande', pageTechName: 'demande' }, before: null } }, T0);
+    pm.applyCall(project, { tool: 'nocode-publish-ask', callId: 'c4', answer: { status: 'ok', id: 'p3n7d', rev: '1-a', version: '1', access: { status: 'computed', key: 'k', losingCount: 0 } } }, T0);
+  });
+  const read = pm.handleState(host, { formId: javaString('4521') });
+  assert.equal(read.ok, true);
+  assert.equal(read.project.open.decisions[0].id, 'd4m1q');
+  const decide = pm.handleAction(host, { formId: javaString('4521'), action: javaString('decide'), decisionId: javaString('d4m1q'), option: javaString('1') });
+  assert.equal(decide.ok, true, JSON.stringify(decide.error));
+  assert.equal(decide.message, 'Liste fixe');
+  const validate = pm.handleAction(host, { formId: javaString('4521'), action: javaString('validate'), validationId: javaString('v8k2c'), text: javaString('C’est validé.') });
+  assert.equal(validate.ok, true, JSON.stringify(validate.error));
+  assert.equal(validate.message, 'C’est validé.');
+  const go = pm.handleAction(host, { formId: javaString('4521'), action: javaString('go'), publishId: javaString('p3n7d'), text: javaString('Publie la v1.') });
+  assert.equal(go.ok, true, JSON.stringify(go.error));
+  fs.rmSync(dir, { recursive: true, force: true });
+});

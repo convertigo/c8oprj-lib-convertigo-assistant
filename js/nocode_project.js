@@ -662,9 +662,22 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     return answer;
   };
 
+  // The values of a sequence arrive in Rhino as Java strings (objects): every field of a click or a read becomes a
+  // JavaScript string before it is compared (an id compared as an object never matched: unknown_card, bench 11/12).
+  var INPUT_FIELDS = ["formId", "action", "decisionId", "validationId", "publishId", "option", "text"];
+  function plainInput(value) {
+    var source = asObject(value) || {};
+    var out = {};
+    INPUT_FIELDS.forEach(function (key) {
+      if (source[key] != null) { out[key] = str(source[key]); }
+    });
+    return out;
+  }
+  api.plainInput = plainInput;
+
   function clickAnswer(project, input, now) {
     var at = nowIso(now);
-    input = asObject(input) || {};
+    input = plainInput(input);
     var action = str(input.action);
     var text = line(input.text, MAX.ownAnswer);
     if (["decide", "decide_own", "put_off", "change"].indexOf(action) >= 0) {
@@ -1206,7 +1219,7 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     if (refusal) {
       return refusal;
     }
-    options = options || {};
+    options = plainInput(options);
     try {
       var engineApi = api.engine(host);
       if (!api.validFormId(options.formId)) {
@@ -1224,7 +1237,7 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     if (refusal) {
       return refusal;
     }
-    options = options || {};
+    options = plainInput(options);
     if (!api.validFormId(options.formId)) {
       return refused("invalid_form_id", "The application id is not valid.");
     }
