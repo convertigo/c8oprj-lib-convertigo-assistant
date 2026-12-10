@@ -10630,7 +10630,7 @@ scriptContent:
         	// key falls back to Mistral Large 4.
         	public flashModelPlan(reasoning) {
         		var known: any = { "mistral-large-4": "Mistral Large 4", "deepseek-v4-1-flash-1017": "DeepSeek V4.1 Flash" };
-        		var flashDefault = "mistral-large-4";
+        		var flashDefault = "deepseek-v4-1-flash-1017";
         		var model = ("" + ((this.local && this.local.AgentModel) || "")).trim().toLowerCase();
         		var alias = model.substring(model.lastIndexOf("/") + 1);
         		if (!known[alias]) { alias = flashDefault; }

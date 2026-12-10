@@ -315,14 +315,14 @@ test('the card names the model Flash writes with, and the one it fell back to', 
   assert.equal(card.message, '« Sondage cantine » : 1 page, 5 champs. Il est ouvert dans l’éditeur ; vos prochains messages vont à Tigo pour le modifier. ' +
     'DeepSeek V4.1 Flash n’a pas répondu ou n’est pas accessible avec votre clé : Flash a utilisé Mistral Large 4.');
 
-  // a model Flash does not know (another agent's): its default model; every effort of the panel goes to the generator
+  // a model Flash does not know (another agent's): its default model, DeepSeek V4.1 Flash; every effort of the panel goes to the generator
   const other = page('en');
   other.local.AgentModel = 'gpt-5.5';
   other.local.AgentReasoningEffort = 'max';
   assert.equal(other.flashReasoning(), 'max');
-  assert.deepEqual(plain(other.flashModelPlan('max')), { label: 'Mistral Large 4', effort: 'max' });
-  assert.deepEqual(plain(other.flashModelPlan('medium')), { label: 'Mistral Large 4', effort: 'medium' });
-  assert.deepEqual(plain(other.flashModelPlan('')), { label: 'Mistral Large 4', effort: '' });
+  assert.deepEqual(plain(other.flashModelPlan('max')), { label: 'DeepSeek V4.1 Flash', effort: 'max' });
+  assert.deepEqual(plain(other.flashModelPlan('medium')), { label: 'DeepSeek V4.1 Flash', effort: 'high' });
+  assert.deepEqual(plain(other.flashModelPlan('')), { label: 'DeepSeek V4.1 Flash', effort: '' });
   other.local.AgentModel = 'mistral-large-4';
   assert.deepEqual(plain(other.flashModelPlan('max')), { label: 'Mistral Large 4', effort: 'max' });
   other.local.AgentModel = 'mistral/deepseek-v4-1-flash-1017';
