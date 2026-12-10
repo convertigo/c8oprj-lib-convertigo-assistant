@@ -348,7 +348,10 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     asList(source.pending).forEach(function (p) {
       p = asObject(p);
       if (p && line(p.line, MAX.line).length) {
-        project.pending.push({ line: line(p.line, MAX.line), at: line(p.at, 40) });
+        var entry = { card: line(p.card, 20), line: line(p.line, MAX.line), at: line(p.at, 40) };
+        var message = line(p.message, MAX.ownAnswer);
+        if (message.length) { entry.message = message; }
+        project.pending.push(entry);
       }
     });
     project.pending = project.pending.slice(-api.LIMITS.pending);
@@ -653,12 +656,29 @@ C8O.nocodeProject = C8O.nocodeProject || {};
   }
   api.goPass = goPass;
 
+  // The line of a click waits in the list, with the id of its card and the message it sends, until a send carrying it
+  // is accepted (confirmDelivered): a send that fails leaves it for the next one, and a card has one line at most, so
+  // it never goes twice. Put off and not now leave theirs the same way, without a message.
+  function keepLine(project, card, text, message, at) {
+    project.pending = project.pending.filter(function (p) { return p.card !== card; });
+    var entry = { card: card, line: text, at: at };
+    if (message) { entry.message = message; }
+    project.pending.push(entry);
+  }
+
   api.click = function (project, input, now) {
     var answer = clickAnswer(project, input, now);
-    if (answer.ok && answer.line) {
-      project.pending.push({ line: answer.line, at: nowIso(now) });
+    if (answer.ok && answer.card) {
+      if (answer.line) {
+        keepLine(project, answer.card, answer.line, answer.message, nowIso(now));
+      }
       trimProject(project);
+      if (!answer.message) {
+        // put off, not now: no message carries the line now, it waits for the next one
+        answer.line = "";
+      }
     }
+    delete answer.card;
     return answer;
   };
 
@@ -691,10 +711,8 @@ C8O.nocodeProject = C8O.nocodeProject || {};
       if (action === "put_off") {
         d.state = "put_off";
         d.answeredAt = at;
-        project.pending.push({ line: "Decision " + d.id + " put off by the user: do not ask it again unless the user brings it back.", at: at });
         project.updatedAt = at;
-        trimProject(project);
-        return { ok: true, message: "", line: "" };
+        return { ok: true, message: "", card: d.id, line: "Decision " + d.id + " put off by the user: do not ask it again unless the user brings it back." };
       }
       if (action === "decide_own") {
         if (!text.length) {
@@ -706,7 +724,7 @@ C8O.nocodeProject = C8O.nocodeProject || {};
         d.decidedAt = d.decidedAt || at;
         project.updatedAt = at;
         trimProject(project);
-        return { ok: true, message: text, line: "This message answers decision " + d.id + " in the user's own words." };
+        return { ok: true, card: d.id, message: text, line: "This message answers decision " + d.id + " in the user's own words." };
       }
       var option = asNumber(input.option);
       if (option < 1 || option > d.options.length) {
@@ -722,11 +740,11 @@ C8O.nocodeProject = C8O.nocodeProject || {};
       if (action === "change") {
         d.changes = (d.changes || []).concat([{ from: line(previous, MAX.label), to: chosen.label, at: at }]).slice(-20);
         trimProject(project);
-        return { ok: true, message: chosen.label,
+        return { ok: true, card: d.id, message: chosen.label,
           line: "This message changes decision " + d.id + ": from " + quote(previous) + " to " + quote(chosen.label) + "." };
       }
       trimProject(project);
-      return { ok: true, message: chosen.label,
+      return { ok: true, card: d.id, message: chosen.label,
         line: "This message answers decision " + d.id + ": option " + option + " " + quote(chosen.label) + (chosen.recommended ? " (recommended)." : ".") };
     }
     if (action === "validate" || action === "retouch") {
@@ -747,14 +765,14 @@ C8O.nocodeProject = C8O.nocodeProject || {};
         if (request) { request.status = "in_progress"; request.updatedAt = at; delete request.doneAt; }
         project.updatedAt = at;
         trimProject(project);
-        return { ok: true, message: text, line: "This message asks a retouch for " + v.id + " (request " + v.requestId + ")." };
+        return { ok: true, card: v.id, message: text, line: "This message asks a retouch for " + v.id + " (request " + v.requestId + ")." };
       }
       v.state = "validated";
       v.answeredAt = at;
       if (request) { request.status = "done"; request.updatedAt = at; request.doneAt = request.doneAt || at; }
       project.updatedAt = at;
       trimProject(project);
-      return { ok: true, message: text, line: "This message validates " + v.id + " (request " + v.requestId + "): it is done." };
+      return { ok: true, card: v.id, message: text, line: "This message validates " + v.id + " (request " + v.requestId + "): it is done." };
     }
     if (action === "go" || action === "not_now") {
       var p = validId("publish", input.publishId) ? findById(project.publishes, input.publishId) : null;
@@ -768,24 +786,32 @@ C8O.nocodeProject = C8O.nocodeProject || {};
       project.updatedAt = at;
       if (action === "not_now") {
         p.state = "not_now";
-        project.pending.push({ line: "The user said \"not now\" to " + p.id + ": do not publish.", at: at });
-        trimProject(project);
-        return { ok: true, message: "", line: "" };
+        return { ok: true, message: "", card: p.id, line: "The user said \"not now\" to " + p.id + ": do not publish." };
       }
       p.state = "go";
       var key = p.access && p.access.status === "computed" && p.access.key ? ", accessKey " + p.access.key : "";
       trimProject(project);
-      return { ok: true, message: text,
+      return { ok: true, card: p.id, message: text,
         line: "This message gives the go " + p.id + ": publish revision " + (p.rev || "?") + " of application " + project.formId + " now (nocode-form-publish confirm:true" + key + ")." };
     }
     return refused("unknown_action", "Unknown action.");
   }
 
-  // The context lines kept for the next turn (put off, not now): read once by the next message.
-  api.takePending = function (project) {
-    var lines = project.pending.map(function (p) { return p.line; });
-    project.pending = [];
-    return lines;
+  // The lines waiting for the next send, and the cards they answer: read by each build of a send, never removed there.
+  api.pendingLines = function (project) {
+    return { lines: project.pending.map(function (p) { return p.line; }), cards: project.pending.map(function (p) { return p.card; }) };
+  };
+
+  // A send carrying these cards was accepted by the Bridge: their lines leave the list (a newer line of the same card,
+  // written meanwhile, stays only if it differs).
+  api.confirmDelivered = function (project, cards, lines) {
+    var sent = {};
+    (cards || []).forEach(function (card, i) { sent[str(card)] = lines ? str(lines[i]) : null; });
+    var before = project.pending.length;
+    project.pending = project.pending.filter(function (p) {
+      return !Object.prototype.hasOwnProperty.call(sent, p.card) || (sent[p.card] !== null && sent[p.card] !== p.line);
+    });
+    return before - project.pending.length;
   };
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -878,10 +904,16 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     });
     // the decisions answered last, with their options, for Changer
     var decided = project.decisions.filter(function (d) { return d.state === "decided"; }).slice(-10);
+    // the answers of cards whose message did not reach the agent yet (a send that failed): the panel says so and sends
+    // them again
+    var undelivered = project.pending.filter(function (p) { return !!p.message; }).map(function (p) {
+      return { card: p.card, message: p.message, at: p.at };
+    });
     return {
       formId: project.formId,
       updatedAt: project.updatedAt,
       decided: decided,
+      undelivered: undelivered,
       counts: {
         waiting: groups.waiting.length + (open.publish ? 1 : 0),
         inProgress: groups.inProgress.length,

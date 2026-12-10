@@ -233,12 +233,22 @@ test('the open cards show under the last answer only, once the turn is over; the
   p.local.IsProcessing = true;
   assert.equal(p.pmCardsFor(p.answer), null, 'not while a turn runs');
   p.local.IsProcessing = false;
-  p.answer.projectCalls = [{ kind: 'decision', callId: 'c1', answer: { status: 'ok', id: 'd4m1q' } }];
+  await settle();
   const before = p.calls.length;
+  p.pmCardsFor(p.answer);
+  await settle();
+  assert.equal(p.calls.length, before, 'the same answer: no new read');
+  p.answer.projectCalls = [{ kind: 'decision', callId: 'c1', answer: { status: 'ok', id: 'd4m1q' } }];
   p.pmCardsFor(p.answer);
   p.pmCardsFor(p.answer);
   await settle();
   assert.equal(p.calls.length, before + 1, 'read again once for the calls of this turn');
+  p.local.PmSheetOpen = true;
+  p.answer = { type: 'assistant', id: 'run-2', msg: 'Suite.' };
+  p.pmCardsFor(p.answer);
+  await settle();
+  assert.equal(p.calls.length, before + 2, 'a new answer reads the list again');
+  assert.equal(p.local.PmSheetOpen, true, 'without closing what the user opened');
 });
 
 test('the frames: the viewer of the open application on the page of the card, the version online or the draft, never an address from the answer', () => {
@@ -305,4 +315,18 @@ test('the catalog says never published while the journal speaks of a v2: the box
   p.local.NoCodeContextCatalog = { selectedForm: { id: '4521', publication: { status: 'published', version: '2' } } };
   assert.equal(p.pmGroups(pm).find(g => g.kind === 'done').title, 'Faites depuis la v2');
   assert.equal(p.pmPublication(pm).next, '3');
+});
+
+test('an answer whose send failed: the panel says it has not reached Tigo and sends it again on demand', async () => {
+  const p = cardsPanel({ 'AgentProjectState:read': { ok: true, project: { ...CARDS_VIEW, open: {}, undelivered: { card: 'p3n7d', message: 'Publie la v3.', at: '2026-12-11T10:00:00.000Z' } } } });
+  p.pmResend = undefined;
+  const source = pageClass();
+  assert.ok(source.includes('public pmResend(entry: any) {'));
+  p.pmView();
+  await settle();
+  const cards = p.pmCardsFor(p.answer);
+  assert.deepEqual(plain(cards.undelivered), [{ card: 'p3n7d', message: 'Publie la v3.', at: '2026-12-11T10:00:00.000Z' }]);
+  assert.equal(p.pmText('undelivered', { m: 'Publie la v3.' }), 'Votre r\u00e9ponse \u00ab Publie la v3. \u00bb n\u2019est pas encore partie vers Tigo.');
+  const template = read('_c8oProject/mobilePages/Page.yaml');
+  assert.match(template, /<section \*ngFor="let u of cards\.undelivered" class="tigo-pm-card is-undelivered" role="status">.*\(click\)="pmResend\(u\)"/);
 });

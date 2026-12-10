@@ -7849,8 +7849,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
 
   // The lines of the list of requests of the user for the open application, its open cards and what this message
   // answers: 2,000 characters at most, never the text of an attachment, only its name. A click leaves its line in the
-  // list; a send takes it once and keeps it on its options (projectMessageLines), for a send builds its prompt more
-  // than once (the outline is added after the first build: bench 11/12, the line of a click never reached the model).
+  // list with the id of its card. A send reads the lines once and keeps them on its options for each build of its
+  // prompt (the outline is added after the first build: bench 11/12); they leave the list only once the Bridge accepted
+  // that send (confirmNoCodeProjectLines), so a send that fails leaves them for the next one.
   function noCodeProjectContext(formId, options) {
     var id = trim(formId);
     if (isLocalStudio() || !/^[0-9]{1,20}$/.test(id)) {
@@ -7858,15 +7859,33 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     }
     try {
       var pm = projectModule();
-      var lists = pm.engine(C8O.assistantAgentBridge.noCodeProjectHost());
+      var project = pm.engine(C8O.assistantAgentBridge.noCodeProjectHost()).read(id);
       if (options && !Array.isArray(options.projectMessageLines)) {
-        options.projectMessageLines = lists.update(id, function (project) {
-          return pm.takePending(project);
-        }) || [];
+        var waiting = pm.pendingLines(project);
+        options.projectMessageLines = waiting.lines;
+        options.projectMessageCards = waiting.cards;
+        options.projectFormId = id;
       }
-      return pm.contextLines(lists.read(id), options && Array.isArray(options.projectMessageLines) ? options.projectMessageLines : []) || "";
+      return pm.contextLines(project, options && Array.isArray(options.projectMessageLines) ? options.projectMessageLines : []) || "";
     } catch (_noList) {
       return "";
+    }
+  }
+
+  // The Bridge accepted the send: the lines it carried leave the list.
+  function confirmNoCodeProjectLines(options) {
+    var cards = options && Array.isArray(options.projectMessageCards) ? options.projectMessageCards : [];
+    if (!cards.length || !trim(options.projectFormId).length) {
+      return;
+    }
+    try {
+      var pm = projectModule();
+      pm.engine(C8O.assistantAgentBridge.noCodeProjectHost()).update(trim(options.projectFormId), function (project) {
+        pm.confirmDelivered(project, cards, options.projectMessageLines);
+      });
+      options.projectMessageCards = [];
+    } catch (linesKept) {
+      try { log.warn("(lib_ConvertigoAssistant) the lines of the list stay for the next message: " + linesKept); } catch (_noLog) {}
     }
   }
 
@@ -14153,6 +14172,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         // this conversation took the prewarm: the next one gets its own (the Bridge keeps one per user)
         prewarmNoCodeConversation(options, provider);
       }
+      confirmNoCodeProjectLines(options);
 
       return {
         ok: true,
@@ -14177,6 +14197,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         state.updatedAt = now();
         saveState(state);
         setStateBuffer(state);
+        confirmNoCodeProjectLines(options);
         return {
           ok: true,
           id: state.runid,

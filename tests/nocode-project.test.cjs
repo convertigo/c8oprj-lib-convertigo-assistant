@@ -188,8 +188,10 @@ test('put off: the question stays waiting, the next turn is told once; own words
   const later = api.click(project, { action: 'put_off', decisionId: 'd4m1q' }, at(5));
   deq([later.message, later.line], ['', '']);
   assert.equal(api.view(project).groups.waiting[0].putOff, true);
-  deq(api.takePending(project), ['Decision d4m1q put off by the user: do not ask it again unless the user brings it back.']);
-  deq(api.takePending(project), [], 'told once');
+  const waiting = api.pendingLines(project);
+  deq(waiting.lines, ['Decision d4m1q put off by the user: do not ask it again unless the user brings it back.']);
+  assert.equal(api.confirmDelivered(project, waiting.cards, waiting.lines), 1);
+  deq(api.pendingLines(project).lines, [], 'told once');
   assert.equal(api.click(project, { action: 'decide_own', decisionId: 'd4m1q', text: '   ' }).error.code, 'empty_answer');
   const own = api.click(project, { action: 'decide_own', decisionId: 'd4m1q', text: 'Une liste, mais avec Autre' }, at(8));
   assert.equal(own.message, 'Une liste, mais avec Autre');
@@ -240,7 +242,7 @@ test('the go: counts only are kept, never the accounts; the click carries the ac
   api.applyCall(other, { tool: 'nocode-publish-ask', callId: 'c9', answer: { status: 'ok', id: 'p1unav', rev: '9-x', version: '1',
     access: { status: 'unavailable', reason: 'unsupported', key: 'ignored' }, current: null, validation: { errorCount: 0, warningCount: 0 } } }, at(5));
   deq(plain(other.publishes[0].access), { status: 'unavailable', reason: 'unsupported' });
-  const goUnavailable = api.click(other, { action: 'go', publishId: 'p1unav' }, at(6));
+  const goUnavailable = api.click(other, { action: 'go', publishId: 'p1unav', text: 'Publie la v1.' }, at(6));
   assert.equal(goUnavailable.line, 'This message gives the go p1unav: publish revision 9-x of application 4521 now (nocode-form-publish confirm:true).');
 });
 
@@ -262,7 +264,7 @@ test('not now is told to the next turn; the publication marks done requests onli
   api.applyCall(project, { tool: 'nocode-publish-ask', callId: 'c3', answer: { status: 'ok', id: 'p1aaaa', rev: '1-a', version: '3', current: { version: '2', access: 'authenticated' },
     access: { status: 'computed', key: 'k', losingCount: 0, gainingCount: 0 } } }, at(3));
   api.click(project, { action: 'not_now', publishId: 'p1aaaa' }, at(4));
-  deq(api.takePending(project), ['The user said "not now" to p1aaaa: do not publish.']);
+  deq(api.pendingLines(project).lines.slice(-1), ['The user said "not now" to p1aaaa: do not publish.']);
   api.applyCall(project, { tool: 'nocode-publish-ask', callId: 'c3b', answer: { status: 'ok', id: 'p1unav', rev: '9-x', version: '3',
     access: { status: 'unavailable', reason: 'unsupported', settingsChanged: true } } }, at(4));
   deq(project.publishes.find(p => p.id === 'p1unav').access, { status: 'unavailable', reason: 'unsupported', settingsChanged: true });
@@ -448,11 +450,11 @@ test('a file at the bounds stays readable: written under 256 KB, the oldest answ
   assert.ok(api.journal(p).length > 0);
 });
 
-test('a click leaves its line for the message it sends; the context takes it once, with the attachment by its name only', () => {
+test('a click leaves its line for the message it sends, with the attachment by its name only in the context', () => {
   const project = withRequests();
   askDecision(project, 'c5', 'run2');
   const answer = api.click(project, { action: 'decide', decisionId: 'd4m1q', option: 1 }, at(5));
-  deq(api.takePending(project), [answer.line]);
+  deq(api.pendingLines(project), { lines: [answer.line], cards: ['d4m1q'] });
   const text = api.contextLines(project, []);
   assert.match(text, /r5t1z \u00b7 in progress \u00b7 "Afficher le solde de cong\u00e9s" \u00b7 page Demande \u00b7 from attachment "capture.png"/);
   api.applyCall(project, { tool: 'nocode-validation-ask', callId: 'cv', runId: 'run3', answer: { status: 'ok', id: 'v1aaaa', requestId: 'r6y3w', page: { name: 'Demande', pageTechName: 'demande' }, after: { url: 'x' }, before: null, neverPublished: true } }, at(6));
@@ -489,4 +491,31 @@ test('the values of a sequence arrive as Java strings (objects): a click still f
   const go = pm.handleAction(host, { formId: javaString('4521'), action: javaString('go'), publishId: javaString('p3n7d'), text: javaString('Publie la v1.') });
   assert.equal(go.ok, true, JSON.stringify(go.error));
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a send that fails keeps the line of a click; the next send carries it once; the card says its answer has not gone yet', () => {
+  const project = withRequests();
+  askDecision(project, 'c5', 'run2');
+  api.applyCall(project, { tool: 'nocode-publish-ask', callId: 'cp', answer: { status: 'ok', id: 'p3n7d', rev: '45-abc', version: '3',
+    access: { status: 'computed', key: 'k1', losingCount: 0 } } }, at(4));
+  const go = api.click(project, { action: 'go', publishId: 'p3n7d', text: 'Publie la v3.' }, at(5));
+  // the first send reads the line, then fails: nothing is confirmed
+  const first = api.pendingLines(project);
+  deq(first.lines, [go.line]);
+  deq(api.view(project).undelivered, [{ card: 'p3n7d', message: 'Publie la v3.', at: new Date(at(5)).toISOString() }], 'the panel says the go has not reached Tigo');
+  // the next send carries it, once, and is accepted
+  const second = api.pendingLines(project);
+  deq(second.lines, [go.line]);
+  assert.equal(api.confirmDelivered(project, second.cards, second.lines), 1);
+  deq(api.pendingLines(project).lines, [], 'never twice');
+  deq(api.view(project).undelivered, []);
+  // a card answered again before its line went keeps one line, the newest
+  api.click(project, { action: 'decide', decisionId: 'd4m1q', option: 1 }, at(6));
+  const changed = api.click(project, { action: 'change', decisionId: 'd4m1q', option: 2 }, at(7));
+  deq(api.pendingLines(project).lines, [changed.line], 'one line per card');
+  // a line written while a send was on its way stays when that send is confirmed with the older line
+  const onTheWay = api.pendingLines(project);
+  api.click(project, { action: 'change', decisionId: 'd4m1q', option: 1 }, at(8));
+  api.confirmDelivered(project, onTheWay.cards, onTheWay.lines);
+  assert.equal(api.pendingLines(project).lines.length, 1, 'the newer answer still goes');
 });

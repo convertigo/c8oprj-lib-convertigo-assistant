@@ -59,7 +59,7 @@ test('the lines of the list go in the No Code context of the turn, before the la
   assert.match(client, /var projectLines = noCodeProjectContext\(currentFormId, options\);\n\s+if \(projectLines\.length\) \{\n\s+lines\.push\(projectLines\);\n\s+\}\n\s+if \(language\.length\) \{/);
 });
 
-test('a send builds its prompt twice (the outline comes after the first build): the line of a click reaches the second (bench 11/12)', () => {
+test('a send builds its prompt twice: both carry the line of a click; it leaves the list only once the Bridge accepted the send', () => {
   const pmBox = {};
   vm.runInNewContext(read('js/nocode_project.js'), pmBox);
   const real = pmBox.C8O.nocodeProject;
@@ -71,18 +71,34 @@ test('a send builds its prompt twice (the outline comes after the first build): 
   const box = {
     Engine: { isStudioMode: () => false, isDesktopStudio: () => false },
     C8O: { assistantAgentBridge: { noCodeProjectHost: () => ({}) } },
+    log: { warn() {} },
     projectModule: () => ({
       engine: () => ({ update: (id, fn) => { writes++; return fn(project); }, read: () => project }),
-      takePending: p => real.takePending(p),
+      pendingLines: p => real.pendingLines(p),
+      confirmDelivered: (p, cards, lines) => real.confirmDelivered(p, cards, lines),
       contextLines: (p, lines) => real.contextLines(p, lines)
     })
   };
-  vm.runInNewContext(backendParts(['trim', 'noCodeProjectContext']) + '\nthis.context = noCodeProjectContext;', box);
-  const options = {};
-  const first = box.context('4521', options);
-  const second = box.context('4521', options);
-  assert.ok(first.includes(click.line), 'first build');
-  assert.ok(second.includes(click.line), 'the build that is sent');
-  assert.equal(writes, 1, 'taken once per send');
-  assert.equal(box.context('4521', {}).includes(click.line), false, 'the next send does not repeat it');
+  vm.runInNewContext(backendParts(['trim', 'noCodeProjectContext', 'confirmNoCodeProjectLines']) +
+    '\nthis.context = noCodeProjectContext; this.confirm = confirmNoCodeProjectLines;', box);
+  // a send that fails: two builds, no confirmation
+  const failed = {};
+  assert.ok(box.context('4521', failed).includes(click.line));
+  assert.ok(box.context('4521', failed).includes(click.line), 'the build that is sent');
+  assert.equal(writes, 0, 'building writes nothing');
+  // the next send carries it and is accepted
+  const next = {};
+  assert.ok(box.context('4521', next).includes(click.line), 'kept for the next send');
+  box.confirm(next);
+  assert.equal(writes, 1);
+  assert.equal(box.context('4521', {}).includes(click.line), false, 'never twice');
+});
+
+test('the lines are confirmed where the Bridge accepted the send, and nowhere else', () => {
+  const send = client.slice(client.indexOf('C8O.assistantAgentBridge.sendMessage = function'), client.indexOf('// Every event of a turn, read from runs/'));
+  assert.equal((send.match(/confirmNoCodeProjectLines\(options\);/g) || []).length, 2);
+  assert.match(send, /prewarmNoCodeConversation\(options, provider\);\n\s+\}\n\s+confirmNoCodeProjectLines\(options\);\n\n\s+return \{\n\s+ok: true,/, 'after the Bridge started the turn');
+  assert.match(send, /appendProgress\(state, lang\(state\)\.bridgeStateRecover\);[\s\S]{0,160}confirmNoCodeProjectLines\(options\);\n\s+return \{\n\s+ok: true,/, 'a recoverable Bridge error: the turn goes on');
+  const failure = send.slice(send.indexOf('state.status = "failed";'));
+  assert.equal(failure.includes('confirmNoCodeProjectLines'), false, 'a failed send keeps them');
 });
