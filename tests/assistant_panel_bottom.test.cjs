@@ -52,8 +52,8 @@ test('no suggestion of the app outside No Code, without a form, or for a form th
 test('an empty application: describe it, and publish it, each with why', () => {
   const list = plain(statePage({ form: { id: 'f1', name: 'Suivi des migrations', elementCount: '0', tableCount: '0', publication: { status: 'never', version: '' } } }).getNoCodeStateSuggestions());
   assert.deepEqual(list, [
-    { label: 'Décrire ce que l’application doit faire', question: 'Construis l’application « Suivi des migrations » : ', why: 'L’application est encore vide', icon: 'create-outline' },
-    { label: 'Publier l’application', question: 'Valide l’application « Suivi des migrations » puis publie-la, et dis-moi qui pourra l’ouvrir.', why: 'Jamais publiée', icon: 'globe-outline' }
+    { label: 'Décrire ce que l’application doit faire', question: 'Construis l’application « Suivi des migrations » : ', why: 'L’application est encore vide', icon: 'create-outline', target: 'describe' },
+    { label: 'Publier l’application', question: 'Valide l’application « Suivi des migrations » puis publie-la, et dis-moi qui pourra l’ouvrir.', why: 'Jamais publiée', icon: 'globe-outline', target: 'publish' }
   ]);
 });
 

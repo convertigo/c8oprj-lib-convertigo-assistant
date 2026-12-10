@@ -133,7 +133,7 @@ test('the end of a turn closes the open cards (the MCP refuses them), drops unus
 
 test('the prompt says whether the user confirms each change', () => {
   assert.match(confirm.promptLine(true), /^- Change confirmation: on\. .*do not ask the same question in chat\.$/);
-  assert.match(confirm.promptLine(false), /^- Change confirmation: off \(the switch "Confirmer avant de modifier" next to the input bar turns it on\)\.$/);
+  assert.match(confirm.promptLine(false), /^- Change confirmation: off \(the switch "Confirmer avant de modifier" of the \+ menu of the input bar turns it on\)\.$/);
   const block = backendParts(['noCodePromptContextBlock']);
   for (const on of [true, false]) {
     const sandbox = {

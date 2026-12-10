@@ -150,8 +150,12 @@ test('a Vibe shell or file call reads as a local command, not as the Convertigo 
     if (src[k] === '{') depth++;
     if (src[k] === '}' && --depth === 0) { end = k + 1; break; }
   }
-  const labels = { shell: 'SHELL', tool: 'MCP', projectList: 'LIST', inspect: 'INSPECT', apply: 'APPLY', rename: 'RENAME', save: 'SAVE', execute: 'EXECUTE', logs: 'LOGS', builder: 'BUILDER', palette: 'PALETTE' };
-  const progressTextForTool = new Function('labels', 'function lang() { return labels; }\n' + src.slice(start, end) + '\nreturn progressTextForTool;')(labels);
+  const labels = { shell: 'SHELL', tool: 'MCP', projectList: 'LIST', inspect: 'INSPECT', apply: 'APPLY', rename: 'RENAME', save: 'SAVE', execute: 'EXECUTE', logs: 'LOGS', builder: 'BUILDER', palette: 'PALETTE', nextSteps: 'NEXT' };
+  // the call of next-steps (the agent's offers at the end of a turn) has its own words
+  const nextStepsStart = src.indexOf('  function isNextStepsTool(');
+  const nextStepsTool = src.slice(nextStepsStart, src.indexOf('\n  }\n', nextStepsStart) + 4);
+  const progressTextForTool = new Function('labels', 'function lang() { return labels; }\nfunction trim(value) { return String(value == null ? "" : value).trim(); }\n' + nextStepsTool + '\n' + src.slice(start, end) + '\nreturn progressTextForTool;')(labels);
+  assert.equal(progressTextForTool({}, 'mcp_Convertigo.next_steps'), 'NEXT');
   assert.equal(progressTextForTool({}, 'bash: f=/workspace/x.json; grep -o defaultFrom "$f" | head'), 'SHELL');
   assert.equal(progressTextForTool({}, 'read_file: /workspace/agents/vibe/x/tool-results/a.json'), 'SHELL');
   assert.equal(progressTextForTool({}, 'mcp_Convertigo.nocode_form_contract_get'), 'MCP');

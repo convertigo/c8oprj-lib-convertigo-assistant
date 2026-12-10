@@ -6403,10 +6403,10 @@ scriptContent:
         	public agentUiText(key) {
         		// Labels of the plan, context gauge and compaction panel, in the four Assistant languages.
         		var texts: any = {
-        			fr: { plan: "Plan", planTasks: "{done}/{total} tâches", planStale: "Plan établi avant votre dernier message", context: "Contexte", tokens: "jetons", usageContext: "Contexte utilisé / seuil de compaction", usageWindow: "fenêtre", usagePrompt: "Jetons envoyés (session)", usageCompletion: "Jetons générés (session)", usageCached: "Jetons en cache (session)", usageCost: "Coût estimé de la session", usageSteps: "Étapes", usageSpeed: "Vitesse", usageSpeedUnit: "jetons/s", usageLastTurn: "Dernier tour", compactTitle: "Compacter le contexte", compactHelp: "Le résumé remplace l''historique de la conversation pour libérer le contexte.", compactConvertigo: "Compacter : résumé Convertigo", compactGeneric: "Compacter : résumé de l''agent", compactConfirm: "Confirmer la compaction", copyMessage: "Copier", copiedMessage: "Copié", compactCustomLabel: "Consignes pour le résumé", compactCustom: "Compacter avec ces consignes", commands: "Commandes", usageUsedRow: "Contexte utilisé", usageWindowRow: "Fenêtre de contexte", usageAutoCompact: "Compaction automatique à", usageAutoCompactShort: "compaction auto à {value}", usageLastKnown: "valeur du dernier tour", planLastTurn: "dernier tour", notProvided: "non fourni", usageCostJournal: "estimé depuis le journal", usageAgentModel: "Agent · {model}", usageVisionModel: "Vision · {model}", usageCallOne: "1 appel", usageCallMany: "{n} appels", usageSubagentModel: "Sous-agent {profile} · {model}", usageRunOne: "1 lancement", usageRunMany: "{n} lancements", subagentBadge: "Sous-agent · {profile}", profileVerifier: "vérificateur", profileConstructor: "constructeur", subagentRunning: "en cours", subagentDone: "terminé", subagentFailed: "échec", verdictPassed: "Réussi", verdictFailed: "Échec", verdictPartial: "Partiel", verdictDone: "Terminé", subagentCreated: "Créés", subagentModified: "Modifiés", subagentOpen: "Reste", usageSent: "envoyés", usageGenerated: "générés", usageTotal: "Total de la session (tous modèles)", usageCostGateway: "facturé par la passerelle", usageCostSum: "somme des modèles" },
-        			en: { plan: "Plan", planTasks: "{done}/{total} tasks", planStale: "Plan made before your last message", context: "Context", tokens: "tokens", usageContext: "Context used / compaction threshold", usageWindow: "window", usagePrompt: "Prompt tokens (session)", usageCompletion: "Completion tokens (session)", usageCached: "Cached tokens (session)", usageCost: "Estimated session cost", usageSteps: "Steps", usageSpeed: "Speed", usageSpeedUnit: "tokens/s", usageLastTurn: "Last turn", compactTitle: "Compact the context", compactHelp: "The summary replaces the conversation history to free the context.", compactConvertigo: "Compact: Convertigo summary", compactGeneric: "Compact: agent''s summary", compactConfirm: "Confirm compaction", copyMessage: "Copy", copiedMessage: "Copied", compactCustomLabel: "Summary instructions", compactCustom: "Compact with these instructions", commands: "Commands", usageUsedRow: "Context used", usageWindowRow: "Context window", usageAutoCompact: "Automatic compaction at", usageAutoCompactShort: "auto-compaction at {value}", usageLastKnown: "from the last turn", planLastTurn: "last turn", notProvided: "not provided", usageCostJournal: "estimated from the journal", usageAgentModel: "Agent · {model}", usageVisionModel: "Vision · {model}", usageCallOne: "1 call", usageCallMany: "{n} calls", usageSubagentModel: "Sub-agent {profile} · {model}", usageRunOne: "1 run", usageRunMany: "{n} runs", subagentBadge: "Sub-agent · {profile}", profileVerifier: "verifier", profileConstructor: "builder", subagentRunning: "running", subagentDone: "done", subagentFailed: "failed", verdictPassed: "Passed", verdictFailed: "Failed", verdictPartial: "Partial", verdictDone: "Done", subagentCreated: "Created", subagentModified: "Modified", subagentOpen: "Open", usageSent: "sent", usageGenerated: "generated", usageTotal: "Session total (all models)", usageCostGateway: "charged by the gateway", usageCostSum: "sum of the models" },
-        			it: { plan: "Piano", planTasks: "{done}/{total} attività", planStale: "Piano stabilito prima del tuo ultimo messaggio", context: "Contesto", tokens: "token", usageContext: "Contesto usato / soglia di compattazione", usageWindow: "finestra", usagePrompt: "Token inviati (sessione)", usageCompletion: "Token generati (sessione)", usageCached: "Token in cache (sessione)", usageCost: "Costo stimato della sessione", usageSteps: "Passi", usageSpeed: "Velocità", usageSpeedUnit: "token/s", usageLastTurn: "Ultimo turno", compactTitle: "Compatta il contesto", compactHelp: "Il riepilogo sostituisce la cronologia della conversazione per liberare il contesto.", compactConvertigo: "Compatta: riepilogo Convertigo", compactGeneric: "Compatta: riepilogo dell''agente", compactConfirm: "Conferma la compattazione", copyMessage: "Copia", copiedMessage: "Copiato", compactCustomLabel: "Istruzioni per il riepilogo", compactCustom: "Compatta con queste istruzioni", commands: "Comandi", usageUsedRow: "Contesto usato", usageWindowRow: "Finestra di contesto", usageAutoCompact: "Compattazione automatica a", usageAutoCompactShort: "compattazione auto a {value}", usageLastKnown: "dall''ultimo turno", planLastTurn: "ultimo turno", notProvided: "non fornito", usageCostJournal: "stimato dal journal", usageAgentModel: "Agente · {model}", usageVisionModel: "Visione · {model}", usageCallOne: "1 chiamata", usageCallMany: "{n} chiamate", usageSubagentModel: "Sotto-agente {profile} · {model}", usageRunOne: "1 avvio", usageRunMany: "{n} avvii", subagentBadge: "Sotto-agente · {profile}", profileVerifier: "verificatore", profileConstructor: "costruttore", subagentRunning: "in corso", subagentDone: "terminato", subagentFailed: "fallito", verdictPassed: "Riuscito", verdictFailed: "Fallito", verdictPartial: "Parziale", verdictDone: "Terminato", subagentCreated: "Creati", subagentModified: "Modificati", subagentOpen: "Aperto", usageSent: "inviati", usageGenerated: "generati", usageTotal: "Totale della sessione (tutti i modelli)", usageCostGateway: "addebitato dal gateway", usageCostSum: "somma dei modelli" },
-        			es: { plan: "Plan", planTasks: "{done}/{total} tareas", planStale: "Plan establecido antes de tu último mensaje", context: "Contexto", tokens: "tokens", usageContext: "Contexto usado / umbral de compactación", usageWindow: "ventana", usagePrompt: "Tokens enviados (sesión)", usageCompletion: "Tokens generados (sesión)", usageCached: "Tokens en caché (sesión)", usageCost: "Coste estimado de la sesión", usageSteps: "Pasos", usageSpeed: "Velocidad", usageSpeedUnit: "tokens/s", usageLastTurn: "Último turno", compactTitle: "Compactar el contexto", compactHelp: "El resumen sustituye el historial de la conversación para liberar el contexto.", compactConvertigo: "Compactar: resumen Convertigo", compactGeneric: "Compactar: resumen del agente", compactConfirm: "Confirmar la compactación", copyMessage: "Copiar", copiedMessage: "Copiado", compactCustomLabel: "Instrucciones para el resumen", compactCustom: "Compactar con estas instrucciones", commands: "Comandos", usageUsedRow: "Contexto usado", usageWindowRow: "Ventana de contexto", usageAutoCompact: "Compactación automática a", usageAutoCompactShort: "compactación auto a {value}", usageLastKnown: "del último turno", planLastTurn: "último turno", notProvided: "no proporcionado", usageCostJournal: "estimado desde el registro", usageAgentModel: "Agente · {model}", usageVisionModel: "Visión · {model}", usageCallOne: "1 llamada", usageCallMany: "{n} llamadas", usageSubagentModel: "Subagente {profile} · {model}", usageRunOne: "1 ejecución", usageRunMany: "{n} ejecuciones", subagentBadge: "Subagente · {profile}", profileVerifier: "verificador", profileConstructor: "constructor", subagentRunning: "en curso", subagentDone: "terminado", subagentFailed: "fallido", verdictPassed: "Correcto", verdictFailed: "Fallido", verdictPartial: "Parcial", verdictDone: "Terminado", subagentCreated: "Creados", subagentModified: "Modificados", subagentOpen: "Pendiente", usageSent: "enviados", usageGenerated: "generados", usageTotal: "Total de la sesión (todos los modelos)", usageCostGateway: "facturado por la pasarela", usageCostSum: "suma de los modelos" }
+        			fr: { nextStepsTitle: "Proposé par Tigo", plan: "Plan", planTasks: "{done}/{total} tâches", planStale: "Plan établi avant votre dernier message", context: "Contexte", tokens: "jetons", usageContext: "Contexte utilisé / seuil de compaction", usageWindow: "fenêtre", usagePrompt: "Jetons envoyés (session)", usageCompletion: "Jetons générés (session)", usageCached: "Jetons en cache (session)", usageCost: "Coût estimé de la session", usageSteps: "Étapes", usageSpeed: "Vitesse", usageSpeedUnit: "jetons/s", usageLastTurn: "Dernier tour", compactTitle: "Compacter le contexte", compactHelp: "Le résumé remplace l''historique de la conversation pour libérer le contexte.", compactConvertigo: "Compacter : résumé Convertigo", compactGeneric: "Compacter : résumé de l''agent", compactConfirm: "Confirmer la compaction", copyMessage: "Copier", copiedMessage: "Copié", compactCustomLabel: "Consignes pour le résumé", compactCustom: "Compacter avec ces consignes", commands: "Commandes", usageUsedRow: "Contexte utilisé", usageWindowRow: "Fenêtre de contexte", usageAutoCompact: "Compaction automatique à", usageAutoCompactShort: "compaction auto à {value}", usageLastKnown: "valeur du dernier tour", planLastTurn: "dernier tour", notProvided: "non fourni", usageCostJournal: "estimé depuis le journal", usageAgentModel: "Agent · {model}", usageVisionModel: "Vision · {model}", usageCallOne: "1 appel", usageCallMany: "{n} appels", usageSubagentModel: "Sous-agent {profile} · {model}", usageRunOne: "1 lancement", usageRunMany: "{n} lancements", subagentBadge: "Sous-agent · {profile}", profileVerifier: "vérificateur", profileConstructor: "constructeur", subagentRunning: "en cours", subagentDone: "terminé", subagentFailed: "échec", verdictPassed: "Réussi", verdictFailed: "Échec", verdictPartial: "Partiel", verdictDone: "Terminé", subagentCreated: "Créés", subagentModified: "Modifiés", subagentOpen: "Reste", usageSent: "envoyés", usageGenerated: "générés", usageTotal: "Total de la session (tous modèles)", usageCostGateway: "facturé par la passerelle", usageCostSum: "somme des modèles" },
+        			en: { nextStepsTitle: "Suggested by Tigo", plan: "Plan", planTasks: "{done}/{total} tasks", planStale: "Plan made before your last message", context: "Context", tokens: "tokens", usageContext: "Context used / compaction threshold", usageWindow: "window", usagePrompt: "Prompt tokens (session)", usageCompletion: "Completion tokens (session)", usageCached: "Cached tokens (session)", usageCost: "Estimated session cost", usageSteps: "Steps", usageSpeed: "Speed", usageSpeedUnit: "tokens/s", usageLastTurn: "Last turn", compactTitle: "Compact the context", compactHelp: "The summary replaces the conversation history to free the context.", compactConvertigo: "Compact: Convertigo summary", compactGeneric: "Compact: agent''s summary", compactConfirm: "Confirm compaction", copyMessage: "Copy", copiedMessage: "Copied", compactCustomLabel: "Summary instructions", compactCustom: "Compact with these instructions", commands: "Commands", usageUsedRow: "Context used", usageWindowRow: "Context window", usageAutoCompact: "Automatic compaction at", usageAutoCompactShort: "auto-compaction at {value}", usageLastKnown: "from the last turn", planLastTurn: "last turn", notProvided: "not provided", usageCostJournal: "estimated from the journal", usageAgentModel: "Agent · {model}", usageVisionModel: "Vision · {model}", usageCallOne: "1 call", usageCallMany: "{n} calls", usageSubagentModel: "Sub-agent {profile} · {model}", usageRunOne: "1 run", usageRunMany: "{n} runs", subagentBadge: "Sub-agent · {profile}", profileVerifier: "verifier", profileConstructor: "builder", subagentRunning: "running", subagentDone: "done", subagentFailed: "failed", verdictPassed: "Passed", verdictFailed: "Failed", verdictPartial: "Partial", verdictDone: "Done", subagentCreated: "Created", subagentModified: "Modified", subagentOpen: "Open", usageSent: "sent", usageGenerated: "generated", usageTotal: "Session total (all models)", usageCostGateway: "charged by the gateway", usageCostSum: "sum of the models" },
+        			it: { nextStepsTitle: "Proposto da Tigo", plan: "Piano", planTasks: "{done}/{total} attività", planStale: "Piano stabilito prima del tuo ultimo messaggio", context: "Contesto", tokens: "token", usageContext: "Contesto usato / soglia di compattazione", usageWindow: "finestra", usagePrompt: "Token inviati (sessione)", usageCompletion: "Token generati (sessione)", usageCached: "Token in cache (sessione)", usageCost: "Costo stimato della sessione", usageSteps: "Passi", usageSpeed: "Velocità", usageSpeedUnit: "token/s", usageLastTurn: "Ultimo turno", compactTitle: "Compatta il contesto", compactHelp: "Il riepilogo sostituisce la cronologia della conversazione per liberare il contesto.", compactConvertigo: "Compatta: riepilogo Convertigo", compactGeneric: "Compatta: riepilogo dell''agente", compactConfirm: "Conferma la compattazione", copyMessage: "Copia", copiedMessage: "Copiato", compactCustomLabel: "Istruzioni per il riepilogo", compactCustom: "Compatta con queste istruzioni", commands: "Comandi", usageUsedRow: "Contesto usato", usageWindowRow: "Finestra di contesto", usageAutoCompact: "Compattazione automatica a", usageAutoCompactShort: "compattazione auto a {value}", usageLastKnown: "dall''ultimo turno", planLastTurn: "ultimo turno", notProvided: "non fornito", usageCostJournal: "stimato dal journal", usageAgentModel: "Agente · {model}", usageVisionModel: "Visione · {model}", usageCallOne: "1 chiamata", usageCallMany: "{n} chiamate", usageSubagentModel: "Sotto-agente {profile} · {model}", usageRunOne: "1 avvio", usageRunMany: "{n} avvii", subagentBadge: "Sotto-agente · {profile}", profileVerifier: "verificatore", profileConstructor: "costruttore", subagentRunning: "in corso", subagentDone: "terminato", subagentFailed: "fallito", verdictPassed: "Riuscito", verdictFailed: "Fallito", verdictPartial: "Parziale", verdictDone: "Terminato", subagentCreated: "Creati", subagentModified: "Modificati", subagentOpen: "Aperto", usageSent: "inviati", usageGenerated: "generati", usageTotal: "Totale della sessione (tutti i modelli)", usageCostGateway: "addebitato dal gateway", usageCostSum: "somma dei modelli" },
+        			es: { nextStepsTitle: "Propuesto por Tigo", plan: "Plan", planTasks: "{done}/{total} tareas", planStale: "Plan establecido antes de tu último mensaje", context: "Contexto", tokens: "tokens", usageContext: "Contexto usado / umbral de compactación", usageWindow: "ventana", usagePrompt: "Tokens enviados (sesión)", usageCompletion: "Tokens generados (sesión)", usageCached: "Tokens en caché (sesión)", usageCost: "Coste estimado de la sesión", usageSteps: "Pasos", usageSpeed: "Velocidad", usageSpeedUnit: "tokens/s", usageLastTurn: "Último turno", compactTitle: "Compactar el contexto", compactHelp: "El resumen sustituye el historial de la conversación para liberar el contexto.", compactConvertigo: "Compactar: resumen Convertigo", compactGeneric: "Compactar: resumen del agente", compactConfirm: "Confirmar la compactación", copyMessage: "Copiar", copiedMessage: "Copiado", compactCustomLabel: "Instrucciones para el resumen", compactCustom: "Compactar con estas instrucciones", commands: "Comandos", usageUsedRow: "Contexto usado", usageWindowRow: "Ventana de contexto", usageAutoCompact: "Compactación automática a", usageAutoCompactShort: "compactación auto a {value}", usageLastKnown: "del último turno", planLastTurn: "último turno", notProvided: "no proporcionado", usageCostJournal: "estimado desde el registro", usageAgentModel: "Agente · {model}", usageVisionModel: "Visión · {model}", usageCallOne: "1 llamada", usageCallMany: "{n} llamadas", usageSubagentModel: "Subagente {profile} · {model}", usageRunOne: "1 ejecución", usageRunMany: "{n} ejecuciones", subagentBadge: "Subagente · {profile}", profileVerifier: "verificador", profileConstructor: "constructor", subagentRunning: "en curso", subagentDone: "terminado", subagentFailed: "fallido", verdictPassed: "Correcto", verdictFailed: "Fallido", verdictPartial: "Parcial", verdictDone: "Terminado", subagentCreated: "Creados", subagentModified: "Modificados", subagentOpen: "Pendiente", usageSent: "enviados", usageGenerated: "generados", usageTotal: "Total de la sesión (todos los modelos)", usageCostGateway: "facturado por la pasarela", usageCostSum: "suma de los modelos" }
         		};
         		var language = "en";
         		try {
@@ -10502,12 +10502,13 @@ scriptContent:
                 const name = String(form.name || "").trim();
                 const t = (key: string) => this.noCodeStateText(key).split("{version}").join(version).split("{name}").join(name);
                 const out: any[] = [];
-                const add = (key: string, icon: string, why: string) => out.push({ label: t(key + "Label"), question: t(key + "Prompt"), why: why, icon: icon });
-                if (elements === 0) { add("describe", "create-outline", t("emptyWhy")); }
-                if (tables === 0 && elements !== 0 && elements !== null) { add("database", "server-outline", t("noTableWhy")); }
-                if (status === "never") { add("publish", "globe-outline", t("neverWhy")); }
-                else if (status === "changed") { add("publishAgain", "globe-outline", t(version.length ? "changedWhy" : "changedNoVersionWhy")); }
-                if (elements !== 0 && out.length < 3) { add("check", "checkmark-done-outline", t("checkWhy")); }
+                // target: what the suggestion acts on, as the agent names it in next-steps (no duplicate under the answer).
+                const add = (key: string, icon: string, why: string, target: string) => out.push({ label: t(key + "Label"), question: t(key + "Prompt"), why: why, icon: icon, target: target });
+                if (elements === 0) { add("describe", "create-outline", t("emptyWhy"), "describe"); }
+                if (tables === 0 && elements !== 0 && elements !== null) { add("database", "server-outline", t("noTableWhy"), "database"); }
+                if (status === "never") { add("publish", "globe-outline", t("neverWhy"), "publish"); }
+                else if (status === "changed") { add("publishAgain", "globe-outline", t(version.length ? "changedWhy" : "changedNoVersionWhy"), "publish"); }
+                if (elements !== 0 && out.length < 3) { add("check", "checkmark-done-outline", t("checkWhy"), "validate"); }
                 return out.slice(0, 3);
             }
             public noCodeStateText(key: string) {
@@ -10545,8 +10546,10 @@ scriptContent:
                 return (texts[lang] || texts.en)[key] || texts.en[key] || key;
             }
             public getTigoFavoriteSuggestions() {
-                // The suggestions of the state of the open No Code application come first, then the pinned prompts.
-                const state: any[] = this.getNoCodeStateSuggestions ? this.getNoCodeStateSuggestions() : [];
+                // The suggestions of the state of the open No Code application come first, then the pinned prompts. Those the chips
+                // under the last answer show (merged with the next steps of the agent), or of the same target, are left out.
+                const shownSteps: any[] = this.nextStepChips ? this.nextStepChips(this.lastAgentMessageItem()) : [];
+                const state: any[] = (this.getNoCodeStateSuggestions ? this.getNoCodeStateSuggestions() : []).filter((s: any) => !shownSteps.length || !this.nextStepShown(shownSteps, s));
                 const catalog = this.local.ResourceCatalog;
                 // Wait for the library instead of showing the built-in list and swapping it for the favorites.
                 if (!catalog) { return state.concat(this.local.ResourceError ? this.getDefaultFooterSuggestions() : []); }
@@ -10555,6 +10558,70 @@ scriptContent:
                     const translated=item.data?.translations?.[language] || item.data?.translations?.[item.data?.defaultLanguage];
                     return {label:translated?.title || item.title,question:translated?.body ?? item.body,icon:''document-text-outline''};
                 }));
+            }
+            public lastAgentMessageItem() {
+                const messages: any[] = this.local && this.local.Messages ? this.local.Messages : [];
+                return messages.length ? messages[messages.length - 1] : null;
+            }
+            public nextStepKey(value: any) {
+                return String(value == null ? "" : value).trim().toLowerCase().replace(/[\u2019\u0027]/g, "\u0027").replace(/[.!?\u2026]+$/, "");
+            }
+            public nextStepShown(chips: any[], suggestion: any) {
+                // A suggestion the chips show: the same label, or the same target.
+                const label = this.nextStepKey(suggestion && suggestion.label);
+                const target = this.nextStepKey(suggestion && suggestion.target);
+                return (chips || []).some((chip: any) => this.nextStepKey(chip.label) === label || (target.length > 0 && this.nextStepKey(chip.target) === target));
+            }
+            public nextStepChips(item: any) {
+                // The chips under the last answer (10/12): the offers the agent made with the MCP tool next-steps (AIData.nextSteps, or
+                // the history of its run once reopened), then the suggestions of the state of the open No Code application on another
+                // target, three at most. Only under the last answer, between turns: the next message removes them. The same array
+                // while nothing changed, the template reads it at every change detection.
+                const local: any = this.local || {};
+                if (!item || item !== this.lastAgentMessageItem() || item.type === "user" || item.writing === true || local.IsProcessing === true) { return []; }
+                const agent: any[] = Array.isArray(item.nextSteps) ? item.nextSteps : [];
+                if (!agent.length) { return []; }
+                const rules: any[] = this.getNoCodeStateSuggestions ? this.getNoCodeStateSuggestions() : [];
+                const key = JSON.stringify([agent, rules.map((r: any) => [r.label, r.question, r.target, r.icon, r.why])]);
+                if (item.nextStepChipsKey === key && Array.isArray(item.nextStepChipsCache)) { return item.nextStepChipsCache; }
+                const chips: any[] = [];
+                const push = (step: any, source: string) => {
+                    const label = String(step && step.label != null ? step.label : "").trim();
+                    const prompt = String(step && step.prompt != null ? step.prompt : (step && step.question != null ? step.question : label)).trim();
+                    const target = String(step && step.target != null ? step.target : "").trim();
+                    const kind = step && step.kind === "ui-action" ? "ui-action" : "prompt";
+                    if (chips.length >= 3 || !label.length || this.nextStepShown(chips, { label: label, target: target })) { return; }
+                    chips.push({ label: label, prompt: prompt.length ? prompt : label, kind: kind, target: target, source: source, why: String(step.why || ""), icon: step.icon || this.nextStepIcon(kind, target, label) });
+                };
+                agent.forEach((step: any) => push(step, "agent"));
+                rules.forEach((rule: any) => push(rule, "rules"));
+                item.nextStepChipsKey = key;
+                item.nextStepChipsCache = chips;
+                return chips;
+            }
+            public nextStepIcon(kind: string, target: string, label?: string) {
+                const t = String(target || "").trim().toLowerCase();
+                const icons: any = { share: "share-social-outline", qr: "qr-code-outline", templates: "albums-outline", preview: "phone-portrait-outline", publish: "globe-outline", validate: "checkmark-done-outline", database: "server-outline", design: "color-palette-outline", describe: "create-outline" };
+                if (/^(supprim|effac|vide|delete|remove|clear|elimin|borra|cancell)/i.test(String(label || "").trim())) { return "trash-outline"; }
+                if (icons[t]) { return icons[t]; }
+                if (t.indexOf("page:") === 0) { return "document-outline"; }
+                if (t.indexOf("table:") === 0 || t === "sample-data") { return "grid-outline"; }
+                return kind === "ui-action" ? "open-outline" : "sparkles-outline";
+            }
+            public useNextStep(step: any, item?: any) {
+                // A chip puts its prompt in the input bar, after the draft if one is typed, and never sends it. A ui-action step names
+                // a screen of No Code Studio the panel cannot open yet: the line under the chips says where to click.
+                if (!step) { return; }
+                if (step.kind === "ui-action") {
+                    if (item) { item.nextStepHint = item.nextStepHint === step.prompt ? "" : String(step.prompt || ""); }
+                    this.tick();
+                    return;
+                }
+                const text = String(step.prompt || step.label || "").trim();
+                if (!text.length) { return; }
+                const footer: any = (this as any).chatfooter;
+                const draft = String(footer && footer.getQuestionText ? footer.getQuestionText() : (this.local && this.local.Question) || "").trim();
+                this.setSuggestion(!draft.length || draft === text ? text : (draft.indexOf(text) >= 0 ? draft : draft + "\n\n" + text));
             }
             public openTigoLibrary(category = ''prompts'') { this.openAgentSettingsPage(); this.local.ResourceAccordion = [''prompts'',''skills'',''mcp''].includes(category) ? category : ''prompts''; this.requestTigoResources(true); this.tick(); }
             public toggleTigoFavorite(item: any) {
@@ -21371,6 +21438,9 @@ title: Tigo
                           →: |
                             		page.copyAgentMessage(props.stack.root.scope.item);
                             		resolve();
+            ↓NextSteps [ngx.components.UICustom-1797420000001]: 
+              comment: 'Under the last answer - the offers of the agent at the end of the turn (MCP next-steps), merged with the suggestions of the state of the No Code application on another target, three at most: a click puts the prompt in the input bar and never sends it, the next message removes them.'
+              htmlTemplate: '<div *ngIf="nextStepChips(item).length" class="agent-next-steps" role="group" [attr.aria-label]="agentUiText(''nextStepsTitle'')"><p class="agent-next-steps-title">{{agentUiText(''nextStepsTitle'')}}</p><div class="agent-next-steps-chips"><button *ngFor="let step of nextStepChips(item)" type="button" class="agent-next-step" [class.is-ui-action]="step.kind === ''ui-action''" [attr.title]="step.why || step.prompt" (click)="useNextStep(step, item)"><ion-icon [name]="step.icon" aria-hidden="true"></ion-icon><span class="agent-next-step-label">{{step.label}}</span></button></div><p *ngIf="item.nextStepHint" class="agent-next-steps-hint" role="status"><ion-icon name="information-circle-outline" aria-hidden="true"></ion-icon><span>{{item.nextStepHint}}</span></p></div>'
           ↓IsMetrics [ngx.components.UIControlDirective-1792267235603]: 
             directiveName: If
             directiveSource: 
@@ -25168,6 +25238,9 @@ title: Tigo
             		target.status = "";
             		// The changes the Bridge saw no proof of after their last change in this turn: the line under the answer.
             		target.unverified = aiData && aiData.unverified ? aiData.unverified : null;
+            		// The offers of the agent at the end of the turn (MCP next-steps): chips under the answer, none after a failed turn.
+            		target.nextSteps = !isFailed && aiData && aiData.nextSteps && aiData.nextSteps.length ? aiData.nextSteps : null;
+            		target.nextStepHint = "";
             		if (!target.author) {
             			target.author = "Assistant";
             		}
@@ -29212,7 +29285,9 @@ title: Tigo
               					runEvents: msg.runEvents || null,
               					runPlan: msg.runPlan || null,
               					// The changes the turn left unproven after their last change: the line under its answer.
-              					unverified: msg.unverified || null
+              					unverified: msg.unverified || null,
+              					// The offers of the agent at the end of the turn: chips under its answer while it is the last one.
+              					nextSteps: msg.nextSteps || null
               				});
               			}
               		}
@@ -30794,6 +30869,17 @@ title: Tigo
           .agent-unverified-kind { color: var(--modern-muted, #64748b); font-size: 11px; margin-left: 6px; white-space: nowrap; }
           .agent-unverified-kind::before { content: "\00B7"; margin-right: 6px; }
           .agent-unverified-more { font-style: italic; list-style: none; }
+          /* The offers of the agent at the end of a turn (next-steps): chips on wrapping lines under the last answer. */
+          .agent-next-steps { margin: 0 0 10px; max-width: 100%; }
+          .agent-next-steps-title { color: var(--modern-muted, #64748b); font-size: 12px; font-weight: 600; line-height: 16px; margin: 0 0 6px 2px; }
+          .agent-next-steps-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+          .agent-next-step { align-items: center; background: var(--modern-surface, #ffffff); border: 1px solid color-mix(in srgb, var(--modern-cyan, #06b6d4) 45%, var(--modern-border, #e2e8f0) 55%); border-radius: 999px; color: var(--modern-text, #0f172a); cursor: pointer; display: inline-flex; font: inherit; font-size: 13px; font-weight: 500; gap: 6px; line-height: 18px; max-width: 100%; padding: 5px 12px; text-align: left; }
+          .agent-next-step:hover { background: color-mix(in srgb, var(--modern-cyan, #06b6d4) 10%, var(--modern-surface, #ffffff) 90%); }
+          .agent-next-step:focus-visible { outline: 2px solid var(--modern-cyan, #06b6d4); outline-offset: 2px; }
+          .agent-next-step > ion-icon { color: var(--modern-cyan, #0891b2); flex: 0 0 auto; font-size: 15px; }
+          .agent-next-step-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+          .agent-next-steps-hint { align-items: flex-start; color: var(--modern-muted, #64748b); display: flex; font-size: 12px; gap: 6px; line-height: 17px; margin: 6px 0 0 2px; }
+          .agent-next-steps-hint > ion-icon { flex: 0 0 auto; font-size: 14px; margin-top: 1.5px; }
           .agent-confirm-switch { align-items: center; background: transparent; border: 0; color: var(--modern-muted, #64748b); cursor: pointer; display: inline-flex; font: inherit; font-size: 12px; gap: 6px; line-height: 18px; padding: 2px 4px; }
           .agent-confirm-switch:hover, .agent-confirm-switch:focus-visible { color: var(--modern-text, #0f172a); }
           .agent-confirm-track { background: color-mix(in srgb, var(--modern-muted, #94a3b8) 45%, transparent 55%); border-radius: 999px; display: inline-block; flex: 0 0 26px; height: 14px; position: relative; transition: background 160ms ease; width: 26px; }
