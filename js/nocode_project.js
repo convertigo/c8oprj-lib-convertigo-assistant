@@ -254,6 +254,7 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     var summary = line(v.summary, MAX.summary);
     if (summary.length) { out.summary = summary; }
     if (trim(v.beforeVersion).length) { out.beforeVersion = line(v.beforeVersion, 20); }
+    else if (v.neverPublished === true || v.neverPublished === "true") { out.neverPublished = true; }
     ["runId", "conversationId", "askedAt", "answeredAt"].forEach(function (key) {
       if (trim(v[key]).length) { out[key] = line(v[key], 120); }
     });
@@ -269,6 +270,8 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     var out = { status: status };
     if (status === "unavailable") {
       out.reason = ["unsupported", "unauthorized", "preview_failed"].indexOf(str(a.reason)) >= 0 ? str(a.reason) : "preview_failed";
+      // true only: false proves nothing and is never shown
+      if (a.settingsChanged === true || a.settingsChanged === "true") { out.settingsChanged = true; }
       return out;
     }
     if (/^[A-Za-z0-9._:-]{1,128}$/.test(str(a.key))) { out.key = str(a.key); }
@@ -557,7 +560,8 @@ C8O.nocodeProject = C8O.nocodeProject || {};
       var validation = cleanValidation({
         id: answer.id, requestId: answer.requestId, title: answer.title, summary: answer.summary,
         page: { name: page.name, techName: page.pageTechName || page.techName },
-        beforeVersion: before ? before.version : "", state: "open", runId: runId, conversationId: conversationId, askedAt: at
+        beforeVersion: before ? before.version : "", neverPublished: !before && answer.neverPublished === true,
+        state: "open", runId: runId, conversationId: conversationId, askedAt: at
       });
       if (!validation || findById(project.validations, validation.id)) {
         trimProject(project);
@@ -649,6 +653,15 @@ C8O.nocodeProject = C8O.nocodeProject || {};
   api.goPass = goPass;
 
   api.click = function (project, input, now) {
+    var answer = clickAnswer(project, input, now);
+    if (answer.ok && answer.line) {
+      project.pending.push({ line: answer.line, at: nowIso(now) });
+      trimProject(project);
+    }
+    return answer;
+  };
+
+  function clickAnswer(project, input, now) {
     var at = nowIso(now);
     input = asObject(input) || {};
     var action = str(input.action);
@@ -752,10 +765,10 @@ C8O.nocodeProject = C8O.nocodeProject || {};
       var key = p.access && p.access.status === "computed" && p.access.key ? ", accessKey " + p.access.key : "";
       trimProject(project);
       return { ok: true, message: text, pass: p.pass || null,
-        line: "This message gives the go " + p.id + ": publish revision " + (p.rev || "?") + " of the open app now (nocode-form-publish confirm:true" + key + ")." };
+        line: "This message gives the go " + p.id + ": publish revision " + (p.rev || "?") + " of application " + project.formId + " now (nocode-form-publish confirm:true" + key + ")." };
     }
     return refused("unknown_action", "Unknown action.");
-  };
+  }
 
   // The context lines kept for the next turn (put off, not now): read once by the next message.
   api.takePending = function (project) {
@@ -933,7 +946,8 @@ C8O.nocodeProject = C8O.nocodeProject || {};
       var state = item.status === "to_decide" ? "to decide (" + item.decisionId + ")"
         : item.status === "to_validate" ? "to validate (" + item.validationId + ")"
         : item.status.replace("_", " ");
-      return "  - " + item.id + " \u00b7 " + state + (item.after ? " \u00b7 after " + item.after : "") + " \u00b7 " + quote(item.title) + (item.page ? " \u00b7 page " + item.page : "");
+      return "  - " + item.id + " \u00b7 " + state + (item.after ? " \u00b7 after " + item.after : "") + " \u00b7 " + quote(item.title) +
+        (item.page ? " \u00b7 page " + item.page : "") + (item.attachment ? " \u00b7 from attachment " + quote(item.attachment.name) : "");
     };
     view.groups.waiting.filter(function (i) { return i.id.charAt(0) === "r"; }).forEach(function (i) { requestLines.push(describe(i)); });
     view.groups.inProgress.forEach(function (i) { requestLines.push(describe(i)); });

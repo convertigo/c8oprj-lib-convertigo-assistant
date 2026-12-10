@@ -461,6 +461,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         lines.push("  " + outline[o]);
       }
     }
+    var projectLines = noCodeProjectContext(currentFormId);
+    if (projectLines.length) {
+      lines.push(projectLines);
+    }
     if (language.length) {
       lines.push("- Reply to the user and write progress/details in " + language + ".");
     }
@@ -7695,6 +7699,171 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return next.steps.slice(0);
   }
 
+  // Tigo No Code in project-manager mode (js/nocode_project.js): the four project tools of the Convertigo MCP
+  // (nocode-requests-update, nocode-decision-ask, nocode-validation-ask, nocode-publish-ask) and the publication
+  // (nocode-form-publish), read from the events of the turn like next-steps, the answer first. Each successful call is
+  // applied once to the list the user keeps for the open application, and the calls of the turn go to the page (the go
+  // card shows the accounts that the list never keeps).
+  function projectModule() {
+    if (typeof C8O.nocodeProject === "undefined" || typeof C8O.nocodeProject.applyCall !== "function") {
+      include("js/nocode_project.js");
+    }
+    return C8O.nocodeProject;
+  }
+
+  // The answer of a tool in an event ({status: ok or error, ...}), wherever the runtime puts it, or null. An answer cut
+  // at 1,800 characters (Claude Code) is read up to its "next", which the MCP writes last.
+  function projectAnswer(value, depth) {
+    if (depth > 8 || value == null) {
+      return null;
+    }
+    if (typeof value === "string") {
+      var text = trim(value);
+      if (text.charAt(0) !== "{" && text.charAt(0) !== "[") {
+        return null;
+      }
+      try {
+        return projectAnswer(JSON.parse(text), depth + 1);
+      } catch (_cutAnswer) {
+        var next = text.lastIndexOf(",\"next\"");
+        if (next > 0) {
+          try {
+            return projectAnswer(JSON.parse(text.substring(0, next) + "}"), depth + 1);
+          } catch (_stillCut) {}
+        }
+        return null;
+      }
+    }
+    if (typeof value !== "object") {
+      return null;
+    }
+    if (!Array.isArray(value) && (value.status === "ok" || value.status === "error")) {
+      return value;
+    }
+    var nested = Array.isArray(value) ? value : [value.structuredContent, value.structured_content, value.structured, value.result,
+      value.Ok, value.rawOutput, value.raw_output, value.content, value.output, value.text];
+    for (var i = 0; i < nested.length; i++) {
+      var found = projectAnswer(nested[i], depth + 1);
+      if (found) {
+        return found;
+      }
+    }
+    return null;
+  }
+
+  // the application the turn works on: the one open when the message was sent
+  function projectFormId(state) {
+    var sent = state && state.hostFormContext ? trim(state.hostFormContext.formId) : "";
+    var saved = savedNoCodeContext(state);
+    var id = sent.length ? sent : (saved ? trim(saved.formId) : "");
+    return /^[0-9]{1,20}$/.test(id) ? id : "";
+  }
+
+  function rememberProjectCalls(state, event, data, type, preview) {
+    if (!state || !data || (type !== "tool/start" && type !== "tool/update") || normalizeSkillProfile(state) !== "nocode" || isLocalStudio()) {
+      return;
+    }
+    var callId = toolCallId(data);
+    var remembered = callId.length && state.toolCalls && state.toolCalls[callId] ? state.toolCalls[callId] : {};
+    var names = [toolNameFromData(data), eventToolTitle(event, data), remembered.toolName, remembered.title];
+    var pm = projectModule();
+    var tool = "";
+    for (var i = 0; i < names.length && !tool.length; i++) {
+      if (pm.toolKind(names[i]).length) {
+        tool = trim(names[i]);
+      }
+    }
+    if (!tool.length || !callId.length || !isSuccessfulToolStatus(trim(eventToolStatus(data)).toLowerCase())) {
+      return;
+    }
+    var answer = projectAnswer(data.result, 0) || projectAnswer(data.item && data.item.result, 0) || projectAnswer(data.update, 0) ||
+      projectAnswer(data.detail, 0) || projectAnswer(preview, 0);
+    if (!answer || answer.status !== "ok") {
+      return;
+    }
+    var runid = String(state.runid || "");
+    var turn = state.projectCalls && state.projectCalls.runid === runid ? state.projectCalls : { runid: runid, calls: [] };
+    for (var c = 0; c < turn.calls.length; c++) {
+      if (turn.calls[c].callId === callId) {
+        return;
+      }
+    }
+    turn.calls = turn.calls.concat([{ kind: pm.toolKind(tool), callId: callId, answer: answer }]).slice(-8);
+    state.projectCalls = turn;
+    var formId = projectFormId(state);
+    if (!formId.length) {
+      return;
+    }
+    try {
+      pm.engine(C8O.assistantAgentBridge.noCodeProjectHost()).update(formId, function (project) {
+        pm.applyCall(project, { tool: tool, callId: callId, runId: runid, conversationId: trim(state.threadid), answer: answer });
+      });
+    } catch (listNotSaved) {
+      try { log.warn("(lib_ConvertigoAssistant) the list of requests was not saved: " + listNotSaved); } catch (_noLog) {}
+    }
+  }
+
+  // The project calls of the run the state holds now, for the page: null for another run or none.
+  function turnProjectCalls(state) {
+    var turn = state && state.projectCalls;
+    if (!turn || String(turn.runid || "") !== String(state.runid || "") || !turn.calls || !turn.calls.length) {
+      return null;
+    }
+    return turn.calls.slice(0);
+  }
+
+  // This panel shows the cards of the project-manager mode: declared to the Convertigo MCP in the server store
+  // (lib_ConvertigoAssistant.panelFeatures, which its four project tools read) under the user and the conversation, at
+  // the opening of the No Code panel and at each message. An older panel never writes it: the tools then answer
+  // panel_unsupported and the agent asks in its text. In memory only, replaced at each write.
+  var PANEL_FEATURES_KEY = "lib_ConvertigoAssistant.panelFeatures";
+
+  function declareNoCodeProjectMode(options, conversationId) {
+    try {
+      if (isLocalStudio() || normalizeSkillProfile(options) !== "nocode") {
+        return;
+      }
+      var user = trim(callerUserId(""));
+      var storage = sharedStorage();
+      if (!user.length || storage === null || !storage.get) {
+        return;
+      }
+      var store = storage.get(PANEL_FEATURES_KEY);
+      if (store === null || typeof store === "undefined" || typeof store.put !== "function") {
+        store = new java.util.concurrent.ConcurrentHashMap();
+        if (storage.set) {
+          storage.set(PANEL_FEATURES_KEY, store);
+        } else {
+          storage.put(PANEL_FEATURES_KEY, store);
+        }
+      }
+      var value = JSON.stringify({ features: ["pm"], at: Number(java.lang.System.currentTimeMillis()) });
+      store.put("user:" + normalizeUserKey(user), value);
+      var id = trim(conversationId);
+      if (/^[A-Za-z0-9._-]{1,128}$/.test(id)) {
+        store.put("conversation:" + id, value);
+      }
+    } catch (_notDeclared) {}
+  }
+
+  // The lines of the list of requests of the user for the open application, its open cards and what this message
+  // answers (a click leaves its line in the list, taken here once): 2,000 characters at most, never the text of an
+  // attachment, only its name.
+  function noCodeProjectContext(formId) {
+    var id = trim(formId);
+    if (isLocalStudio() || !/^[0-9]{1,20}$/.test(id)) {
+      return "";
+    }
+    try {
+      var pm = projectModule();
+      return pm.engine(C8O.assistantAgentBridge.noCodeProjectHost()).update(id, function (project) {
+        return pm.contextLines(project, pm.takePending(project));
+      }) || "";
+    } catch (_noList) {
+      return "";
+    }
+  }
+
   // A turn that wrote in No Code (state.nocodeWrites, for its run only): at its end the panel reads the open app again,
   // its publication and its tables, for the suggestions of its state. It counts the writes the form detection below
   // misses: a run_typescript call, an answer without the form, a Baserow table, a publication.
@@ -10381,6 +10550,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     });
     markSuccessfulNoCodeFormMutation(state, event, data, type);
     rememberNextSteps(state, event, data, type, preview);
+    rememberProjectCalls(state, event, data, type, preview);
     markNoCodeTurnWrite(state, event, data, type);
     state.lastStatusText = label;
   }
@@ -11668,6 +11838,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         messages: responseMessages(state),
         // The agent's offers at the end of the turn (MCP next-steps): the chips under the answer.
         nextSteps: turnNextSteps(state),
+        // The calls of the project-manager tools of this turn (No Code): the cards under the answer.
+        projectCalls: turnProjectCalls(state),
         // the agent's questions and permission requests waiting for the user (answered through AgentInteractionAnswer)
         interactions: typeof panelInteractions === "function" ? panelInteractions(state) : []
       },
@@ -12272,6 +12444,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     }
     options = withCallerUserId(options);
     options = withNoCodeServerSettings(options);
+    declareNoCodeProjectMode(options, normalizeThreadId(options.threadid));
     return timedCall("conversation", function () {
       return createConversationSteps(options);
     });
@@ -13489,6 +13662,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     }
     options = withCallerUserId(optionsWithRequestFallbacks(options || {}));
     options = withNoCodeServerSettings(options);
+    declareNoCodeProjectMode(options, normalizeThreadId(options.threadid));
     var question = enrichNoCodePrompt(String(options.Question || options.question || ""), options);
     var rawUserQuestion = trim(options.rawUserQuestion || options.userQuestion || extractUserMessage(question));
     options.Question = question;
@@ -13620,6 +13794,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       state.unverifiedChanges = null;
       state.nextSteps = null;
       state.nextStepsPending = null;
+      state.projectCalls = null;
       state.readErrors = 0;
       state.runErrorRequestIds = [];
       state.mcpTokenRenewal = "";

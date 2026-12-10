@@ -189,7 +189,7 @@ test('put off: the question stays waiting, the next turn is told once; own words
   deq([later.message, later.line], ['', '']);
   assert.equal(api.view(project).groups.waiting[0].putOff, true);
   deq(api.takePending(project), ['Decision d4m1q put off by the user: do not ask it again unless the user brings it back.']);
-  deq(api.takePending(project), []);
+  deq(api.takePending(project), [], 'told once');
   assert.equal(api.click(project, { action: 'decide_own', decisionId: 'd4m1q', text: '   ' }).error.code, 'empty_answer');
   const own = api.click(project, { action: 'decide_own', decisionId: 'd4m1q', text: 'Une liste, mais avec Autre' }, at(8));
   assert.equal(own.message, 'Une liste, mais avec Autre');
@@ -231,7 +231,7 @@ test('the go: counts only are kept, never the accounts; the click carries the ac
   assert.equal(api.view(project).open.publish.id, 'p3n7d');
   assert.equal(api.view(project).counts.waiting, 1);
   const go = api.click(project, { action: 'go', publishId: 'p3n7d', text: 'Publier la v3' }, at(6));
-  assert.equal(go.line, 'This message gives the go p3n7d: publish revision 45-abc of the open app now (nocode-form-publish confirm:true, accessKey k1f00d).');
+  assert.equal(go.line, 'This message gives the go p3n7d: publish revision 45-abc of application 4521 now (nocode-form-publish confirm:true, accessKey k1f00d).');
   assert.equal(go.pass, null, 'the single-use pass is not wired yet');
   assert.equal(api.click(project, { action: 'not_now', publishId: 'p3n7d' }).error.code, 'stale_card');
 
@@ -240,7 +240,7 @@ test('the go: counts only are kept, never the accounts; the click carries the ac
     access: { status: 'unavailable', reason: 'unsupported', key: 'ignored' }, current: null, validation: { errorCount: 0, warningCount: 0 } } }, at(5));
   deq(plain(other.publishes[0].access), { status: 'unavailable', reason: 'unsupported' });
   const goUnavailable = api.click(other, { action: 'go', publishId: 'p1unav' }, at(6));
-  assert.equal(goUnavailable.line, 'This message gives the go p1unav: publish revision 9-x of the open app now (nocode-form-publish confirm:true).');
+  assert.equal(goUnavailable.line, 'This message gives the go p1unav: publish revision 9-x of application 4521 now (nocode-form-publish confirm:true).');
 });
 
 test('the single-use pass of a go can be recorded (not wired): tied to the revision and the access key, it expires', () => {
@@ -259,6 +259,9 @@ test('not now is told to the next turn; the publication marks done requests onli
     access: { status: 'computed', key: 'k', losingCount: 0, gainingCount: 0 } } }, at(3));
   api.click(project, { action: 'not_now', publishId: 'p1aaaa' }, at(4));
   deq(api.takePending(project), ['The user said "not now" to p1aaaa: do not publish.']);
+  api.applyCall(project, { tool: 'nocode-publish-ask', callId: 'c3b', answer: { status: 'ok', id: 'p1unav', rev: '9-x', version: '3',
+    access: { status: 'unavailable', reason: 'unsupported', settingsChanged: true } } }, at(4));
+  deq(project.publishes.find(p => p.id === 'p1unav').access, { status: 'unavailable', reason: 'unsupported', settingsChanged: true });
   api.applyCall(project, { tool: 'nocode-publish-ask', callId: 'c4', answer: { status: 'ok', id: 'p2bbbb', rev: '2-b', version: '3',
     access: { status: 'computed', key: 'k2', losingCount: 1, gainingCount: 0 } } }, at(5));
   api.click(project, { action: 'go', publishId: 'p2bbbb' }, at(6));
@@ -266,12 +269,12 @@ test('not now is told to the next turn; the publication marks done requests onli
     sharing: { losing: [{ who: 'bob' }], gaining: [] } } }, at(7));
   assert.equal(project.online.version, '3');
   assert.equal(project.requests.find(r => r.id === 'r2b8c').publishedIn, '3');
-  deq(plain(project.publishes[1].sharing), { losingCount: 1, gainingCount: 0 });
+  deq(project.publishes.find(p => p.id === 'p2bbbb').sharing, { losingCount: 1, gainingCount: 0 });
   assert.equal(JSON.stringify(project).includes('"bob"'), false);
   const view = api.view(project);
   assert.equal(view.counts.online, 1);
   assert.equal(view.groups.done.length, 0);
-  deq(api.journal(project).map(e => e.kind), ['published', 'not_now']);
+  deq(api.journal(project).map(e => e.kind).filter(k => k !== 'replaced'), ['published', 'not_now']);
 });
 
 test('the context lines of a turn follow the contract and stay under 2,000 characters', () => {
@@ -439,4 +442,15 @@ test('a file at the bounds stays readable: written under 256 KB, the oldest answ
   assert.equal(p.decisions.filter(d => d.state === 'open').length, 1, 'the open card stays');
   assert.equal(p.requests.filter(r => r.status === 'in_progress').length, 200, 'requests not online stay');
   assert.ok(api.journal(p).length > 0);
+});
+
+test('a click leaves its line for the message it sends; the context takes it once, with the attachment by its name only', () => {
+  const project = withRequests();
+  askDecision(project, 'c5', 'run2');
+  const answer = api.click(project, { action: 'decide', decisionId: 'd4m1q', option: 1 }, at(5));
+  deq(api.takePending(project), [answer.line]);
+  const text = api.contextLines(project, []);
+  assert.match(text, /r5t1z \u00b7 in progress \u00b7 "Afficher le solde de cong\u00e9s" \u00b7 page Demande \u00b7 from attachment "capture.png"/);
+  api.applyCall(project, { tool: 'nocode-validation-ask', callId: 'cv', runId: 'run3', answer: { status: 'ok', id: 'v1aaaa', requestId: 'r6y3w', page: { name: 'Demande', pageTechName: 'demande' }, after: { url: 'x' }, before: null, neverPublished: true } }, at(6));
+  assert.equal(project.validations[0].neverPublished, true);
 });
