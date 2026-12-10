@@ -1,1 +1,1 @@
-Lis l’application actuelle avec les outils No Code et propose des améliorations utiles et accessibles avant de les appliquer.
+Propose-moi des améliorations pour cette application avant de les appliquer.

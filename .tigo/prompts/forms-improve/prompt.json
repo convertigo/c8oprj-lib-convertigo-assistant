@@ -13,6 +13,14 @@
     "fr": {
       "title": "Améliorer mon application",
       "description": "Prompt No Code livré avec Tigo."
+    },
+    "it": {
+      "title": "Migliorare la mia applicazione",
+      "description": "Prompt No Code fornito con Tigo."
+    },
+    "es": {
+      "title": "Mejorar mi aplicación",
+      "description": "Prompt No Code incluido con Tigo."
     }
   }
 }

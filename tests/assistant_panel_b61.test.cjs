@@ -234,3 +234,162 @@ test('the edited YAML keeps the indentation of its blank lines (the engine refus
     assert.equal(text.slice(0, -1).split('\n').filter((line) => line === '').length, 0, file);
   }
 });
+
+// ---- D4: the usage ring whole at every width ------------------------------------------------------------------------------
+
+test('the usage ring takes the size of its gauge: under 560 px a 32 px ring in the 28 px gauge was cut by its button', () => {
+  const footer = read('_c8oProject/mobileSharedComponents/LightRagFooterComponent.yaml');
+  const style = footer.slice(footer.indexOf('↓TigoBudgetPercentStyle ['));
+  assert.match(style, /\.agent-quota-gauge \.agent-quota-arc \{\n(?:[^\n]*\n){0,3}?\s+width: 100%;\n\s+height: 100%;/);
+  assert.match(style, /\.agent-quota-trigger::part\(native\) \{\n\s+padding: 2px;\n\s+overflow: visible;/);
+  assert.match(style, /\.agent-quota-gauge \{\n\s+display: grid;\n\s+place-items: center;\n\s+flex: 0 0 auto;/);
+  assert.match(footer, /\.agent-quota-trigger \{ flex: 0 0 32px !important; width: 32px !important;[^\n]*\n\s+:host-context\(ion-footer\.agent-footer-codex\) \.agent-quota-gauge \{ width: 28px; height: 28px; \}\n\s+:host-context\(ion-footer\.agent-footer-codex\) \.agent-quota-percent:not\(\.is-long\) \{ font-size: 8px;/);
+  assert.doesNotMatch(style, /\.agent-quota-arc \{\n\s+width: 32px;/);
+});
+
+// ---- D5, server: the state of the open application besides its document ---------------------------------------------------
+
+function stateServer({ health = null, totals = {}, token = 'tok' } = {}) {
+  const calls = [];
+  const context = {
+    trim: (v) => String(v ?? '').trim(),
+    sequencePayload: (r) => r,
+    findCatalogValue: (payload, keys) => { for (const k of keys) { if (payload && payload[k] != null) { return payload[k]; } } return null; },
+    noCodeMcpTokenHandle: () => (token ? 'h1' : ''),
+    sharedSecretGet: () => token,
+    callLocalSequence: (project, sequence, vars) => {
+      calls.push([project, sequence, vars.id || vars.table, vars.scope || vars.size]);
+      if (sequence === 'APIV2_GetFormHealth') { return health || {}; }
+      return totals[vars.table] == null ? { status: 'unauthorized' } : { status: 'ok', total: totals[vars.table], rows: [] };
+    }
+  };
+  vm.runInNewContext(backendParts(['noCodeFormLists', 'catalogArray', 'addNoCodeFormState', 'noCodeFormHealth', 'noCodeTableRows'], ['NOCODE_DETAIL_NAME']), context);
+  return { context, calls };
+}
+
+test('the lists of a draft and its detail page: a page, a flow or a button named as one', () => {
+  const { context } = stateServer();
+  const pages = { p1: { id: 'p1', name: 'Abonnements' }, p2: { id: 'p2', name: 'Nouvel abonnement' } };
+  const grid = { id: 'g', type: 'grid', config: { page: 'p1' } };
+  assert.deepEqual(plain(context.noCodeFormLists({ formulaire: [grid], flows: [] }, pages)), { count: 1, page: 'Abonnements', detail: false });
+  assert.equal(context.noCodeFormLists({ formulaire: [grid] }, { ...pages, p3: { id: 'p3', name: 'Détail de l’abonnement' } }).detail, true);
+  assert.equal(context.noCodeFormLists({ formulaire: [grid], flows: [{ name: 'Voir le détail' }] }, pages).detail, true);
+  assert.equal(context.noCodeFormLists({ formulaire: [grid, { type: 'button', config: { label: 'View details' } }] }, pages).detail, true);
+  assert.deepEqual(plain(context.noCodeFormLists({ formulaire: [{ type: 'text' }] }, pages)), { count: 0, page: '', detail: false });
+});
+
+test('the health of the draft and the rows of its bound tables, three tables at most, with the account of the user', () => {
+  const { context, calls } = stateServer({ health: { ok: true, worst: 'error', counts: { blocking: 1, error: 2, risk: 4 } }, totals: { 11: 0, 12: 8, 13: 1 } });
+  const form = { id: 'f1' };
+  context.addNoCodeFormState(form, [{ id: '11', name: 'Clients' }, { id: '12', name: 'Visites' }, { id: '13', name: 'Notes' }, { id: '14', name: 'Plus' }], {});
+  assert.deepEqual(plain(form), { id: 'f1', health: { worst: 'error', problems: 3 }, tables: [{ id: '11', name: 'Clients', rows: 0 }, { id: '12', name: 'Visites', rows: 8 }, { id: '13', name: 'Notes', rows: 1 }] });
+  assert.deepEqual(calls, [['C8Oforms', 'APIV2_GetFormHealth', 'f1', 'draft'], ['lib_ConvertigoMCP', 'tools_nocode_baserow_rows_list', '11', '1'],
+    ['lib_ConvertigoMCP', 'tools_nocode_baserow_rows_list', '12', '1'], ['lib_ConvertigoMCP', 'tools_nocode_baserow_rows_list', '13', '1']]);
+  const old = stateServer({ token: '' });
+  const bare = { id: 'f2' };
+  old.context.addNoCodeFormState(bare, [{ id: '11' }], {});
+  assert.deepEqual(plain(bare), { id: 'f2', health: null, tables: [] }, 'an older C8Oforms and no Baserow account: the rules do without');
+  assert.match(read('js/agent_bridge_client.js'), /if \(details\.form\) \{\n\s+addNoCodeFormState\(details\.form, details\.tables \|\| \[\], options\);/);
+});
+
+// ---- D5, panel: the suggestions of the open application, generic starters out ---------------------------------------------
+
+const BUILTIN = (slug, fr) => ({ key: 'builtin::prompt:' + slug, kind: 'prompt', title: fr, body: fr, data: { translations: { fr: { title: fr, body: fr } } } });
+const LIBRARY = { favorites: ['builtin::prompt:forms-create', 'builtin::prompt:forms-data', 'builtin::prompt:forms-explain', 'builtin::prompt:forms-improve', 'workspace::prompt:mine'],
+  items: [BUILTIN('forms-create', 'Créer une application'), BUILTIN('forms-data', 'Connecter des données'), BUILTIN('forms-explain', 'Expliquer mon application'),
+    BUILTIN('forms-improve', 'Améliorer mon application'), { key: 'workspace::prompt:mine', kind: 'prompt', title: 'Mon prompt', body: 'Le mien', data: { translations: {} } }] };
+
+function noCodePage({ form = null, selected = form ? form.id : '', forms = undefined, language = 'fr', nocode = true, library = LIBRARY } = {}) {
+  const p = subject(['getNoCodeStateSuggestions', 'noCodeStateText', 'getTigoFavoriteSuggestions', 'isNoCodeAppOpen', 'getNoCodeStarterSuggestions', 'noCodeStarterText']);
+  p.isEmbeddedNoCodeAgent = () => nocode;
+  p.agentUiLanguage = () => language;
+  p.translate = { currentLang: language };
+  p.local = { NoCodeContextCatalog: { selectedForm: form, forms }, NoCodeSelectedFormId: selected, ResourceCatalog: library };
+  p.getDefaultFooterSuggestions = () => [{ label: 'défaut', question: 'défaut' }];
+  return p;
+}
+const labelsOf = (list) => plain(list).map((s) => s.label);
+
+test('an open application: its issues, its data, its detail page, by use, three at most, then Explain my application and my own prompts', () => {
+  const form = { id: 'f1', name: 'Suivi', elementCount: '9', tableCount: '1', publication: { status: 'changed', version: '2' },
+    health: { worst: 'error', problems: 2 }, tables: [{ id: '11', name: 'Clients', rows: 0 }], lists: { count: 1, page: 'Clients', detail: false } };
+  const rules = plain(noCodePage({ form }).getNoCodeStateSuggestions());
+  assert.deepEqual(rules.map((r) => [r.label, r.why, r.target]), [
+    ['Corriger les problèmes de validation', '2 problèmes à corriger', 'fix-validation'],
+    ['Publier la nouvelle version', 'Modifiée depuis la version 2 publiée', 'publish'],
+    ['Ajouter des données d’exemple', 'La table « Clients » est vide', 'sample-data']
+  ]);
+  assert.equal(rules[2].question, 'Ajoute quelques lignes d’exemple réalistes dans la table « Clients » de l’application « Suivi ».');
+  const healthy = { ...form, health: { worst: 'risk', problems: 0 }, publication: { status: 'published', version: '2' }, tables: [{ id: '11', name: 'Clients', rows: 4 }] };
+  assert.deepEqual(labelsOf(noCodePage({ form: healthy }).getNoCodeStateSuggestions()), ['Ajouter une page de détail', 'Vérifier l’application']);
+  assert.equal(plain(noCodePage({ form: healthy }).getNoCodeStateSuggestions())[0].why, 'La liste « Clients » n’ouvre aucune fiche');
+  assert.deepEqual(labelsOf(noCodePage({ form: { ...healthy, health: { worst: 'error', problems: 1 } } }).getNoCodeStateSuggestions()),
+    ['Corriger les problèmes de validation', 'Ajouter une page de détail'], 'no check offered over issues to fix');
+  assert.deepEqual(labelsOf(noCodePage({ form, language: 'en' }).getNoCodeStateSuggestions()), ['Fix the validation issues', 'Publish the new version', 'Add sample data']);
+  assert.deepEqual(labelsOf(noCodePage({ form }).getTigoFavoriteSuggestions()),
+    ['Corriger les problèmes de validation', 'Publier la nouvelle version', 'Ajouter des données d’exemple', 'Expliquer mon application', 'Mon prompt'],
+    'the built-in starters give way; Explain stays last, the prompts of the user after');
+});
+
+test('an open application the catalog has not read yet shows Explain only; the Studio keeps every pinned prompt', () => {
+  assert.deepEqual(labelsOf(noCodePage({ form: null, selected: 'f1' }).getTigoFavoriteSuggestions()), ['Expliquer mon application', 'Mon prompt']);
+  assert.deepEqual(labelsOf(noCodePage({ nocode: false }).getTigoFavoriteSuggestions()),
+    ['Créer une application', 'Connecter des données', 'Expliquer mon application', 'Améliorer mon application', 'Mon prompt']);
+});
+
+// ---- D6: the starters of the list of applications -------------------------------------------------------------------------
+
+test('no application yet: examples of what Tigo builds, a paper form and a spreadsheet as attachments', () => {
+  const list = plain(noCodePage({ forms: [] }).getTigoFavoriteSuggestions());
+  assert.deepEqual(list.map((s) => [s.label, s.question]), [
+    ['Suivi des demandes clients', 'Crée une appli de suivi des demandes clients avec un tableau de bord'],
+    ['Inscription à un événement', 'Crée un formulaire d’inscription à un événement'],
+    ['Depuis un formulaire papier', 'Transforme mon formulaire papier en appli (je joins la photo ou le PDF)'],
+    ['Depuis un fichier Excel', 'Crée une appli à partir de mon fichier Excel (je le joins)'],
+    ['Mon prompt', 'Le mien']
+  ]);
+  assert.deepEqual(labelsOf(noCodePage({ forms: undefined }).getNoCodeStarterSuggestions()).length, 4, 'the list not read yet: the same examples');
+});
+
+test('applications already: resume the last changed, those not published yet, a new one, a paper form', () => {
+  const forms = [{ id: 'a', name: 'Registre', updatedAt: '2026-12-01T10:00:00Z', publication: { status: 'published', version: '1' } },
+    { id: 'b', name: 'Suivi des visites', updatedAt: '2026-12-09T08:00:00Z', publication: { status: 'never', version: '' } }];
+  const list = plain(noCodePage({ forms }).getNoCodeStarterSuggestions());
+  assert.deepEqual(list.map((s) => [s.label, s.question]), [
+    ['Reprendre « Suivi des visites »', 'Dans l’appli « Suivi des visites », '],
+    ['Applis non publiées', 'Quelles applis ne sont pas encore publiées ?'],
+    ['Nouvelle appli', 'Crée une nouvelle appli pour '],
+    ['Depuis un formulaire papier', 'Transforme mon formulaire papier en appli (je joins la photo ou le PDF)']
+  ]);
+  const undated = [{ id: '1796916790570', name: 'Demandes de congés' }, { id: '1796916793383', name: 'Suivi des interventions' }, { id: '1796916790972', name: 'Registre' }];
+  assert.equal(plain(noCodePage({ forms: undated }).getNoCodeStarterSuggestions())[0].label, 'Reprendre « Suivi des interventions »', 'no date in the list: the last created');
+  const published = forms.map((f) => ({ ...f, publication: { status: 'published', version: '1' } }));
+  assert.deepEqual(labelsOf(noCodePage({ forms: published }).getNoCodeStarterSuggestions()), ['Reprendre « Suivi des visites »', 'Nouvelle appli', 'Depuis un formulaire papier']);
+  assert.deepEqual(labelsOf(noCodePage({ forms, language: 'en' }).getNoCodeStarterSuggestions()), ['Resume “Suivi des visites”', 'Unpublished apps', 'New app', 'From a paper form']);
+});
+
+test('the starters and the built-in No Code prompts speak as the user: four languages, never a skill, a tool or the context', () => {
+  const p = noCodePage();
+  const body = pageYaml.slice(pageYaml.indexOf('public noCodeStarterText(key: string) {'), pageYaml.indexOf('public lastAgentMessageItem() {'));
+  const keysOf = (lang) => [...new RegExp('\\b' + lang + ': \\{([\\s\\S]*?)\\n\\s*\\}').exec(body)[1].matchAll(/(\w+): "/g)].map((m) => m[1]).sort();
+  for (const lang of ['en', 'it', 'es']) { assert.deepEqual(keysOf(lang), keysOf('fr'), lang); }
+  const technical = /\b(skill|tools?|outils?|strumenti|herramientas|MCP|contexte|context|contesto|contexto|Baserow|Convertigo)\b/i;
+  for (const lang of ['fr', 'en', 'it', 'es']) {
+    for (const key of keysOf('fr')) {
+      p.agentUiLanguage = () => lang;
+      assert.doesNotMatch(p.noCodeStarterText(key), technical, lang + ' ' + key);
+    }
+  }
+  const fs = require('node:fs');
+  const path = require('node:path');
+  for (const slug of ['forms-create', 'forms-data', 'forms-explain', 'forms-improve']) {
+    const dir = path.join(__dirname, '..', '.tigo', 'prompts', slug);
+    const doc = JSON.parse(fs.readFileSync(path.join(dir, 'prompt.json'), 'utf8'));
+    assert.deepEqual(Object.keys(doc.translations).sort(), ['en', 'es', 'fr', 'it'], slug);
+    for (const lang of ['fr', 'en', 'it', 'es']) {
+      const text = fs.readFileSync(path.join(dir, 'prompt.' + lang + '.md'), 'utf8');
+      assert.doesNotMatch(text, technical, slug + ' ' + lang);
+      assert.ok(text.trim().length > 10 && text.length < 160, slug + ' ' + lang + ': short');
+    }
+  }
+});

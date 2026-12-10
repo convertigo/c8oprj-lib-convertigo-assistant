@@ -260,15 +260,16 @@ test('the catalog of the open form gives its publication and how many pages, fie
     sequencePayload: (r) => r,
     log: { warn() {} }
   };
-  vm.runInNewContext(backendParts(['loadNoCodeFormDetails', 'noCodeFormPublication', 'noCodeFormBaserowTables', 'flattenNoCodeFormElements', 'noCodePageMap', 'findNoCodeFormDocument', 'catalogArray']) +
+  vm.runInNewContext(backendParts(['loadNoCodeFormDetails', 'noCodeFormPublication', 'noCodeFormBaserowTables', 'flattenNoCodeFormElements', 'noCodePageMap', 'findNoCodeFormDocument', 'catalogArray', 'noCodeFormLists'], ['NOCODE_DETAIL_NAME']) +
     '\nthis.load = loadNoCodeFormDetails; this.publication = noCodeFormPublication;', sandbox);
   const details = plain(sandbox.load('f1'));
   assert.deepEqual({ ...details.form }, { id: 'f1', name: 'Suivi', revision: '7-abc', description: '', publication: { status: 'changed', version: '3' },
-    pageCount: details.pages.length, elementCount: details.elements.length, tableCount: 1 });
+    pageCount: details.pages.length, elementCount: details.elements.length, tableCount: 1, lists: details.form.lists });
   assert.ok(details.elements.length >= 1);
   assert.deepEqual(plain(sandbox.publication({ publication: { status: 'never', version: '1' } })), { status: 'never', version: '' });
   assert.deepEqual(plain(sandbox.publication({})), { status: 'unknown', version: '' });
   assert.deepEqual(plain(sandbox.load('')), { form: null, pages: [], elements: [] });
+  assert.equal(details.tables.length, 1, 'its bound tables, for the rows the catalog counts');
 });
 
 // b.60: APIV2_getDocument carries no publication (C8Oforms 2.4.0-beta20 included); the list views of the home do

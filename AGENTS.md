@@ -1206,15 +1206,30 @@ The thread follows the rules of Vibe's terminal UI (Apache-2.0; rules rewritten,
   and the model select takes the room left. The No Code panel is `clamp(380px, 34vw, 560px)` wide, full width on a
   phone.
 - Suggestions of the state of the open No Code application come before the pinned prompts
-  (`getNoCodeStateSuggestions`, at most three): describe an empty application, create its database when no table is
-  bound, publish it (never published, or changed since a version), check it (validation and preview, no change). Each
-  carries `why`; the footer shows them as rows above the chips of the pinned prompts, and counts them on the Prompts
-  toggle while the row is folded in a started conversation. A click puts the text in the composer, never sends it.
+  (`getNoCodeStateSuggestions`, at most three, by use): describe an empty application, fix its validation issues
+  (blocking or error issues of its draft), create its database when no table is bound, publish it (never published,
+  or changed since a version), add sample data to an empty bound table, add a detail page when a list opens none,
+  check it (validation and preview, no change) while there is room and no issue. Each carries `why`; the footer shows
+  them as rows above the chips of the pinned prompts, and counts them on the Prompts toggle while the row is folded in
+  a started conversation. A click puts the text in the composer, never sends it. Sample rows are not told apart from
+  real ones (the MCP marks none), so no "remove the sample data" suggestion.
+- With an application open, the built-in No Code starters of the library (`builtin::prompt:forms-create`, `forms-data`,
+  `forms-improve`) give way to those suggestions and `forms-explain` comes last; on the list of applications (no form
+  selected, `isNoCodeAppOpen`) they give way to `getNoCodeStarterSuggestions`: examples of what Tigo builds, a paper
+  form (photo or PDF) and a spreadsheet as attachments when the user has no application; resume the last changed,
+  those not published yet, a new one and a paper form when they have some (the forms of the No Code context catalog).
+  The prompts the user pinned stay after. Starters and built-in prompts speak as the user would type, short, open
+  where they complete it, in fr/en/it/es, never about skills, tools, MCP or context: the Bridge and the skill give the
+  agent those.
 - They read `selectedForm` of the No Code context catalog: `publication` (never, published, changed, version),
   `pageCount`, `elementCount` and `tableCount` (`loadNoCodeFormDetails`). `APIV2_getDocument` carries no publication
   (C8Oforms 2.4.0-beta20 included): it comes from the list views of the No Code home, `formsV2/out_folder` that the
   catalog reads anyway, else one `formsV2/search` by name (the view of nocode-form-list, forms in folders included),
-  once per catalog read, never per turn (`noCodeSelectedFormPublication`). The catalog is read again once at the end of a
+  once per catalog read, never per turn (`noCodeSelectedFormPublication`). With the same read (`addNoCodeFormState`):
+  the health of the draft (C8Oforms `APIV2_GetFormHealth`, scope draft, kept by revision for the session), the rows of
+  its bound tables (at most three, `tools_nocode_baserow_rows_list` with size 1, the user's Baserow account) and its
+  lists with whether a detail page opens them (`noCodeFormLists`, from the document: a page, a flow or a button named
+  as a detail). An older C8Oforms or no Baserow account leaves them out. The catalog is read again once at the end of a
   turn that wrote in No Code (`reloadNoCodeStateAfterTurn`): the reads say so with `nocodeWrites` (any successful No Code
   write tool, by name or in the code of a run_typescript call: form, app, publication, Baserow tables or rows, workflow,
   report), or a form saved during the turn was noted (`scheduleNoCodeStateRefresh` only notes it while a turn runs; a

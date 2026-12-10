@@ -1612,6 +1612,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       }
     }
     var elements = flattenNoCodeFormElements(doc);
+    var tables = noCodeFormBaserowTables(doc);
     return {
       form: {
         id: trim(doc._id || doc.id || formId),
@@ -1623,11 +1624,97 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         publication: noCodeFormPublication(doc),
         pageCount: pages.length,
         elementCount: elements.length,
-        tableCount: noCodeFormBaserowTables(doc).length
+        tableCount: tables.length,
+        // its lists and whether a detail page opens their rows (the suggestion "add a detail page")
+        lists: noCodeFormLists(doc, map)
       },
       pages: pages,
-      elements: elements
+      elements: elements,
+      tables: tables
     };
+  }
+
+  // The lists of a draft (its grids, with their page) and whether it has a detail page: a page, a flow or a button named
+  // as one, as nocode-app-create and the users name them ("Détail de l'abonnement", "Voir le détail", "Details").
+  var NOCODE_DETAIL_NAME = /d[\u00e9e]tail|\bdetails?\b|dettagli|detalle|\bfiche\b/i;
+  function noCodeFormLists(doc, pageMap) {
+    var items = catalogArray(doc && doc.formulaire);
+    var lists = [];
+    var detail = false;
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i] || {};
+      var type = trim(item.type || item.ctype).toLowerCase();
+      var config = item.config && typeof item.config === "object" ? item.config : {};
+      if (/^(grid|datagrid|data_grid|list)$/.test(type)) {
+        var page = pageMap[trim(config.page)] || {};
+        lists.push(trim(page.name || config.page || item.name));
+      } else if (/button/.test(type) && NOCODE_DETAIL_NAME.test(trim(config.label || config.text || config.title || item.label || item.name))) {
+        detail = true;
+      }
+    }
+    for (var key in pageMap) {
+      if (Object.prototype.hasOwnProperty.call(pageMap, key) && NOCODE_DETAIL_NAME.test(key + " " + trim(pageMap[key].name))) {
+        detail = true;
+      }
+    }
+    var flows = catalogArray(doc && doc.flows);
+    for (var f = 0; f < flows.length; f++) {
+      if (flows[f] && NOCODE_DETAIL_NAME.test(trim(flows[f].name))) {
+        detail = true;
+      }
+    }
+    return { count: lists.length, page: lists.length ? lists[0] : "", detail: detail };
+  }
+
+  // What the suggestions of the state of the open application read besides its document, once per catalog read (its
+  // opening, another selection, the end of a turn that wrote), never per turn: the health of its draft as the editor of
+  // C8Oforms checks it (APIV2_GetFormHealth, scope draft, kept by revision for the session) and the rows of its bound
+  // tables (at most three, one row asked each, through the user's Baserow account). An older C8Oforms or a user without
+  // Baserow leaves them out: the rules do without.
+  function addNoCodeFormState(form, tables, options) {
+    form.health = noCodeFormHealth(form.id);
+    form.tables = noCodeTableRows(tables, options);
+  }
+
+  function noCodeFormHealth(formId) {
+    try {
+      var payload = sequencePayload(callLocalSequence("C8Oforms", "APIV2_GetFormHealth", { id: formId, scope: "draft" }));
+      var worst = trim(findCatalogValue(payload, ["worst"], 0));
+      if (!worst.length) {
+        return null;
+      }
+      var counts = findCatalogValue(payload, ["counts"], 0) || {};
+      return { worst: worst, problems: (Number(counts.blocking) || 0) + (Number(counts.error) || 0) };
+    } catch (_noFormHealth) {
+      return null;
+    }
+  }
+
+  function noCodeTableRows(tables, options) {
+    var out = [];
+    if (!tables || !tables.length) {
+      return out;
+    }
+    var handle = noCodeMcpTokenHandle(options);
+    var token = handle.length ? sharedSecretGet(handle) : "";
+    if (!token.length) {
+      return out;
+    }
+    for (var i = 0; i < tables.length && i < 3; i++) {
+      try {
+        var payload = sequencePayload(callLocalSequence("lib_ConvertigoMCP", "tools_nocode_baserow_rows_list", {
+          token: token,
+          table: String(tables[i].id),
+          size: "1",
+          __nolog: "true"
+        }));
+        var total = findCatalogValue(payload, ["total"], 0);
+        if (trim(findCatalogValue(payload, ["status"], 0)) === "ok" && total !== null && String(total).length && isFinite(Number(total))) {
+          out.push({ id: tables[i].id, name: trim(tables[i].name), rows: Number(total) });
+        }
+      } catch (_noTableRows) {}
+    }
+    return out;
   }
 
   // The publication of a draft, as C8Oforms keeps it on the document: { status: never | published | changed, version }.
@@ -1724,6 +1811,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       var publication = noCodeSelectedFormPublication(details.form, forms);
       if (details.form && publication) {
         details.form.publication = publication;
+      }
+      if (details.form) {
+        addNoCodeFormState(details.form, details.tables || [], options);
       }
     } catch (formDetailsError) {
       errors.push({

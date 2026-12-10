@@ -10556,20 +10556,31 @@ scriptContent:
                 const version = String(publication.version || "").trim();
                 const tables = count(form.tableCount), elements = count(form.elementCount);
                 const name = String(form.name || "").trim();
-                const t = (key: string) => this.noCodeStateText(key).split("{version}").join(version).split("{name}").join(name);
+                // health: the issues of its draft (C8Oforms health check); tables: the rows of its bound tables; lists: its grids and
+                // whether a detail page opens them. Read with the catalog (agent_bridge_client.js addNoCodeFormState), never per turn.
+                const health: any = form.health && typeof form.health === "object" ? form.health : null;
+                const problems = health ? count(health.problems) : null;
+                const lists: any = form.lists && typeof form.lists === "object" ? form.lists : null;
+                const emptyTable: any = (Array.isArray(form.tables) ? form.tables : []).find((table: any) => count(table && table.rows) === 0) || null;
+                const vars: any = { version: version, name: name, n: problems == null ? "" : String(problems), table: emptyTable ? String(emptyTable.name || emptyTable.id || "") : "", page: lists ? String(lists.page || "") : "" };
+                const t = (key: string) => this.noCodeStateText(key).replace(/\{(version|name|n|table|page)\}/g, (all: string, k: string) => vars[k]);
                 const out: any[] = [];
                 // target: what the suggestion acts on, as the agent names it in next-steps (no duplicate under the answer).
                 const add = (key: string, icon: string, why: string, target: string) => out.push({ label: t(key + "Label"), question: t(key + "Prompt"), why: why, icon: icon, target: target });
                 if (elements === 0) { add("describe", "create-outline", t("emptyWhy"), "describe"); }
+                if (problems != null && problems > 0) { add("fixValidation", "construct-outline", t(problems === 1 ? "fixValidationWhy1" : "fixValidationWhy"), "fix-validation"); }
                 if (tables === 0 && elements !== 0 && elements !== null) { add("database", "server-outline", t("noTableWhy"), "database"); }
                 if (status === "never") { add("publish", "globe-outline", t("neverWhy"), "publish"); }
                 else if (status === "changed") { add("publishAgain", "globe-outline", t(version.length ? "changedWhy" : "changedNoVersionWhy"), "publish"); }
-                if (elements !== 0 && out.length < 3) { add("check", "checkmark-done-outline", t("checkWhy"), "validate"); }
+                if (emptyTable) { add("sampleData", "grid-outline", t("emptyTableWhy"), "sample-data"); }
+                if (lists && Number(lists.count) > 0 && lists.detail !== true) { add("detailPage", "document-outline", t("noDetailWhy"), "page:detail"); }
+                if (elements !== 0 && out.length < 3 && !(problems != null && problems > 0)) { add("check", "checkmark-done-outline", t("checkWhy"), "validate"); }
                 return out.slice(0, 3);
             }
             public noCodeStateText(key: string) {
                 const texts: any = {
                     fr: {
+                        fixValidationLabel: "Corriger les problèmes de validation", fixValidationPrompt: "Corrige les problèmes de validation de l’application « {name} », puis dis-moi ce que tu as changé.", fixValidationWhy: "{n} problèmes à corriger", fixValidationWhy1: "1 problème à corriger", sampleDataLabel: "Ajouter des données d’exemple", sampleDataPrompt: "Ajoute quelques lignes d’exemple réalistes dans la table « {table} » de l’application « {name} ».", emptyTableWhy: "La table « {table} » est vide", detailPageLabel: "Ajouter une page de détail", detailPagePrompt: "Ajoute à l’application « {name} » une page de détail qui s’ouvre depuis la liste « {page} ».", noDetailWhy: "La liste « {page} » n’ouvre aucune fiche",
                         describeLabel: "Décrire ce que l’application doit faire", describePrompt: "Construis l’application « {name} » : ", emptyWhy: "L’application est encore vide",
                         databaseLabel: "Créer la base de données de l’application", databasePrompt: "Crée les tables de données de l’application « {name} » à partir de ses champs, et relie-les à ses pages.", noTableWhy: "Aucune table de données liée",
                         publishLabel: "Publier l’application", publishPrompt: "Valide l’application « {name} » puis publie-la, et dis-moi qui pourra l’ouvrir.", neverWhy: "Jamais publiée",
@@ -10577,6 +10588,7 @@ scriptContent:
                         checkLabel: "Vérifier l’application", checkPrompt: "Valide l’application « {name} » et capture son aperçu sur mobile, puis dis-moi ce qui ne va pas, sans rien modifier.", checkWhy: "Validation et aperçu, sans modification"
                     },
                     en: {
+                        fixValidationLabel: "Fix the validation issues", fixValidationPrompt: "Fix the validation issues of the application “{name}”, then tell me what you changed.", fixValidationWhy: "{n} issues to fix", fixValidationWhy1: "1 issue to fix", sampleDataLabel: "Add sample data", sampleDataPrompt: "Add a few realistic sample rows to the table “{table}” of the application “{name}”.", emptyTableWhy: "The table “{table}” is empty", detailPageLabel: "Add a detail page", detailPagePrompt: "Add to the application “{name}” a detail page that opens from the list “{page}”.", noDetailWhy: "The list “{page}” opens no record",
                         describeLabel: "Describe what the application must do", describePrompt: "Build the application “{name}”: ", emptyWhy: "The application is still empty",
                         databaseLabel: "Create the application’s database", databasePrompt: "Create the data tables of the application “{name}” from its fields, and bind them to its pages.", noTableWhy: "No data table bound",
                         publishLabel: "Publish the application", publishPrompt: "Validate the application “{name}”, then publish it and tell me who will be able to open it.", neverWhy: "Never published",
@@ -10584,6 +10596,7 @@ scriptContent:
                         checkLabel: "Check the application", checkPrompt: "Validate the application “{name}” and capture its preview on mobile, then tell me what is wrong, without changing anything.", checkWhy: "Validation and preview, no change"
                     },
                     it: {
+                        fixValidationLabel: "Correggere i problemi di validazione", fixValidationPrompt: "Correggi i problemi di validazione dell’applicazione «{name}», poi dimmi cosa hai cambiato.", fixValidationWhy: "{n} problemi da correggere", fixValidationWhy1: "1 problema da correggere", sampleDataLabel: "Aggiungere dati di esempio", sampleDataPrompt: "Aggiungi alcune righe di esempio realistiche nella tabella «{table}» dell’applicazione «{name}».", emptyTableWhy: "La tabella «{table}» è vuota", detailPageLabel: "Aggiungere una pagina di dettaglio", detailPagePrompt: "Aggiungi all’applicazione «{name}» una pagina di dettaglio che si apre dall’elenco «{page}».", noDetailWhy: "L’elenco «{page}» non apre nessuna scheda",
                         describeLabel: "Descrivere cosa deve fare l’applicazione", describePrompt: "Costruisci l’applicazione «{name}»: ", emptyWhy: "L’applicazione è ancora vuota",
                         databaseLabel: "Creare il database dell’applicazione", databasePrompt: "Crea le tabelle di dati dell’applicazione «{name}» a partire dai suoi campi e collegale alle sue pagine.", noTableWhy: "Nessuna tabella di dati collegata",
                         publishLabel: "Pubblicare l’applicazione", publishPrompt: "Valida l’applicazione «{name}», poi pubblicala e dimmi chi potrà aprirla.", neverWhy: "Mai pubblicata",
@@ -10591,6 +10604,7 @@ scriptContent:
                         checkLabel: "Verificare l’applicazione", checkPrompt: "Valida l’applicazione «{name}» e cattura la sua anteprima su mobile, poi dimmi cosa non va, senza modificare nulla.", checkWhy: "Validazione e anteprima, senza modifiche"
                     },
                     es: {
+                        fixValidationLabel: "Corregir los problemas de validación", fixValidationPrompt: "Corrige los problemas de validación de la aplicación «{name}» y dime qué cambiaste.", fixValidationWhy: "{n} problemas por corregir", fixValidationWhy1: "1 problema por corregir", sampleDataLabel: "Añadir datos de ejemplo", sampleDataPrompt: "Añade algunas filas de ejemplo realistas a la tabla «{table}» de la aplicación «{name}».", emptyTableWhy: "La tabla «{table}» está vacía", detailPageLabel: "Añadir una página de detalle", detailPagePrompt: "Añade a la aplicación «{name}» una página de detalle que se abra desde la lista «{page}».", noDetailWhy: "La lista «{page}» no abre ninguna ficha",
                         describeLabel: "Describir lo que debe hacer la aplicación", describePrompt: "Construye la aplicación «{name}»: ", emptyWhy: "La aplicación todavía está vacía",
                         databaseLabel: "Crear la base de datos de la aplicación", databasePrompt: "Crea las tablas de datos de la aplicación «{name}» a partir de sus campos y vincúlalas a sus páginas.", noTableWhy: "Ninguna tabla de datos vinculada",
                         publishLabel: "Publicar la aplicación", publishPrompt: "Valida la aplicación «{name}», luego publícala y dime quién podrá abrirla.", neverWhy: "Nunca publicada",
@@ -10604,16 +10618,101 @@ scriptContent:
             public getTigoFavoriteSuggestions() {
                 // The suggestions of the state of the open No Code application come first, then the pinned prompts. Those the chips
                 // under the last answer show (merged with the next steps of the agent), or of the same target, are left out.
+                // In No Code the built-in starters of the library (forms-create, forms-data, forms-improve) give way: with an
+                // application open to the suggestions of its state, Explain my application last; without one, to the starters of
+                // getNoCodeStarterSuggestions. The prompts the user pinned stay after them.
                 const shownSteps: any[] = this.nextStepChips ? this.nextStepChips(this.lastAgentMessageItem()) : [];
                 const state: any[] = (this.getNoCodeStateSuggestions ? this.getNoCodeStateSuggestions() : []).filter((s: any) => !shownSteps.length || !this.nextStepShown(shownSteps, s));
                 const catalog = this.local.ResourceCatalog;
+                const noCode = !!(this.isEmbeddedNoCodeAgent && this.isEmbeddedNoCodeAgent());
+                const appOpen = noCode && !!(this.isNoCodeAppOpen && this.isNoCodeAppOpen());
+                const starters: any[] = noCode && !appOpen && this.getNoCodeStarterSuggestions ? this.getNoCodeStarterSuggestions() : [];
                 // Wait for the library instead of showing the built-in list and swapping it for the favorites.
-                if (!catalog) { return state.concat(this.local.ResourceError ? this.getDefaultFooterSuggestions() : []); }
-                const language=String(this.translate?.currentLang || ''en'').toLowerCase().split(/[-_]/)[0];
-                return state.concat((catalog.favorites || []).map(key => (catalog.items || []).find(item => item.key === key && item.kind === ''prompt'')).filter(Boolean).map(item => {
-                    const translated=item.data?.translations?.[language] || item.data?.translations?.[item.data?.defaultLanguage];
-                    return {label:translated?.title || item.title,question:translated?.body ?? item.body,icon:''document-text-outline''};
+                if (!catalog) { return state.concat(starters).concat(this.local.ResourceError && !starters.length ? this.getDefaultFooterSuggestions() : []); }
+                const language = String(this.translate?.currentLang || "en").toLowerCase().split(/[-_]/)[0];
+                const builtInStarter = (item: any) => noCode && /^builtin:[^:]*:prompt:forms-/.test(String(item && item.key || ""));
+                const pinned: any[] = (catalog.favorites || []).map(key => (catalog.items || []).find(item => item.key === key && item.kind === "prompt")).filter(Boolean);
+                const explain: any[] = appOpen ? pinned.filter((item: any) => builtInStarter(item) && /:forms-explain$/.test(String(item.key))) : [];
+                return state.concat(starters).concat(explain.concat(pinned.filter((item: any) => !builtInStarter(item))).map(item => {
+                    const translated = item.data?.translations?.[language] || item.data?.translations?.[item.data?.defaultLanguage];
+                    return { label: translated?.title || item.title, question: translated?.body ?? item.body, icon: "document-text-outline" };
                 }));
+            }
+            public isNoCodeAppOpen() {
+                // An application is open in No Code: the panel has a form of the host (its editor), not the list of applications.
+                return !!(this.local && String(this.local.NoCodeSelectedFormId || "").trim().length);
+            }
+            public getNoCodeStarterSuggestions() {
+                // The starters of No Code when no application is open (the list of applications, 10/12): what a user would type, in
+                // their voice, short, open where they complete it, put in the composer and never sent; never a word on skills, tools
+                // or context (the Bridge and the No Code skill give those to the agent). With applications: resume the last changed,
+                // those not published yet, a new one, a paper form. Without: examples of what Tigo builds, a paper form (photo or
+                // PDF) and a spreadsheet as attachments (nocode-attachment-read reads xlsx, ods, csv, pdf and docx; images are
+                // described). The applications come from the No Code context catalog (the list of the home).
+                const catalog: any = (this.local && this.local.NoCodeContextCatalog) || {};
+                const forms: any[] = Array.isArray(catalog.forms) ? catalog.forms.filter((form: any) => form && String(form.name || form.id || "").trim().length) : [];
+                const out: any[] = [];
+                const add = (key: string, icon: string, name?: string) => {
+                    const fill = (value: string) => value.split("{name}").join(String(name || ""));
+                    out.push({ label: fill(this.noCodeStarterText(key + "Label")), question: fill(this.noCodeStarterText(key + "Prompt")), icon: icon, target: "starter:" + key });
+                };
+                if (forms.length) {
+                    // the last changed when the list gives a date (updatedAt), else the last created: C8Oforms ids are creation times in ms
+                    const time = (form: any) => { const value = form && form.updatedAt; const parsed = typeof value === "number" ? value : Date.parse(String(value || "")); if (isFinite(parsed) && parsed > 0) { return parsed; } const id = String(form && form.id || ""); return /^\d{12,}$/.test(id) ? Number(id) : 0; };
+                    const last = forms.slice().sort((a: any, b: any) => time(b) - time(a))[0];
+                    add("resume", "play-forward-outline", String(last.name || last.id).trim());
+                    if (forms.some((form: any) => form.publication && (form.publication.status === "never" || form.publication.status === "changed"))) { add("unpublished", "globe-outline"); }
+                    add("another", "add-circle-outline");
+                    add("paper", "camera-outline");
+                } else {
+                    add("tracker", "clipboard-outline");
+                    add("event", "calendar-outline");
+                    add("paper", "camera-outline");
+                    add("spreadsheet", "grid-outline");
+                }
+                return out.slice(0, 4);
+            }
+            public noCodeStarterText(key: string) {
+                const texts: any = {
+                    fr: {
+                        trackerLabel: "Suivi des demandes clients", trackerPrompt: "Crée une appli de suivi des demandes clients avec un tableau de bord",
+                        eventLabel: "Inscription à un événement", eventPrompt: "Crée un formulaire d’inscription à un événement",
+                        paperLabel: "Depuis un formulaire papier", paperPrompt: "Transforme mon formulaire papier en appli (je joins la photo ou le PDF)",
+                        spreadsheetLabel: "Depuis un fichier Excel", spreadsheetPrompt: "Crée une appli à partir de mon fichier Excel (je le joins)",
+                        resumeLabel: "Reprendre « {name} »", resumePrompt: "Dans l’appli « {name} », ",
+                        unpublishedLabel: "Applis non publiées", unpublishedPrompt: "Quelles applis ne sont pas encore publiées ?",
+                        anotherLabel: "Nouvelle appli", anotherPrompt: "Crée une nouvelle appli pour "
+                    },
+                    en: {
+                        trackerLabel: "Customer request tracking", trackerPrompt: "Create a customer request tracking app with a dashboard",
+                        eventLabel: "Event registration", eventPrompt: "Create an event registration form",
+                        paperLabel: "From a paper form", paperPrompt: "Turn my paper form into an app (I am attaching a photo or a PDF)",
+                        spreadsheetLabel: "From an Excel file", spreadsheetPrompt: "Create an app from my Excel file (I am attaching it)",
+                        resumeLabel: "Resume “{name}”", resumePrompt: "In the app “{name}”, ",
+                        unpublishedLabel: "Unpublished apps", unpublishedPrompt: "Which apps are not published yet?",
+                        anotherLabel: "New app", anotherPrompt: "Create a new app to "
+                    },
+                    it: {
+                        trackerLabel: "Gestione richieste clienti", trackerPrompt: "Crea un’app per gestire le richieste dei clienti con una dashboard",
+                        eventLabel: "Iscrizione a un evento", eventPrompt: "Crea un modulo di iscrizione a un evento",
+                        paperLabel: "Da un modulo cartaceo", paperPrompt: "Trasforma il mio modulo cartaceo in un’app (allego una foto o un PDF)",
+                        spreadsheetLabel: "Da un file Excel", spreadsheetPrompt: "Crea un’app a partire dal mio file Excel (lo allego)",
+                        resumeLabel: "Riprendi «{name}»", resumePrompt: "Nell’app «{name}», ",
+                        unpublishedLabel: "App non pubblicate", unpublishedPrompt: "Quali app non sono ancora pubblicate?",
+                        anotherLabel: "Nuova app", anotherPrompt: "Crea una nuova app per "
+                    },
+                    es: {
+                        trackerLabel: "Seguimiento de solicitudes", trackerPrompt: "Crea una app de seguimiento de solicitudes de clientes con un panel",
+                        eventLabel: "Inscripción a un evento", eventPrompt: "Crea un formulario de inscripción a un evento",
+                        paperLabel: "Desde un formulario en papel", paperPrompt: "Convierte mi formulario en papel en una app (adjunto una foto o un PDF)",
+                        spreadsheetLabel: "Desde un archivo Excel", spreadsheetPrompt: "Crea una app a partir de mi archivo Excel (lo adjunto)",
+                        resumeLabel: "Retomar «{name}»", resumePrompt: "En la app «{name}», ",
+                        unpublishedLabel: "Apps sin publicar", unpublishedPrompt: "¿Qué apps no están publicadas todavía?",
+                        anotherLabel: "Nueva app", anotherPrompt: "Crea una nueva app para "
+                    }
+                };
+                const lang = this.agentUiLanguage ? this.agentUiLanguage() : "en";
+                return (texts[lang] || texts.en)[key] || texts.en[key] || key;
             }
             public lastAgentMessageItem() {
                 const messages: any[] = this.local && this.local.Messages ? this.local.Messages : [];
