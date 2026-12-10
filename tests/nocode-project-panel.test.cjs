@@ -11,7 +11,7 @@ const ts = require(path.join(root, '_private/ionic/node_modules/typescript'));
 const { read, pageClass } = require('./helpers/assistant-source.cjs');
 
 const plain = value => JSON.parse(JSON.stringify(value));
-const PM = ['pmActive', 'pmFormId', 'pmView', 'pmLoad', 'pmSweepOnce', 'pmShape', 'pmText', 'pmLanguage', 'pmAppName', 'pmTitle',
+const PM = ['pmActive', 'pmFormId', 'pmView', 'pmLoad', 'pmSweepOnce', 'pmShape', 'pmText', 'pmLanguage', 'pmAppName', 'pmTitle', 'pmOnlineVersion',
   'pmStrip', 'pmGroups', 'pmItemLine', 'pmPublication', 'pmPrepare', 'pmWhen', 'pmEntryTitle', 'pmEntryAnswer', 'pmEntryDetail',
   'pmToggle', 'pmToggleMenu', 'pmShowJournal', 'pmOpen', 'pmAskClear', 'pmCancelClear', 'pmClear'];
 
@@ -115,7 +115,7 @@ test('the list: groups in order, the lines under the titles, the publication box
   const pm = p.pmShape(VIEW);
   assert.deepEqual(plain(p.pmGroups(pm).map(g => [g.kind, g.title, g.items.length])), [
     ['waiting', 'Vous attendent', 2], ['progress', 'En cours', 1], ['notstarted', 'Pas commenc\u00e9es', 1], ['done', 'Faites depuis la v2', 3]]);
-  assert.equal(p.pmItemLine(pm.groups.waiting[0]), 'Liste fixe ou texte libre ?');
+  assert.equal(p.pmItemLine(pm.groups.waiting[0]), 'Liste fixe ou texte libre ?', 'the question, without its page');
   assert.equal(p.pmItemLine(pm.groups.waiting[1]), 'Page Validation');
   assert.equal(p.pmItemLine(pm.groups.inProgress[0]), 'Essai dans l\u2019aper\u00e7u. \u00b7 capture supprim\u00e9e avec sa conversation');
   assert.equal(p.pmItemLine(pm.groups.notStarted[0]), 'Apr\u00e8s \u00ab Afficher le solde de cong\u00e9s \u00bb');
@@ -126,8 +126,14 @@ test('the list: groups in order, the lines under the titles, the publication box
   assert.equal(pub.next, '3');
   p.pmPrepare(pub.next);
   assert.equal(p.composer, 'Pr\u00e9pare la publication de la v3 : dis-moi ce qu\u2019elle contient avant de publier.', 'put in the composer, never sent');
-  const never = p.pmPublication(p.pmShape({ formId: '4521', counts: { done: 1 } }));
-  assert.deepEqual(plain(never), { title: 'Pas encore publi\u00e9e', line: '1 changement valid\u00e9 n\u2019est pas encore en ligne.', next: '1' });
+  // the catalog of the open application says for sure what is online; the list only adds its date
+  p.local.NoCodeContextCatalog = { selectedForm: { id: '4521', publication: { status: 'never' } } };
+  assert.deepEqual(plain(p.pmPublication(p.pmShape({ formId: '4521', counts: { done: 1 } }))),
+    { title: 'Pas encore publi\u00e9e', line: '1 changement valid\u00e9 n\u2019est pas encore en ligne.', next: '1' });
+  p.local.NoCodeContextCatalog = { selectedForm: { id: '4521', publication: { status: 'published', version: '4' } } };
+  assert.equal(p.pmPublication(pm).title, 'v4 en ligne', 'the catalog wins; no date seen for v4');
+  p.local.NoCodeContextCatalog = {};
+  assert.equal(p.pmPublication(p.pmShape({ formId: '4521', empty: true })), null, 'a cleared list says nothing it does not know');
 });
 
 test('the journal: the answer, (Recommand\u00e9), the request, the change from before, the publication with its counts', () => {
