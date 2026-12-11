@@ -92,7 +92,7 @@ test('a tab not shared yet: the request waits and one card of the turn asks the 
   view.onFeedbackCta(card, card.actions[0]);
   assert.deepEqual(posted.at(-1), { type: 'ConvertigoAssistant.preview-share.start', payload: { requestIds: ['cap-1', 'cap-2'] } });
   assert.equal(card.actions.length, 0);
-  assert.equal(card.message, 'Acceptez le partage de cet onglet dans la fenêtre du navigateur.');
+  assert.equal(card.message, 'Si le navigateur ouvre une fenêtre, acceptez-y le partage de cet onglet. Sinon, la page prépare elle-même l’image de l’aperçu…');
   view.onPreviewCaptureResult({ requestId: 'cap-1', status: 'done', image: PNG });
   assert.equal(calls.at(-1)[1].status, 'done');
   assert.equal(card.message, 'Aperçu partagé avec Tigo.');
@@ -197,4 +197,30 @@ test('the card of each mode has its texts in the four languages, and each says h
   assert.match(texts.en.textRender, /without sharing this tab/);
   assert.match(texts.it.textRender, /senza condividere questa scheda/);
   assert.match(texts.es.textRender, /sin compartir esta pestaña/);
+});
+
+test('after Allow on a tab share, the card holds whether the browser opens its share window or the page falls back', () => {
+  // Since C8Oforms 2.4.0-beta23 a browser that opens no share window (an embedded browser) gets the preview from the page
+  // itself, 20 s or so after the click: "Accept the share in the browser window" then pointed at a window that never came
+  // (test-nocode 11/12). The panel learns which case it is only when the page answers, so the sentence says both.
+  const { view } = panel();
+  const window = { fr: /Si le navigateur ouvre une fenêtre, /, en: /^If the browser opens a window, /, it: /^Se il browser apre una finestra, /, es: /^Si el navegador abre una ventana, / };
+  const fallback = { fr: /Sinon, la page prépare elle-même l’image de l’aperçu/, en: /Otherwise the page makes the image of the preview itself/,
+    it: /Altrimenti la pagina crea da sola l’immagine dell’anteprima/, es: /Si no, la página crea ella misma la imagen de la vista previa/ };
+  for (const language of ['fr', 'en', 'it', 'es']) {
+    view.global = { currentLanguage: () => language };
+    const text = view.agentPreviewText('allowing');
+    assert.match(text, window[language], language + ': the share window is a case, not a promise');
+    assert.match(text, fallback[language], language + ': the fallback of the page is said');
+    assert.notEqual(text, view.agentPreviewText('allowingRender'), language + ': a page that only draws keeps its own sentence');
+  }
+  // the card of a tab share shows it after the click, and still ends on the shared preview when the image comes
+  view.forwardAgentHostRequests([request('cap-9')], 'agent-1');
+  view.onPreviewCaptureResult({ requestId: 'cap-9', status: 'waiting_sharing' });
+  view.global = { currentLanguage: () => 'fr' };
+  const card = view.local.Messages.find((m) => m.variant === 'preview');
+  view.onFeedbackCta(card, card.actions[0]);
+  assert.match(card.message, /Si le navigateur ouvre une fenêtre, .* Sinon, la page prépare elle-même/);
+  view.onPreviewCaptureResult({ requestId: 'cap-9', status: 'done', image: PNG });
+  assert.equal(card.message, 'Aperçu partagé avec Tigo.');
 });
