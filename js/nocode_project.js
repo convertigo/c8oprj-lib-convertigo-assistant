@@ -315,7 +315,9 @@ C8O.nocodeProject = C8O.nocodeProject || {};
       return null;
     }
     var error = asObject(answer.error);
-    if (!error) {
+    // other_revision: the agent published another revision than the click's while the draft did not move; the pass
+    // still holds (the MCP keeps it and gives the revision to publish), so the go given stands
+    if (!error || (str(error.code) === "go_required" && str(error.reason) === "other_revision")) {
       return null;
     }
     return cleanRefusal({ code: error.code || "failed", reason: error.reason });

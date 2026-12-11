@@ -397,6 +397,12 @@ test('a refusal without a card still folds the go in "nothing left" with its rea
   deq(api.cleanRefusal({ code: 'conflict' }), { code: 'conflict', reason: 'draft_changed' });
   assert.equal(api.publishRefusal({ status: 'ok', published: true }), null);
   assert.equal(api.publishRefusal({ status: 'refused', published: false }), null, 'no error: not a refusal it can say');
+  // another revision than the click's, the draft unchanged: the pass still holds, the go given stands (no card)
+  const stands = goGiven();
+  const other = api.applyCall(stands, { tool: 'nocode-form-publish', callId: 'pub-other', runId: 'run2', answer: { status: 'refused', published: false,
+    error: { code: 'go_required', reason: 'other_revision', message: 'go_required: publish revision 45-abc, the one of the go.' }, rev: '45-abc' } }, at(4));
+  assert.equal(other.applied, false);
+  deq(api.view(stands).folded.map(f => f.kind), ['go']);
   // a refused decision tool is still a failed call
   assert.equal(api.applyCall(project, { tool: 'nocode-decision-ask', callId: 'd', answer: { status: 'refused', error: { code: 'x' } } }, at(5)).applied, false);
 });
