@@ -337,7 +337,7 @@ test('AgentFlashForm is a sequence of an authenticated session', () => {
 
 const METHODS = ['t', 'flashText', 'flashCount', 'flashAvailable', 'flashOn', 'toggleFlash', 'flashTime', 'flashNotApplicable', 'flashSwitchClass',
   'flashSwitchTitle', 'flashShouldHandle', 'flashInConversation', 'answerSourceShown', 'answerSourceText', 'answerSourceTitle', 'flashReasoning', 'flashModelPlan', 'flashModelName', 'flashWritingText',
-  'flashResult', 'runFlash', 'flashErrorText', 'flashDone', 'onFlashCta', 'flashConsumeNote'];
+  'flashResult', 'runFlash', 'flashErrorText', 'flashDone', 'onFlashCta', 'flashConsumeNote', 'getFormsConversationContext', 'getFormsCatalogContext', 'getFormsContextSummary'];
 const pageAst = ts.createSourceFile('page.ts', pageClass(), ts.ScriptTarget.Latest, true);
 const members = pageAst.statements[0].members.filter(m => m.name && METHODS.includes(m.name.getText(pageAst)));
 assert.deepEqual(members.map(m => m.name.getText(pageAst)).sort(), [...METHODS].sort());
@@ -423,6 +423,34 @@ test('a created form: the card sums it up, the form opens, the recorded conversa
   assert.equal(p.flashSwitchClass(), 'agent-confirm-switch agent-flash-switch is-on is-inapplicable', 'greyed, the preference kept on');
   assert.equal(p.flashSwitchTitle(), 'Flash utilisé : la suite passe par Tigo');
   assert.equal(p.flashOn(), true);
+});
+
+test('right after Flash, the header names the application it opened, whatever the panel held before', async () => {
+  // what the panel held before: a conversation without recorded context, one bound to another application, or a choice
+  // made in the picker (bench tb83 and test-nocode 11/12: "Aucune application sélectionnée", or the other application, until a reload)
+  const before = [
+    { FormsContextMissing: true, Conversation: 'conv-old', NoCodeSelectedKind: '' },
+    { FormsConversationContext: { formId: 'form-1', formName: 'Congés' }, Conversation: 'conv-old', NoCodeSelectedKind: 'form', NoCodeSelectedFormId: 'form-1', NoCodeSelectedFormName: 'Congés', NoCodeSelectedPageName: 'Demande' },
+    { NoCodeContextSelectionTouched: true, NoCodeSelectedKind: '', Conversation: 'conv-old', FormsConversationContext: null }
+  ];
+  for (const held of before) {
+    const p = page('fr', [{ status: 'created', formId: 'form-42', formName: 'Demandes', pages: 3, tables: 1, base: 'Demandes', route: 'app', threadid: 'conv-flash-9' }]);
+    Object.assign(p.local, held);
+    p.host = { formId: 'form-1', currentRoute: '/editor/form-1' };
+    p.getAgentHostContextObject = () => p.host;
+    p.getFormsUxText = key => (key === 'none' ? 'Aucune application sélectionnée' : key);
+    p.runFlash('Une application pour suivre les demandes');
+    await flush();
+    assert.equal(p.getFormsContextSummary(), 'Demandes', JSON.stringify(held));
+    assert.equal(p.local.Conversation, 'conv-flash-9');
+    assert.deepEqual(plain(p.local.FormsConversationContext), { formId: 'form-42', formName: 'Demandes', selectionKind: 'form' });
+    assert.equal(p.local.FormsContextMissing, false);
+    assert.equal(p.local.NoCodeContextSelectionTouched, false, 'the host that opens the application leads again');
+    assert.equal(p.local.NoCodeSelectedPageName, '');
+    // the host then opens the application: it stays the one named
+    p.host = { formId: 'form-42', currentRoute: '/editor/form-42' };
+    assert.equal(p.getFormsCatalogContext(p.host).formId, 'form-42');
+  }
 });
 
 test('the card names the model Flash writes with, and the one it fell back to', async () => {

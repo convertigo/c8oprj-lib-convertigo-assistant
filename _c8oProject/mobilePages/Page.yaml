@@ -11908,6 +11908,26 @@ scriptContent:
         				card.message += " " + this.flashText("Fallback", { from: this.flashModelName(r.modelFallback.from), to: r.modelLabel || this.flashModelName(r.modelFallback.to) });
         			}
         			card.actions = [];
+        			// The panel speaks of the application Flash opened: the header, the suggestions and the context of the next
+        			// turn. What the panel held before (a conversation without context, one bound to another application, a
+        			// choice made in the picker) would otherwise stay until a reload.
+        			if (this.isEmbeddedInC8Oforms && this.isEmbeddedInC8Oforms()) {
+        				local.NoCodeContextSelectionTouched = false;
+        				local.NoCodeSelectedKind = "form";
+        				local.NoCodeSelectedFormId = "" + r.formId;
+        				local.NoCodeSelectedFormName = "" + (r.formName || "");
+        				local.NoCodeSelectedFormRevision = "";
+        				["PageId", "PageName", "ElementId", "ElementName", "ElementType", "ParentElementId", "BaserowWorkspaceId", "BaserowWorkspaceName",
+        					"BaserowDatabaseId", "BaserowDatabaseName", "BaserowTableId", "BaserowTableName"].forEach((key) => { local["NoCodeSelected" + key] = ""; });
+        				local.FormsContextMissing = false;
+        				local.FormsContextUnavailable = false;
+        				local.FormsContextPartial = false;
+        				local.FormsResumePending = false;
+        				local.FormsResumeError = false;
+        				if (r.threadid) {
+        					local.FormsConversationContext = { formId: "" + r.formId, formName: "" + (r.formName || ""), selectionKind: "form" };
+        				}
+        			}
         			if (r.threadid) {
         				// the conversation the server recorded: the next messages go to it, its first turn gets the note of Flash
         				local.Conversation = "" + r.threadid;
