@@ -2145,7 +2145,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   // answer, the panel sends the next messages to it. "" when it could not be written (the panel then starts one as usual).
   function recordFlashConversation(options, request, answer) {
     try {
-      var state = ensureState(createState({
+      var stateOptions = {
         userId: options.userId,
         workspaceRoot: options.workspaceRoot,
         provider: options.provider,
@@ -2155,7 +2155,21 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         skillProfile: "nocode",
         language: options.language,
         userQuestion: request
-      }));
+      };
+      // The user's spare Vibe (prewarmNoCodeConversation) becomes the process of this conversation, as it does for a new
+      // conversation's first message: Flash takes its id. test-nocode 11/12: the first turn after Flash started a process
+      // of its own (18.8 s, and a user_limit stop of another conversation) beside a live spare, which only a message
+      // without a conversation id could take, and Flash had made that id.
+      var prewarmed = "";
+      try {
+        prewarmed = takePrewarmedConversation(stateOptions);
+      } catch (_ignoreFlashPrewarm) {
+        prewarmed = "";
+      }
+      if (prewarmed.length) {
+        stateOptions.threadid = prewarmed;
+      }
+      var state = ensureState(createState(stateOptions));
       var language = normalizeAssistantLanguage(state.language) || "fr";
       var summary = flashSummaryText(answer, language);
       state.userQuestion = request;
@@ -2179,11 +2193,26 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       // the facts too: a reopened conversation says them in the language of its panel, not the one of the creation
       appendTranscript(state, "assistant", summary, "flash", flashSummaryFacts(answer));
       saveState(state);
+      if (prewarmed.length) {
+        claimFlashPrewarm(state, stateOptions);
+      }
       return state.threadid;
     } catch (flashRecordError) {
       try { log.warn("(lib_ConvertigoAssistant) Flash conversation not recorded: " + String(flashRecordError)); } catch (_ignoreNoLog) {}
       return "";
     }
+  }
+
+  // The spare Flash took is this conversation's process from now on: a start without the prewarm mark, in the background,
+  // tells the Bridge so (it answers already_running and applies the conversation's idle time instead of the prewarm's).
+  // Left as a spare, the next spare the panel asks for would replace it (the Bridge keeps one per user). The next spare
+  // starts with the conversation's first message, or when the panel asks for one (a new conversation, a reload).
+  function claimFlashPrewarm(state, options) {
+    try {
+      var provider = normalizeProvider(state.provider);
+      bridgeCall(state, providerSequence(provider, "start"), agentStartPayload(state, options, provider, false), 90000, true);
+      sendMark("prewarm/flash");
+    } catch (_ignoreFlashClaim) {}
   }
 
   function flashFormFromScope(scope) {
@@ -13731,10 +13760,12 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       }
       // The first turn of a conversation the Flash mode started: the agent learns what Flash created (once). The transcript
       // keeps the user's message as typed.
+      var firstFlashTurn = false;
       if (!state.slashCommand.length && trim(state.flashNote).length) {
         question = String(question) + "\n\n" + state.flashNote;
         options.Question = question;
         state.flashNote = "";
+        firstFlashTurn = true;
       }
       var runProvider = normalizeProvider(state.provider);
       var runInstallRequested = shouldInstallForRun(options, runProvider);
@@ -13990,8 +14021,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       saveState(state);
       setStateBuffer(state);
       sendMark("state/save");
-      if (prewarmed.length) {
-        // this conversation took the prewarm: the next one gets its own (the Bridge keeps one per user)
+      if (prewarmed.length || firstFlashTurn) {
+        // this conversation took the prewarm (at its first message, or when Flash created it): the next one gets its own
+        // (the Bridge keeps one per user)
         prewarmNoCodeConversation(options, provider);
       }
 
