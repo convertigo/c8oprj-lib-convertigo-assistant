@@ -1793,6 +1793,30 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return out;
   }
 
+  // A table a form is bound to by its id alone has no name in its forms_config (the applications Flash and
+  // nocode-app-create make bind theirs so): it gets the name the user's Baserow catalog gives that id, read by the same
+  // catalog call. test-nocode 11/12: the suggestion said "La table « 7143 » est vide" on an application Flash created.
+  function nameNoCodeFormTables(tables, catalogTables) {
+    if (!tables || !tables.length || !catalogTables || !catalogTables.length) {
+      return;
+    }
+    var names = {};
+    for (var i = 0; i < catalogTables.length; i++) {
+      var entry = catalogTables[i] || {};
+      var id = trim(entry.id != null ? entry.id : entry.tableId);
+      var name = trim(entry.name || entry.tableName);
+      if (id.length && name.length && !Object.prototype.hasOwnProperty.call(names, id)) {
+        names[id] = name;
+      }
+    }
+    for (var j = 0; j < tables.length; j++) {
+      var table = tables[j];
+      if (table && !trim(table.name).length && Object.prototype.hasOwnProperty.call(names, trim(table.id))) {
+        table.name = names[trim(table.id)];
+      }
+    }
+  }
+
   // The publication of a draft, as C8Oforms keeps it on the document: { status: never | published | changed, version }.
   function noCodeFormPublication(doc) {
     var publication = doc && doc.publication && typeof doc.publication === "object" ? doc.publication : null;
@@ -1910,6 +1934,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         scope: "baserow",
         message: String(baserowError)
       });
+    }
+    if (details.form) {
+      nameNoCodeFormTables(details.form.tables, baserow.tables);
     }
     return {
       ok: errors.length === 0 || forms.length > 0 || baserow.tables.length > 0,
@@ -2059,13 +2086,13 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   }
 
   var FLASH_TEXTS = {
-    fr: { form: "le formulaire", app: "l’application", created: "⚡ Flash a créé {what} « {name} » en {seconds} s{model} : {detail}. Il est ouvert dans l’éditeur.", model: " avec {model}",
+    fr: { form: "le formulaire", app: "l’application", created: "⚡ Flash a créé {what} « {name} » en {seconds} s{model} : {detail}. Il est ouvert dans l’éditeur.", createdApp: "⚡ Flash a créé {what} « {name} » en {seconds} s{model} : {detail}. Elle est ouverte dans l’éditeur.", model: " avec {model}",
       page1: "1 page", pages: "{n} pages", field1: "1 champ", fields: "{n} champs", table1: "1 table", tables: "{n} tables", base: " dans la base no-code « {base} »" },
     en: { form: "the form", app: "the application", created: "⚡ Flash created {what} \"{name}\" in {seconds} s{model}: {detail}. It is open in the editor.", model: " with {model}",
       page1: "1 page", pages: "{n} pages", field1: "1 field", fields: "{n} fields", table1: "1 table", tables: "{n} tables", base: " in the no-code database \"{base}\"" },
-    es: { form: "el formulario", app: "la aplicación", created: "⚡ Flash creó {what} «{name}» en {seconds} s{model}: {detail}. Está abierto en el editor.", model: " con {model}",
+    es: { form: "el formulario", app: "la aplicación", created: "⚡ Flash creó {what} «{name}» en {seconds} s{model}: {detail}. Está abierto en el editor.", createdApp: "⚡ Flash creó {what} «{name}» en {seconds} s{model}: {detail}. Está abierta en el editor.", model: " con {model}",
       page1: "1 página", pages: "{n} páginas", field1: "1 campo", fields: "{n} campos", table1: "1 tabla", tables: "{n} tablas", base: " en la base de datos no-code «{base}»" },
-    it: { form: "il modulo", app: "l’applicazione", created: "⚡ Flash ha creato {what} «{name}» in {seconds} s{model}: {detail}. È aperto nell’editor.", model: " con {model}",
+    it: { form: "il modulo", app: "l’applicazione", created: "⚡ Flash ha creato {what} «{name}» in {seconds} s{model}: {detail}. È aperto nell’editor.", createdApp: "⚡ Flash ha creato {what} «{name}» in {seconds} s{model}: {detail}. È aperta nell’editor.", model: " con {model}",
       page1: "1 pagina", pages: "{n} pagine", field1: "1 campo", fields: "{n} campi", table1: "1 tabella", tables: "{n} tabelle", base: " nel database no-code «{base}»" }
   };
 
@@ -2095,7 +2122,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       ? count(answer.tables, "table1", "tables") + (answer.base.length ? flashFill(texts.base, { base: answer.base }) : "")
       : count(answer.fields, "field1", "fields"));
     var model = answer.modelLabel || answer.model;
-    return flashFill(texts.created, { what: texts[isApp ? "app" : "form"], name: answer.formName || answer.formId,
+    // "application" is feminine in French, Spanish and Italian: its sentence agrees (createdApp)
+    return flashFill((isApp && texts.createdApp) || texts.created, { what: texts[isApp ? "app" : "form"], name: answer.formName || answer.formId,
       seconds: Math.max(1, Math.round(answer.durationMs / 1000)), detail: detail, model: model ? flashFill(texts.model, { model: model }) : "" });
   }
 
@@ -2145,7 +2173,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   // answer, the panel sends the next messages to it. "" when it could not be written (the panel then starts one as usual).
   function recordFlashConversation(options, request, answer) {
     try {
-      var state = ensureState(createState({
+      var stateOptions = {
         userId: options.userId,
         workspaceRoot: options.workspaceRoot,
         provider: options.provider,
@@ -2155,7 +2183,21 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         skillProfile: "nocode",
         language: options.language,
         userQuestion: request
-      }));
+      };
+      // The user's spare Vibe (prewarmNoCodeConversation) becomes the process of this conversation, as it does for a new
+      // conversation's first message: Flash takes its id. test-nocode 11/12: the first turn after Flash started a process
+      // of its own (18.8 s, and a user_limit stop of another conversation) beside a live spare, which only a message
+      // without a conversation id could take, and Flash had made that id.
+      var prewarmed = "";
+      try {
+        prewarmed = takePrewarmedConversation(stateOptions);
+      } catch (_ignoreFlashPrewarm) {
+        prewarmed = "";
+      }
+      if (prewarmed.length) {
+        stateOptions.threadid = prewarmed;
+      }
+      var state = ensureState(createState(stateOptions));
       var language = normalizeAssistantLanguage(state.language) || "fr";
       var summary = flashSummaryText(answer, language);
       state.userQuestion = request;
@@ -2164,20 +2206,41 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       state.answerIsFinal = true;
       state.status = "completed";
       state.flashNote = flashAgentNote(answer, request);
-      // what Flash ran: the model it wrote with (not always the panel's), its effort, its gateway usage
+      // what Flash ran: the model it wrote with (not always the panel's), its effort, its gateway usage; and what it
+      // created (formId, formName, route), which stays the application of the conversation (flashConversationContext)
       state.flash = { model: answer.model, modelLabel: answer.modelLabel, requestedModel: trim(options.model), modelFallback: answer.modelFallback,
         reasoning: answer.reasoning, durationMs: answer.durationMs, requests: answer.requests, inputTokens: answer.inputTokens,
-        cachedTokens: answer.cachedTokens, outputTokens: answer.outputTokens, costUsd: answer.costUsd, keySource: answer.keySource };
+        cachedTokens: answer.cachedTokens, outputTokens: answer.outputTokens, costUsd: answer.costUsd, keySource: answer.keySource,
+        formId: answer.formId, formName: answer.formName, route: answer.route === "app" ? "app" : "form" };
+      // The conversation is about the application Flash created, from its creation: test-nocode 11/12, a Flash conversation
+      // reopened after a reload, before any agent turn, had no application ("Contexte non enregistré", its input greyed)
+      // and the conversations of its application did not list it.
+      state.nocodeContext = flashConversationContext(state);
       state.updatedAt = now();
       appendTranscript(state, "user", request, "flash");
       // the facts too: a reopened conversation says them in the language of its panel, not the one of the creation
       appendTranscript(state, "assistant", summary, "flash", flashSummaryFacts(answer));
       saveState(state);
+      if (prewarmed.length) {
+        claimFlashPrewarm(state, stateOptions);
+      }
       return state.threadid;
     } catch (flashRecordError) {
       try { log.warn("(lib_ConvertigoAssistant) Flash conversation not recorded: " + String(flashRecordError)); } catch (_ignoreNoLog) {}
       return "";
     }
+  }
+
+  // The spare Flash took is this conversation's process from now on: a start without the prewarm mark, in the background,
+  // tells the Bridge so (it answers already_running and applies the conversation's idle time instead of the prewarm's).
+  // Left as a spare, the next spare the panel asks for would replace it (the Bridge keeps one per user). The next spare
+  // starts with the conversation's first message, or when the panel asks for one (a new conversation, a reload).
+  function claimFlashPrewarm(state, options) {
+    try {
+      var provider = normalizeProvider(state.provider);
+      bridgeCall(state, providerSequence(provider, "start"), agentStartPayload(state, options, provider, false), 90000, true);
+      sendMark("prewarm/flash");
+    } catch (_ignoreFlashClaim) {}
   }
 
   function flashFormFromScope(scope) {
@@ -4461,6 +4524,16 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       var providerContext = ["convertigo", "codex", "vibe", "claude"].indexOf(settingsProvider) >= 0 ? settingsProvider + "_" : "";
       payload.__context = "studio_assistant_settings_" + settingsContextKind + providerContext + java.lang.Integer.toHexString(new java.lang.String(callerSessionId()).hashCode());
     }
+    // A Stop never queues. On the shared context its interrupt waited behind the other calls of the panel, the start of
+    // the next spare process above all (a background call of the turn that took the previous one): Stop clicked during a
+    // tool call left the turn running 15 s, the time of that cold start (test-nocode, 11/12; 13.7 s on a bench with a
+    // start slowed to 20 s, 0.2 s without one). The interrupt only signals the running turn of its handle, and a turn
+    // not started yet is stopped by the cancellation mark the sending path reads after its start and its prompt. The
+    // close that follows a turn that does not stop keeps the shared context: it must come after the start it undoes.
+    if (sequence === "agent_interrupt") {
+      var interruptKey = String(params && params.handle || "") + "|" + callerSessionId();
+      payload.__context = "studio_assistant_interrupt_" + java.lang.Integer.toHexString(new java.lang.String(interruptKey).hashCode());
+    }
     var bridgeUrl = trim(options.bridgeBaseUrl) || defaultBridgeUrl(options);
     var headers = { "X-Convertigo-No-Log": "true" };
     if (isOwnBridgeUrl(bridgeUrl)) {
@@ -5713,9 +5786,24 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return result;
   }
 
+  // The application a conversation Flash started is about, when nothing else says it: the one Flash created, kept in
+  // state.flash (formId, formName). A record written before Flash kept it (its nocodeContext stayed null until its first
+  // agent turn) still holds the note for that turn, which names the application and its id: read from it, so an older
+  // Flash conversation opens on its application again; when that application is gone, the panel says so as for any other.
+  var FLASH_NOTE_CREATED = /created the No Code (?:data application|form) "(.*?)" \(id ([^\s,)]+), \d+ pages, /;
+  function flashConversationContext(state) {
+    var flash = state && state.flash && typeof state.flash === "object" ? state.flash : null;
+    if (flash && trim(flash.formId).length) {
+      return noCodeConversationContext({ formId: flash.formId, formName: flash.formName });
+    }
+    var note = FLASH_NOTE_CREATED.exec(String((state && state.flashNote) || ""));
+    return note ? noCodeConversationContext({ formId: note[2], formName: note[1] }) : null;
+  }
+
   function savedNoCodeContext(state) {
     if (normalizeSkillProfile(state || {}) !== "nocode") { return null; }
-    return noCodeConversationContext(state.nocodeContext) || noCodeConversationContext(state.formMutation) || noCodeConversationContext(state.hostFormContext);
+    return noCodeConversationContext(state.nocodeContext) || noCodeConversationContext(state.formMutation) || noCodeConversationContext(state.hostFormContext)
+      || flashConversationContext(state);
   }
 
   function publicConversation(record) {
@@ -5860,7 +5948,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   // Listing writes nothing. A summary is kept in memory per record file, as long as the file keeps its date and size,
   // so a list reads only the records written since the previous one.
   var CONVERSATION_LIST_TEXT = 160;
-  var CONVERSATION_LIST_CACHE = "lib_ConvertigoAssistant.conversationList.v1";
+  // v2: the entries of v1 were computed before a Flash conversation kept its application (no nocodeContext)
+  var CONVERSATION_LIST_CACHE = "lib_ConvertigoAssistant.conversationList.v2";
   var CONVERSATION_LIST_CACHE_MAX = 20000;
 
   function conversationListText(value) {
@@ -13709,10 +13798,12 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       }
       // The first turn of a conversation the Flash mode started: the agent learns what Flash created (once). The transcript
       // keeps the user's message as typed.
+      var firstFlashTurn = false;
       if (!state.slashCommand.length && trim(state.flashNote).length) {
         question = String(question) + "\n\n" + state.flashNote;
         options.Question = question;
         state.flashNote = "";
+        firstFlashTurn = true;
       }
       var runProvider = normalizeProvider(state.provider);
       var runInstallRequested = shouldInstallForRun(options, runProvider);
@@ -13968,8 +14059,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       saveState(state);
       setStateBuffer(state);
       sendMark("state/save");
-      if (prewarmed.length) {
-        // this conversation took the prewarm: the next one gets its own (the Bridge keeps one per user)
+      if (prewarmed.length || firstFlashTurn) {
+        // this conversation took the prewarm (at its first message, or when Flash created it): the next one gets its own
+        // (the Bridge keeps one per user)
         prewarmNoCodeConversation(options, provider);
       }
 

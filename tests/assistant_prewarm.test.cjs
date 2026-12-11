@@ -220,7 +220,7 @@ test('the panel opening prewarms, and a new conversation\'s first message takes 
 });
 
 // sendMessage with its collaborators faked (as in assistant_turn_running.test.cjs)
-function sendWith({ taken, prompt }) {
+function sendWith({ taken, prompt, state = null }) {
   const ts = require('./helpers/assistant-source.cjs').ts;
   const ast = ts.createSourceFile('bridge.js', source, ts.ScriptTarget.Latest, true);
   let send;
@@ -234,7 +234,7 @@ function sendWith({ taken, prompt }) {
     trim: v => String(v ?? '').trim(), normalizeProvider: v => v, normalizeModel: (_p, m) => m, normalizeReasoningEffort: v => v,
     normalizeSkillProfile: () => 'nocode',
     optionsWithRequestFallbacks: v => v, enrichNoCodePrompt: v => v, extractUserMessage: v => v, buildSequencePrompt: v => v,
-    normalizeThreadId: v => String(v ?? ''), readState: () => null, ensureState: v => v,
+    normalizeThreadId: v => String(v ?? ''), readState: () => state, ensureState: v => v,
     createState: options => ({ threadid: options.threadid || 'agent-new', handle: options.threadid || 'agent-new', provider: options.provider, status: '' }),
     applySkillAgentProfile() {}, clearCancellationRequested() {}, firstOptionValue: () => '', noCodeConversationContext: () => null, conversationTitleFromText: v => v,
     normalizeAssistantLanguage: () => 'fr', detectLanguage: () => 'fr', enrichViewerDebugOptions() {}, collectFeedbackContextNames() {}, feedbackCatalogKey: () => '',
@@ -251,11 +251,11 @@ function sendWith({ taken, prompt }) {
     submitTigoPrompt: () => { events.push('prompt'); return prompt(); },
     bridgeCall: (_state, sequence) => { events.push(sequence); return { ok: true, status: 'already_running', state: { sessionId: 's1' } }; },
     bridgeCallerRefusal: () => null, noCodeAgentRefusal: () => null, withNoCodeServerSettings: options => options, noCodeAgentChanged: () => null, convertigoTurnRefusal: () => null, bridgeRefusalAnswer: () => '', editProfileApplies: () => false, normalizeEditProfile: () => '', withCallerUserId: options => options || {}, sendMark() {},
-    takePrewarmedConversation: () => taken,
+    takePrewarmedConversation: () => taken, runningTurnOf: () => null,
     prewarmNoCodeConversation: (options, provider) => { events.push('prewarm:' + provider + ':' + (options.threadid || '')); return null; }
   };
   vm.runInNewContext(backendParts(['lockConversationSend', 'unlockConversationRead', 'latestSavedState'], ['CONVERSATION_SEND_BUSY']) + '\nvar sendMessage = ' + send + ';', sandbox);
-  const response = sandbox.sendMessage({ threadid: '', Question: 'OK ?', provider: 'convertigo', userId: 'forms-user' });
+  const response = sandbox.sendMessage({ threadid: state ? state.threadid : '', Question: 'OK ?', provider: 'convertigo', userId: 'forms-user' });
   return { response, events };
 }
 
@@ -271,4 +271,26 @@ test('no new prewarm for a conversation that did not take one, nor when its prom
   const failed = sendWith({ taken: 'agent-p1', prompt: () => ({ ok: false, status: 'error', error: 'Vibe died' }) });
   assert.equal(failed.response.ok, false);
   assert.ok(!failed.events.some(event => event.startsWith('prewarm')));
+});
+
+// test-nocode 11/12: a conversation Flash created takes the spare when Flash records it (tests/assistant_flash_mode.test.cjs),
+// so its first agent turn, which sends the note of Flash, starts the next conversation's spare as a first message does.
+test('the first agent turn of a conversation Flash created starts the next spare; its later turns do not', () => {
+  const flash = () => ({ threadid: 'agent-flash', handle: 'agent-flash', provider: 'convertigo', status: 'completed', flashNote: '[Context from the Tigo panel: Flash created the form]' });
+  const first = sendWith({ taken: '', prompt: () => ({ ok: true, requestId: 1, cursor: 3 }), state: flash() });
+  assert.equal(first.response.threadid, 'agent-flash');
+  assert.deepEqual(first.events, ['agent_vibe_start', 'prompt', 'prewarm:convertigo:agent-flash']);
+  const later = sendWith({ taken: '', prompt: () => ({ ok: true, requestId: 2 }), state: Object.assign(flash(), { flashNote: '' }) });
+  assert.deepEqual(later.events, ['agent_vibe_start', 'prompt']);
+});
+
+test('Flash asks for the spare as a new conversation of the user does: the real take gives it once', () => {
+  const { sandbox } = fixture();
+  sandbox.prewarmNoCodeConversation(nocode, 'convertigo');
+  const flashOptions = { userId: 'forms-user', provider: 'convertigo', model: 'glm-5-3', agentProfile: 'nocode', skillProfile: 'nocode' };
+  assert.equal(sandbox.takePrewarmedConversation(flashOptions), 'agent-1');
+  assert.equal(sandbox.takePrewarmedConversation(flashOptions), '', 'a second Flash creation finds none until the next spare');
+  const recorded = source.slice(source.indexOf('function recordFlashConversation('), source.indexOf('function claimFlashPrewarm('));
+  assert.match(recorded, /prewarmed = takePrewarmedConversation\(stateOptions\);/);
+  assert.match(recorded, /if \(prewarmed\.length\) \{\n\s+stateOptions\.threadid = prewarmed;\n\s+\}\n\s+var state = ensureState\(createState\(stateOptions\)\);/);
 });

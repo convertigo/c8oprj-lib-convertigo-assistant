@@ -22,10 +22,10 @@ const CREATED_FALLBACK = { status: 'created', id: 'form-43', route: 'form', atte
   usage: { model: 'mistral/mistral-large-4', requests: 2, inputTokens: 11664, cachedTokens: 10752, outputTokens: 422, cost: 0.0023, keySource: 'server' } };
 
 const SERVER = backendParts(['flashNumber', 'flashBaseTables', 'flashTableList', 'flashEntities', 'flashModelFallback', 'flashAnswer', 'flashFill', 'flashSummaryFacts', 'flashSummaryText', 'flashDataNote', 'flashSpecNote', 'flashAgentNote',
-  'recordFlashConversation', 'flashFormFromScope'], ['FLASH_GENERATOR_PROJECT', 'FLASH_GENERATOR_SEQUENCE', 'FLASH_TEXTS']);
+  'recordFlashConversation', 'claimFlashPrewarm', 'flashFormFromScope', 'noCodeConversationContext', 'flashConversationContext'], ['FLASH_GENERATOR_PROJECT', 'FLASH_GENERATOR_SEQUENCE', 'FLASH_TEXTS', 'FLASH_NOTE_CREATED']);
 
-function server({ scope = {}, answers = [], userKeys = false, keyAnswer = { ok: true, handle: 'lib_ConvertigoAssistant.gatewayKey.abcdef0123456789' }, tokens = ['tok-1', 'tok-2'] } = {}) {
-  const calls = [], forgotten = [], transcript = [], saved = [], keyCalls = [];
+function server({ scope = {}, answers = [], userKeys = false, keyAnswer = { ok: true, handle: 'lib_ConvertigoAssistant.gatewayKey.abcdef0123456789' }, tokens = ['tok-1', 'tok-2'], spare = '' } = {}) {
+  const calls = [], forgotten = [], transcript = [], saved = [], keyCalls = [], takes = [], bridge = [], marks = [];
   const secrets = { 'handle-1': tokens[0], 'handle-2': tokens[1] };
   let handles = ['handle-1', 'handle-2'];
   const context = {
@@ -51,7 +51,18 @@ function server({ scope = {}, answers = [], userKeys = false, keyAnswer = { ok: 
     sequencePayload: response => response,
     catalogArray: value => (Array.isArray(value) ? value : []),
     findCatalogValue: (root, names) => root && root[names[0]],
-    createState: options => ({ threadid: 'conv-flash-1', userId: options.userId, provider: options.provider || 'vibe', language: options.language || 'fr', created: plain(options) }),
+    createState: options => ({ threadid: options.threadid || 'conv-flash-1', userId: options.userId, provider: options.provider || 'vibe', language: options.language || 'fr', created: plain(options) }),
+    // the user's spare Vibe (tests/assistant_prewarm.test.cjs): offered once; spare: Error makes the take fail
+    takePrewarmedConversation: options => {
+      takes.push(plain(options));
+      if (spare instanceof Error) throw spare;
+      const taken = spare; spare = ''; return taken;
+    },
+    normalizeProvider: value => String(value || '').trim().toLowerCase(),
+    providerSequence: (provider, action) => 'agent_vibe_' + action,
+    agentStartPayload: (state, options, provider, install) => ({ handle: state.threadid, conversationId: state.threadid, model: options.model || '', install: install ? 'true' : 'false' }),
+    bridgeCall: (state, sequence, payload, timeout, background) => { bridge.push({ sequence, payload: plain(payload), timeout, background, saved: saved.length }); return { ok: true, status: 'background' }; },
+    sendMark: name => marks.push(name),
     ensureState: state => state,
     normalizeAssistantLanguage: value => String(value || '').slice(0, 2),
     appendTranscript: (state, role, content) => transcript.push({ role, content }),
@@ -59,7 +70,7 @@ function server({ scope = {}, answers = [], userKeys = false, keyAnswer = { ok: 
   };
   vm.runInNewContext(SERVER, context);
   const run = () => plain(context.flashFormFromScope(Object.assign({ request: 'Fais un questionnaire de satisfaction', reasoning: 'medium', provider: 'convertigo', model: 'mistral-large-4' }, scope)));
-  return { context, run, calls, forgotten, transcript, saved, keyCalls };
+  return { context, run, calls, forgotten, transcript, saved, keyCalls, takes, bridge, marks };
 }
 
 const CREATED = { status: 'created', id: 'form-42', route: 'form', attempts: 1, durationMs: 11400, summary: { name: 'Satisfaction', pages: 1, fields: 4, sections: 1, language: 'fr' },
@@ -95,7 +106,7 @@ test('a data application is summed up with its tables and its base', () => {
     base: { id: 2180, name: 'Prêts de matériel' }, tables: [{ id: 5721, name: 'Prêts', created: true }], usage: {} }] });
   const out = s.run();
   assert.equal(out.route, 'app');
-  assert.equal(s.transcript[1].content, '⚡ Flash a créé l’application « Prêts » en 16 s : 5 pages, 1 table dans la base no-code « Prêts de matériel ». Il est ouvert dans l’éditeur.');
+  assert.equal(s.transcript[1].content, '⚡ Flash a créé l’application « Prêts » en 16 s : 5 pages, 1 table dans la base no-code « Prêts de matériel ». Elle est ouverte dans l’éditeur.');
   assert.match(s.saved[0].flashNote, /data application "Prêts" \(id app-7, 5 pages, 1 tables in the no-code database "Prêts de matériel"\)/);
   assert.match(s.saved[0].flashNote, /Its data is in the no-code database "Prêts de matériel" \(id 2180\), in Prêts \(table id 5721, new\); use these ids for its data, with no catalog search and no read of the empty tables before adding rows\./);
   assert.match(s.saved[0].flashNote, /Its outline \(tables, the data, inputs and buttons of each page\) is in the turn context: start from it, read with nocode-form-get only the parts you need/);
@@ -135,7 +146,8 @@ test('the panel\'s model goes to the generator; the model it wrote with is answe
   assert.equal(s.transcript[1].content, '⚡ Flash a créé le formulaire « Sondage cantine » en 4 s avec Mistral Large 4 : 1 page, 5 champs. Il est ouvert dans l’éditeur.');
   const flash = s.saved[0].flash;
   assert.deepEqual(flash, { model: 'mistral/mistral-large-4', modelLabel: 'Mistral Large 4', requestedModel: 'deepseek-v4-1-flash-1017', modelFallback: CREATED_FALLBACK.modelFallback,
-    reasoning: 'medium', durationMs: 4200, requests: 2, inputTokens: 11664, cachedTokens: 10752, outputTokens: 422, costUsd: 0.0023, keySource: 'server' });
+    reasoning: 'medium', durationMs: 4200, requests: 2, inputTokens: 11664, cachedTokens: 10752, outputTokens: 422, costUsd: 0.0023, keySource: 'server',
+    formId: 'form-43', formName: 'Sondage cantine', route: 'form' });
   assert.equal(s.saved[0].created.model, 'deepseek-v4-1-flash-1017', 'the conversation goes on with the panel\'s model');
   // a resumed call sends no model: the job keeps the one it started with
   const resumed = server({ scope: { jobId: 'gen-1', model: 'deepseek-v4-1-flash-1017' }, answers: [CREATED] });
@@ -155,6 +167,12 @@ test('the summary follows the language of the conversation', () => {
   assert.equal(s.context.flashSummaryText(answer, 'es'), '⚡ Flash creó el formulario «Survey» en 1 s: 2 páginas, 1 campo. Está abierto en el editor.');
   assert.equal(s.context.flashSummaryText(answer, 'it'), '⚡ Flash ha creato il modulo «Survey» in 1 s: 2 pagine, 1 campo. È aperto nell’editor.');
   assert.equal(s.context.flashSummaryText(answer, 'de'), s.context.flashSummaryText(answer, 'fr'));
+  // test-nocode 11/12: "Il est ouvert" was said of an application
+  const app = { route: 'app', formName: 'Visites', formId: 'f', pages: 2, fields: 0, tables: 1, base: '', durationMs: 900, model: '', modelLabel: '' };
+  assert.equal(s.context.flashSummaryText(app, 'fr'), '⚡ Flash a créé l’application « Visites » en 1 s : 2 pages, 1 table. Elle est ouverte dans l’éditeur.');
+  assert.equal(s.context.flashSummaryText(app, 'es'), '⚡ Flash creó la aplicación «Visites» en 1 s: 2 páginas, 1 tabla. Está abierta en el editor.');
+  assert.equal(s.context.flashSummaryText(app, 'it'), '⚡ Flash ha creato l’applicazione «Visites» in 1 s: 2 pagine, 1 tabella. È aperta nell’editor.');
+  assert.equal(s.context.flashSummaryText(app, 'en'), '⚡ Flash created the application "Visites" in 1 s: 2 pages, 1 table. It is open in the editor.');
 });
 
 test('on a server with one gateway key per user, the user\'s key goes with the call, and nothing runs without it', () => {
@@ -215,9 +233,92 @@ test('the tables of the designated base are read with the user\'s token and sent
   assert.deepEqual(JSON.parse(s.calls[1].vars.tables), [{ id: 12, path: 'Ventes~>Clients', columns: [{ name: 'Nom', type: 'text', options: [] }, { name: 'Statut', type: 'single_select', options: ['Actif', 'Inactif'] }] }]);
 });
 
+// test-nocode 11/12 (D1): a Flash conversation reopened after a reload, before any agent turn, had "nocodeContext": null in
+// its record: the panel showed "Contexte non enregistré", greyed its input, and the conversations of the application did
+// not list it. Flash now records the application it created as the context of its conversation.
+test('the conversation Flash records is about the application it created', () => {
+  const form = server({ answers: [CREATED] });
+  form.run();
+  assert.deepEqual({ formId: form.saved[0].nocodeContext.formId, formName: form.saved[0].nocodeContext.formName }, { formId: 'form-42', formName: 'Satisfaction' });
+  assert.deepEqual({ formId: form.saved[0].flash.formId, formName: form.saved[0].flash.formName, route: form.saved[0].flash.route }, { formId: 'form-42', formName: 'Satisfaction', route: 'form' });
+  const app = server({ answers: [{ status: 'created', id: '1796982359988', route: 'app', durationMs: 14000, summary: { name: 'Suivi des prêts de matériel', pages: 3, tables: 1, base: 'Prêts' },
+    base: { id: 2180, name: 'Prêts' }, tables: [{ id: 7143, name: 'Prêts', created: true }], usage: {} }] });
+  app.run();
+  assert.equal(app.saved[0].nocodeContext.formId, '1796982359988');
+  assert.equal(app.saved[0].nocodeContext.formName, 'Suivi des prêts de matériel');
+  assert.equal(app.saved[0].flash.route, 'app');
+});
+
+test('a Flash conversation recorded without its application gets it back from its note, whatever reads the record', () => {
+  const parts = backendParts(['savedNoCodeContext', 'noCodeConversationContext', 'flashConversationContext'], ['FLASH_NOTE_CREATED']);
+  const context = { trim: value => String(value ?? '').trim(), normalizeSkillProfile: record => record.skillProfile || 'generalist' };
+  vm.runInNewContext(parts, context);
+  // the record of a conversation Flash made before this fix, as written on test-nocode: no context, no flash.formId
+  const made = server({ answers: [{ status: 'created', id: '1796982359988', route: 'app', durationMs: 14000, summary: { name: 'Suivi "prêts" (matériel), 2 pages', pages: 3, tables: 1, base: 'Prêts' },
+    base: { id: 2180, name: 'Prêts' }, tables: [{ id: 7143, name: 'Prêts', created: true }], usage: {} }] });
+  made.run();
+  const old = Object.assign({}, made.saved[0], { skillProfile: 'nocode', nocodeContext: null });
+  old.flash = Object.assign({}, old.flash);
+  delete old.flash.formId; delete old.flash.formName; delete old.flash.route;
+  const restored = plain(context.savedNoCodeContext(old));
+  assert.equal(restored.formId, '1796982359988');
+  assert.equal(restored.formName, 'Suivi "prêts" (matériel), 2 pages', 'the name as the note quotes it, with its own quotes and commas');
+  assert.equal(restored.pageId, '', 'the application, no page of it');
+  const form = server({ answers: [CREATED] });
+  form.run();
+  assert.equal(context.savedNoCodeContext(Object.assign({}, form.saved[0], { skillProfile: 'nocode', nocodeContext: null, flash: null })).formId, 'form-42');
+  // what a turn recorded wins; a conversation Flash did not start, or one of the Studio, gets nothing
+  const turned = Object.assign({}, old, { nocodeContext: { formId: 'other-form', formName: 'Autre' } });
+  assert.equal(context.savedNoCodeContext(turned).formId, 'other-form');
+  assert.equal(context.savedNoCodeContext({ skillProfile: 'nocode', nocodeContext: null, flashNote: '', flash: null }), null);
+  assert.equal(context.savedNoCodeContext(Object.assign({}, old, { skillProfile: 'generalist' })), null);
+  // once the note went to the agent (its first turn), the application Flash created stays the fallback
+  assert.equal(context.savedNoCodeContext({ skillProfile: 'nocode', nocodeContext: null, flashNote: '', flash: { formId: 'form-9', formName: 'Neuf' } }).formName, 'Neuf');
+});
+
+test('the lists and the reopening of a conversation read its application through savedNoCodeContext; the list cache is a new one', () => {
+  const source = read('js/agent_bridge_client.js');
+  assert.match(source, /function conversationListEntry\(record, providerFilter\) \{\n\s*var provider = [^\n]*\n\s*var resourceContext = savedNoCodeContext\(record\);/);
+  assert.match(source, /nocodeContext: record \? savedNoCodeContext\(record\) : null,/);
+  assert.match(source, /var CONVERSATION_LIST_CACHE = "lib_ConvertigoAssistant\.conversationList\.v2";/, 'the entries cached without the application are not served again');
+});
+
+// test-nocode 11/12 (D2): the first turn after Flash started a Vibe of its own (18.8 s, and a user_limit stop of another
+// conversation) beside the user's live spare: only a message without a conversation id takes the spare, and Flash had
+// made that id. The conversation Flash records now is the spare's.
+test('the conversation Flash records takes the user\'s spare Vibe, and tells the Bridge it is a conversation now', () => {
+  const s = server({ answers: [CREATED], spare: 'agent-spare-1' });
+  const out = s.run();
+  assert.equal(out.threadid, 'agent-spare-1', 'the conversation is the prewarmed one: its first turn finds its process running');
+  assert.equal(s.saved[0].threadid, 'agent-spare-1');
+  assert.deepEqual(s.takes.map(o => [o.userId, o.provider, o.skillProfile, o.threadid]), [['alice@example.com', 'convertigo', 'nocode', undefined]], 'asked as a new No Code conversation of the user and of the panel\'s agent');
+  assert.equal(s.bridge.length, 1);
+  assert.equal(s.bridge[0].sequence, 'agent_vibe_start');
+  assert.equal(s.bridge[0].background, true, 'Flash does not wait for it');
+  assert.equal(s.bridge[0].payload.conversationId, 'agent-spare-1');
+  assert.equal(s.bridge[0].payload.prewarm, undefined, 'a start without the prewarm mark: the Bridge applies the conversation\'s idle time, and the next spare does not replace it');
+  assert.equal(s.bridge[0].payload.install, 'false');
+  assert.equal(s.bridge[0].saved, 1, 'after the conversation is saved');
+  assert.deepEqual(s.marks, ['prewarm/flash']);
+});
+
+test('without a spare, or when it cannot be taken, Flash records its conversation as before and starts nothing', () => {
+  const none = server({ answers: [CREATED] });
+  assert.equal(none.run().threadid, 'conv-flash-1');
+  assert.equal(none.takes.length, 1);
+  assert.equal(none.bridge.length, 0);
+  const failing = server({ answers: [CREATED], spare: new Error('store unavailable') });
+  assert.equal(failing.run().threadid, 'conv-flash-1');
+  assert.equal(failing.saved.length, 1);
+  assert.equal(failing.bridge.length, 0);
+  const declined = server({ answers: [{ status: 'declined', kind: 'clarify', reason: 'Précisez.' }], spare: 'agent-spare-1' });
+  declined.run();
+  assert.equal(declined.takes.length, 0, 'a request Flash declined leaves the spare to the agent turn that follows');
+});
+
 test('the first agent turn of a Flash conversation gets the note once, the conversation record keeps it until then', () => {
   const source = read('js/agent_bridge_client.js');
-  assert.match(source, /if \(!state\.slashCommand\.length && trim\(state\.flashNote\)\.length\) \{\n\s*question = String\(question\) \+ "\\n\\n" \+ state\.flashNote;\n\s*options\.Question = question;\n\s*state\.flashNote = "";\n\s*\}/);
+  assert.match(source, /if \(!state\.slashCommand\.length && trim\(state\.flashNote\)\.length\) \{\n\s*question = String\(question\) \+ "\\n\\n" \+ state\.flashNote;\n\s*options\.Question = question;\n\s*state\.flashNote = "";\n\s*firstFlashTurn = true;\n\s*\}/);
   assert.match(source, /flashNote: String\(state\.flashNote \|\| ""\),/);
   assert.match(source, /flashNote: record \? String\(record\.flashNote \|\| ""\) : "",/);
 });

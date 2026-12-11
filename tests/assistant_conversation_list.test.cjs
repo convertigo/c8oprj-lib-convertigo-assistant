@@ -13,8 +13,8 @@ const client = read('js/agent_bridge_client.js');
 const plain = value => JSON.parse(JSON.stringify(value));
 const LIST_FUNCTIONS = ['conversationListText', 'conversationSummary', 'conversationListEntry', 'conversationListCache', 'conversationListEntries',
   'compareEntryActivity', 'compareConversationRecent', 'nonNegativeInteger', 'listConversationSummaries', 'publicConversations',
-  'conversationActivityScore', 'savedNoCodeContext', 'noCodeConversationContext', 'hasArrayValue', 'providerSearchList'];
-const LIST_CONSTANTS = ['CONVERSATION_LIST_TEXT', 'CONVERSATION_LIST_CACHE', 'CONVERSATION_LIST_CACHE_MAX'];
+  'conversationActivityScore', 'savedNoCodeContext', 'noCodeConversationContext', 'flashConversationContext', 'hasArrayValue', 'providerSearchList'];
+const LIST_CONSTANTS = ['FLASH_NOTE_CREATED', 'CONVERSATION_LIST_TEXT', 'CONVERSATION_LIST_CACHE', 'CONVERSATION_LIST_CACHE_MAX'];
 
 // The conversations of one user under agents/<provider>/users/<user>/conversations/<id>/conversation.json.
 function listing(records, extra = {}) {
