@@ -325,6 +325,28 @@ test('not now takes the pending pass away; another user neither inherits a pass 
   b.done();
 });
 
+test('the agent cannot click for the user: no authenticated session, or another user with a card that is not theirs, writes no pass', () => {
+  const b = goBench();
+  const alice = b.hostOf('alice');
+  b.seed(alice);
+  // a call without the user's session (a bearer token is no session): the caller check refuses before anything is read
+  const anonymous = b.hostOf('alice', { callerRefusal: () => ({ ok: false, status: 'failed', error: { code: 'authentication_required', message: 'authentication_required: Authenticated Assistant session required' } }) });
+  const refused = b.pm.handleAction(anonymous, { formId: '4521', action: 'go', publishId: 'p3n7d', text: 'Publie.' });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error.code, 'authentication_required');
+  assert.equal(b.store.size, 0, 'no pass');
+  assert.equal(b.pm.handleState(alice, { formId: '4521' }).project.open.publish.id, 'p3n7d', 'the card is still to answer');
+  // bob, signed in, sends the publishId of alice's card: his own list has no such card, nothing is written anywhere
+  const bob = b.hostOf('bob');
+  const stolen = b.pm.handleAction(bob, { formId: '4521', action: 'go', publishId: 'p3n7d', text: 'Publie.' });
+  assert.equal(stolen.ok, false);
+  assert.equal(stolen.error.code, 'unknown_card');
+  assert.equal(b.store.size, 0, 'no pass for bob nor for alice');
+  assert.deepEqual(b.writes, []);
+  assert.equal(fs.existsSync(path.join(bob.userDirectory().getPath(), 'apps', '4521', 'project.json')), false, 'bob has no list for it');
+  b.done();
+});
+
 test('a pass that cannot be written leaves the card to answer; a list that cannot be saved takes its pass away', () => {
   const b = goBench();
   const broken = b.hostOf('alice', { writePublishPass() { throw new Error('go_not_saved: no server store'); } });

@@ -192,3 +192,34 @@ test('a publication refused by the lock of the go is read even when the runtime 
   assert.equal(real.view(project).open.decisions.length, 0);
   assert.equal(box.turnCalls(state).length, 1);
 });
+
+test('the click sequence answers only an authenticated session of the user: a bearer token alone (no session user) is refused', () => {
+  const { ts } = require('./helpers/assistant-source.cjs');
+  const ast = ts.createSourceFile('bridge.js', client, ts.ScriptTarget.Latest, true);
+  let hostSource;
+  (function visit(node) {
+    if (ts.isBinaryExpression(node) && node.left.getText(ast) === 'C8O.assistantAgentBridge.noCodeProjectHost') hostSource = node.right.getText(ast);
+    ts.forEachChild(node, visit);
+  })(ast);
+  const hostWith = (sessionUser, headers = {}) => {
+    const box = {
+      C8O: { assistantAgentBridge: {} }, Date, JSON, Packages: { com: { twinsoft: { convertigo: { engine: { AuthenticatedSessionManager: { Role: { WEB_ADMIN: 'WEB_ADMIN' } } } } } } },
+      Engine: { authenticatedSessionManager: { hasRole: () => false } },
+      // what the engine gives a sequence: the session's user, whatever Authorization header the request carries
+      context: { httpSession: {}, getAuthenticatedUser: () => sessionUser, httpServletRequest: { getHeader: n => headers[n] || null } },
+      trim: v => String(v ?? '').trim(), normalizeUserKey: u => String(u).replace(/[^a-z0-9.-]/gi, '_'),
+      isLocalStudio: () => false, noCodeAgentRefusal: () => null, noCodeServerSettingsWriteRefusal: () => null,
+      sharedStorage: () => null, projectModule: () => ({ PUBLISH_PASSES_KEY: 'lib_ConvertigoMCP.publishPasses' })
+    };
+    vm.runInNewContext(backendParts(['requireBridgeCaller', 'bridgeCallerRefusal', 'callerUserId', 'publishPassStore']) +
+      '\nC8O.assistantAgentBridge.noCodeProjectHost = ' + hostSource + ';', box);
+    return box.C8O.assistantAgentBridge.noCodeProjectHost();
+  };
+  const tokenOnly = hostWith(null, { Authorization: 'Bearer c8o-nocode-token-of-the-conversation' });
+  const refusal = tokenOnly.callerRefusal();
+  assert.equal(refusal && refusal.error.code, 'authentication_required');
+  assert.equal(tokenOnly.userKey(), '', 'no user: no key, no folder, no pass');
+  assert.equal(hostWith('pm-alice@test.local').callerRefusal(), null);
+  assert.equal(hostWith('pm-alice@test.local').userKey(), 'pm-alice_test.local', 'the key comes from the session, never from the page');
+  assert.match(read('_c8oProject/sequences/AgentProjectAction.yaml'), /authenticatedContextRequired: true/);
+});

@@ -391,6 +391,13 @@ test('nothing published after a go (contract 3.7): each refusal says why on the 
   const card = { id: 'p5f2a9', version: '3', access: { status: 'computed', losingCount: '1', reach: { users: '1' } } };
   const calls = [{ kind: 'published', answer: { status: 'refused', card: { id: 'p5f2a9', access: { status: 'computed', losingCount: 1, losing: [{ who: 'pm-bob', kind: 'user', roles: ['edit'] }], reach: { users: 1 } } } } }];
   assert.match(p.pmAccessView(card, calls).losing, /pm-bob/);
+  // "access" alone adds nothing to a name (bench pmgo: « pm-bob@test.local · accès »): only telling roles are shown
+  const accessOnly = [{ kind: 'published', answer: { status: 'refused', card: { id: 'p5f2a9', access: { status: 'computed', losingCount: 1,
+    losing: [{ who: 'pm-bob@test.local', kind: 'user', roles: ['access'] }], reach: { users: 1 } } } } }];
+  assert.equal(p.pmAccessView(card, accessOnly).losing, 'pm-bob@test.local');
+  const withRoles = [{ kind: 'published', answer: { status: 'refused', card: { id: 'p5f2a9', access: { status: 'computed', losingCount: 1,
+    losing: [{ who: 'pm-bob@test.local', kind: 'user', roles: ['responses', 'access'] }], reach: { users: 1 } } } } }];
+  assert.match(p.pmAccessView(card, withRoles).losing, /^pm-bob@test\.local · [^,]+$/, 'one telling role, no « accès »');
   const template = read('_c8oProject/mobilePages/Page.yaml');
   assert.ok(template.includes('<p *ngIf="p.notice" class="tigo-pm-card-notice" role="status"><ion-icon name="alert-circle-outline" aria-hidden="true"></ion-icon><span>{{pmRefusalText(p.notice, true)}}</span></p>'));
   assert.ok(template.includes("(f.kind === ''refused'' ? ''alert-circle-outline'' : ''checkmark-circle-outline'')"), 'the template is a quoted YAML string');

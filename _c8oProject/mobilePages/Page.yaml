@@ -11077,7 +11077,8 @@ scriptContent:
                     if (!items.length) { return this.pmText(count > 1 ? "accountsN" : "accounts1", { n: count }); }
                     var names = items.slice(0, 5).map((a: any) => {
                         var name = a.kind === "anyone" ? this.pmText("anyone") : String(a.who || "");
-                        var roles = (Array.isArray(a.roles) ? a.roles : (a.roles ? [a.roles] : [])).map(role).join(", ");
+                        // "access" alone says no more than the name: only the roles that do are shown
+                        var roles = (Array.isArray(a.roles) ? a.roles : (a.roles ? [a.roles] : [])).filter((r: any) => String(r) !== "access").map(role).join(", ");
                         return roles ? name + " · " + roles : name;
                     });
                     return names.join(" ; ") + (count > names.length ? " " + this.pmText("andOthers", { n: count - names.length }) : "");
