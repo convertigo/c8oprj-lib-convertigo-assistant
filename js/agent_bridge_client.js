@@ -1793,6 +1793,30 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return out;
   }
 
+  // A table a form is bound to by its id alone has no name in its forms_config (the applications Flash and
+  // nocode-app-create make bind theirs so): it gets the name the user's Baserow catalog gives that id, read by the same
+  // catalog call. test-nocode 11/12: the suggestion said "La table « 7143 » est vide" on an application Flash created.
+  function nameNoCodeFormTables(tables, catalogTables) {
+    if (!tables || !tables.length || !catalogTables || !catalogTables.length) {
+      return;
+    }
+    var names = {};
+    for (var i = 0; i < catalogTables.length; i++) {
+      var entry = catalogTables[i] || {};
+      var id = trim(entry.id != null ? entry.id : entry.tableId);
+      var name = trim(entry.name || entry.tableName);
+      if (id.length && name.length && !Object.prototype.hasOwnProperty.call(names, id)) {
+        names[id] = name;
+      }
+    }
+    for (var j = 0; j < tables.length; j++) {
+      var table = tables[j];
+      if (table && !trim(table.name).length && Object.prototype.hasOwnProperty.call(names, trim(table.id))) {
+        table.name = names[trim(table.id)];
+      }
+    }
+  }
+
   // The publication of a draft, as C8Oforms keeps it on the document: { status: never | published | changed, version }.
   function noCodeFormPublication(doc) {
     var publication = doc && doc.publication && typeof doc.publication === "object" ? doc.publication : null;
@@ -1910,6 +1934,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         scope: "baserow",
         message: String(baserowError)
       });
+    }
+    if (details.form) {
+      nameNoCodeFormTables(details.form.tables, baserow.tables);
     }
     return {
       ok: errors.length === 0 || forms.length > 0 || baserow.tables.length > 0,
