@@ -14,7 +14,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
 const PM = ['pmActive', 'pmFormId', 'pmView', 'pmLoad', 'pmShape', 'pmText', 'pmLanguage', 'pmAppName', 'pmTitle', 'pmOnlineVersion',
   'pmStrip', 'pmGroups', 'pmItemLine', 'pmPublication', 'pmPrepare', 'pmWhen', 'pmEntryTitle', 'pmEntryAnswer', 'pmEntryDetail',
   'pmToggle', 'pmToggleMenu', 'pmShowJournal', 'pmOpen', 'pmAskClear', 'pmCancelClear', 'pmClear',
-  'pmCardsFor', 'pmTime', 'pmRequestTitle', 'pmFrameSrc', 'pmAccessView', 'pmGoView', 'pmCardInput', 'pmOpenInput', 'pmAct'];
+  'pmCardsFor', 'pmFoldedFor', 'pmFoldedText', 'pmTime', 'pmRequestTitle', 'pmFrameSrc', 'pmAccessView', 'pmGoView', 'pmCardInput', 'pmOpenInput', 'pmAct'];
 
 function subject(source, names, sandbox = {}) {
   const ast = ts.createSourceFile('source.ts', source, ts.ScriptTarget.Latest, true);
@@ -269,15 +269,20 @@ test('the go card says access as section 3.5: names and "et N autres", "personne
   const live = p.pmAccessView(PUBLISH, calls);
   assert.equal(live.losing, 'u1@corp.example \u00b7 partage ; u2@corp.example \u00b7 partage ; u3@corp.example \u00b7 partage ; u4@corp.example \u00b7 partage ; u5@corp.example \u00b7 partage et 2 autres');
   assert.equal(live.gaining, 'personne');
+  assert.deepEqual([live.losingAlert, live.gainingPositive], [true, false], 'red for a real loss only, a computed zero said plainly');
   assert.equal(live.reach, '12 comptes, 2 groupes');
   assert.equal(p.pmAccessView(PUBLISH, []).losing, '7 comptes', 'reopened: the list keeps the numbers only');
   const first = p.pmAccessView({ ...PUBLISH, access: { status: 'computed', firstPublication: true, losingCount: 0, reach: { users: 3, anyone: true } } }, []);
-  assert.deepEqual(plain(first), { computed: true, losing: '', gaining: '', reach: '3 comptes, toute personne qui a le lien' }, 'a first publication takes access from nobody');
+  assert.deepEqual(plain(first), { computed: true, losing: '', losingAlert: false, gaining: '', gainingPositive: false, reach: '3 comptes, toute personne qui a le lien' }, 'a first publication takes access from nobody');
   // bench 11/12: a first publication that reaches no account showed "Perd l'acc\u00e8s : personne" and no reach
   const alone = p.pmAccessView({ ...PUBLISH, access: { status: 'computed', firstPublication: true, losingCount: 0, reach: { users: 0, groups: 0, anyone: false } } }, []);
-  assert.deepEqual(plain(alone), { computed: true, losing: '', gaining: '', reach: 'ses auteurs seulement' });
+  assert.deepEqual(plain(alone), { computed: true, losing: '', losingAlert: false, gaining: '', gainingPositive: false, reach: 'ses auteurs seulement' });
+  const nobodyLoses = p.pmAccessView({ ...PUBLISH, access: { status: 'computed', losingCount: 0, gainingCount: 2, reach: { users: 4 } } }, []);
+  assert.deepEqual([nobodyLoses.losing, nobodyLoses.losingAlert, nobodyLoses.gaining, nobodyLoses.gainingPositive], ['personne', false, '2 comptes', true]);
+  assert.ok(read('_c8oProject/mobilePages/Page.yaml').includes('<p *ngIf="access.losing" [class.is-losing]="access.losingAlert">'), 'red only with the alert');
+  assert.ok(read('_c8oProject/mobilePages/Page.yaml').includes('<p *ngIf="access.gaining" [class.is-gaining]="access.gainingPositive">'), 'a gain is never red');
   const template = read('_c8oProject/mobilePages/Page.yaml');
-  assert.ok(template.includes('<p *ngIf="access.losing" class="is-losing">'), 'no losing line when there is none to say');
+  assert.ok(template.includes('<p *ngIf="access.losing" [class.is-losing]="access.losingAlert">'), 'no losing line when there is none to say');
   const unavailable = p.pmAccessView({ ...PUBLISH, access: { status: 'unavailable', reason: 'unsupported', settingsChanged: true } }, []);
   assert.deepEqual(plain(unavailable), { computed: false, online: 'En ligne : avec connexion', settingsChanged: 'Les r\u00e9glages d\u2019acc\u00e8s ont chang\u00e9 depuis la v2.' });
   const go = p.pmGoView(PUBLISH);
@@ -334,4 +339,24 @@ test('an answer whose send failed: the panel says it has not reached Tigo and se
   assert.equal(p.pmText('undelivered', { m: 'Publie la v3.' }), 'Votre r\u00e9ponse \u00ab Publie la v3. \u00bb n\u2019est pas encore partie vers Tigo.');
   const template = read('_c8oProject/mobilePages/Page.yaml');
   assert.match(template, /<section \*ngFor="let u of cards\.undelivered" class="tigo-pm-card is-undelivered" role="status">.*\(click\)="pmResend\(u\)"/);
+});
+
+test('an answered card folds at its place: one line under the answer of its turn, Changer within reach, after a reload too', async () => {
+  const folded = [
+    { kind: 'decided', id: 'd4m1q', runId: 'run-1', title: 'Motif d\u2019absence', answer: 'liste fixe' },
+    { kind: 'validated', id: 'v8k2c', runId: 'run-2', title: 'Th\u00e8me \u00c9meraude' },
+    { kind: 'go', id: 'p3n7d', runId: 'run-3', version: '2' },
+    { kind: 'published', id: 'p1aaaa', runId: 'run-0', version: '1' },
+    { kind: 'put_off', id: 'd1bbbb', runId: 'run-2', title: 'Couleurs' }
+  ];
+  const p = panel({ answers: { 'AgentProjectState:read': { ok: true, project: { ...VIEW, folded } } } });
+  p.pmView();
+  await settle();
+  assert.deepEqual(plain(p.pmFoldedFor({ id: 'run-2' }).map(f => p.pmFoldedText(f))), ['Valid\u00e9 \u00b7 Th\u00e8me \u00c9meraude', 'D\u00e9cision remise \u00e0 plus tard \u00b7 Couleurs']);
+  assert.equal(p.pmFoldedText(p.pmFoldedFor({ id: 'run-1' })[0]), 'D\u00e9cid\u00e9 \u00b7 Motif d\u2019absence : liste fixe');
+  assert.equal(p.pmFoldedText(p.pmFoldedFor({ id: 'run-3' })[0]), 'Go donn\u00e9 \u00b7 v2');
+  assert.equal(p.pmFoldedText(p.pmFoldedFor({ id: 'run-0' })[0]), 'Publi\u00e9e \u00b7 v1');
+  assert.equal(p.pmFoldedFor({ id: 'run-9' }), null);
+  const template = read('_c8oProject/mobilePages/Page.yaml');
+  assert.match(template, /<div \*ngIf="pmFoldedFor\(item\) as folded" class="tigo-pm-folded">.*\(click\)="pmOpen\(\{ decisionId: f\.id, change: true \}\)">\{\{pmText\(''change''\)\}\}/);
 });

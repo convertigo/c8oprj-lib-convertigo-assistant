@@ -312,7 +312,7 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     if (note.length) { out.note = note; }
     var sharing = asObject(p.sharing);
     if (sharing) { out.sharing = { losingCount: asNumber(sharing.losingCount), gainingCount: asNumber(sharing.gainingCount) }; }
-    ["publishedVersion", "conversationId", "askedAt", "answeredAt", "publishedAt"].forEach(function (key) {
+    ["publishedVersion", "runId", "conversationId", "askedAt", "answeredAt", "publishedAt"].forEach(function (key) {
       if (trim(p[key]).length) { out[key] = line(p[key], 120); }
     });
     return out;
@@ -579,7 +579,7 @@ C8O.nocodeProject = C8O.nocodeProject || {};
       var publish = cleanPublish({
         id: answer.id, rev: answer.rev, version: answer.version, current: answer.current, access: answer.access,
         validation: answer.validation, checks: answer.checks, note: answer.note, state: "asked",
-        conversationId: conversationId, askedAt: at
+        runId: runId, conversationId: conversationId, askedAt: at
       });
       if (!publish || findById(project.publishes, publish.id)) {
         trimProject(project);
@@ -904,6 +904,29 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     });
     // the decisions answered last, with their options, for Changer
     var decided = project.decisions.filter(function (d) { return d.state === "decided"; }).slice(-10);
+    // the cards answered, each folded in one line under the answer of the turn that asked it (runId): Decided, put off,
+    // Validated, Changes asked, Go given, Published, not now; redrawn from the list, so they survive a reload
+    var folded = [];
+    project.decisions.forEach(function (d) {
+      if (d.runId && (d.state === "decided" || d.state === "put_off")) {
+        folded.push({ kind: d.state === "decided" ? "decided" : "put_off", id: d.id, runId: d.runId, at: d.answeredAt || d.askedAt,
+          title: d.topic || d.question,
+          answer: d.state === "decided" && d.answer ? (d.answer.own ? d.answer.text : (d.answer.short || d.answer.label)) : "" });
+      }
+    });
+    project.validations.forEach(function (v) {
+      if (v.runId && (v.state === "validated" || v.state === "retouch")) {
+        var request = findById(project.requests, v.requestId);
+        folded.push({ kind: v.state, id: v.id, runId: v.runId, at: v.answeredAt || v.askedAt, title: v.title || (request ? request.title : "") });
+      }
+    });
+    project.publishes.forEach(function (p) {
+      if (p.runId && (p.state === "go" || p.state === "published" || p.state === "not_now")) {
+        folded.push({ kind: p.state, id: p.id, runId: p.runId, at: p.publishedAt || p.answeredAt || p.askedAt,
+          version: p.state === "published" ? (p.publishedVersion || p.version || "") : (p.version || "") });
+      }
+    });
+    folded = folded.slice(-40);
     // the answers of cards whose message did not reach the agent yet (a send that failed): the panel says so and sends
     // them again
     var undelivered = project.pending.filter(function (p) { return !!p.message; }).map(function (p) {
@@ -914,6 +937,7 @@ C8O.nocodeProject = C8O.nocodeProject || {};
       updatedAt: project.updatedAt,
       decided: decided,
       undelivered: undelivered,
+      folded: folded,
       counts: {
         waiting: groups.waiting.length + (open.publish ? 1 : 0),
         inProgress: groups.inProgress.length,

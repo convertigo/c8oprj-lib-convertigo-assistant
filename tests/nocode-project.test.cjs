@@ -519,3 +519,23 @@ test('a send that fails keeps the line of a click; the next send carries it once
   api.confirmDelivered(project, onTheWay.cards, onTheWay.lines);
   assert.equal(api.pendingLines(project).lines.length, 1, 'the newer answer still goes');
 });
+
+test('an answered card folds into one line under the answer of its turn, redrawn from the list', () => {
+  const project = withRequests();
+  askDecision(project, 'c5', 'run2');
+  api.click(project, { action: 'decide', decisionId: 'd4m1q', option: 1 }, at(5));
+  api.applyCall(project, { tool: 'nocode-validation-ask', callId: 'c7', runId: 'run3', answer: { status: 'ok', id: 'v8k2c', requestId: 'r2b8c', page: { name: 'Validation', pageTechName: 'validation' }, before: null } }, at(6));
+  api.click(project, { action: 'validate', validationId: 'v8k2c', text: 'Ok.' }, at(7));
+  api.applyCall(project, { tool: 'nocode-publish-ask', callId: 'c8', runId: 'run4', answer: { status: 'ok', id: 'p3n7d', rev: '1-a', version: '2', access: { status: 'computed', key: 'k', losingCount: 0 } } }, at(8));
+  api.click(project, { action: 'go', publishId: 'p3n7d', text: 'Publie la v2.' }, at(9));
+  let folded = api.view(project).folded;
+  deq(folded.map(f => [f.kind, f.runId, f.title || f.version, f.answer || '']), [
+    ['decided', 'run2', 'Motif d’absence', 'liste fixe'],
+    ['validated', 'run3', 'Boutons Valider et Refuser pour le manager', ''],
+    ['go', 'run4', '2', '']]);
+  api.applyCall(project, { tool: 'nocode-form-publish', callId: 'c9', runId: 'run5', answer: { status: 'ok', published: true, version: '2' } }, at(10));
+  folded = api.view(project).folded;
+  deq(folded.slice(-1).map(f => [f.kind, f.runId, f.version]), [['published', 'run4', '2']], 'the go line becomes Published at its place');
+  const reread = api.normalize(JSON.parse(JSON.stringify(project)), '4521');
+  assert.equal(api.view(reread).folded.length, 3, 'it survives a reload');
+});
