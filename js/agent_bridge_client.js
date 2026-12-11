@@ -2164,10 +2164,16 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       state.answerIsFinal = true;
       state.status = "completed";
       state.flashNote = flashAgentNote(answer, request);
-      // what Flash ran: the model it wrote with (not always the panel's), its effort, its gateway usage
+      // what Flash ran: the model it wrote with (not always the panel's), its effort, its gateway usage; and what it
+      // created (formId, formName, route), which stays the application of the conversation (flashConversationContext)
       state.flash = { model: answer.model, modelLabel: answer.modelLabel, requestedModel: trim(options.model), modelFallback: answer.modelFallback,
         reasoning: answer.reasoning, durationMs: answer.durationMs, requests: answer.requests, inputTokens: answer.inputTokens,
-        cachedTokens: answer.cachedTokens, outputTokens: answer.outputTokens, costUsd: answer.costUsd, keySource: answer.keySource };
+        cachedTokens: answer.cachedTokens, outputTokens: answer.outputTokens, costUsd: answer.costUsd, keySource: answer.keySource,
+        formId: answer.formId, formName: answer.formName, route: answer.route === "app" ? "app" : "form" };
+      // The conversation is about the application Flash created, from its creation: test-nocode 11/12, a Flash conversation
+      // reopened after a reload, before any agent turn, had no application ("Contexte non enregistré", its input greyed)
+      // and the conversations of its application did not list it.
+      state.nocodeContext = flashConversationContext(state);
       state.updatedAt = now();
       appendTranscript(state, "user", request, "flash");
       // the facts too: a reopened conversation says them in the language of its panel, not the one of the creation
@@ -5713,9 +5719,24 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return result;
   }
 
+  // The application a conversation Flash started is about, when nothing else says it: the one Flash created, kept in
+  // state.flash (formId, formName). A record written before Flash kept it (its nocodeContext stayed null until its first
+  // agent turn) still holds the note for that turn, which names the application and its id: read from it, so an older
+  // Flash conversation opens on its application again; when that application is gone, the panel says so as for any other.
+  var FLASH_NOTE_CREATED = /created the No Code (?:data application|form) "(.*?)" \(id ([^\s,)]+), \d+ pages, /;
+  function flashConversationContext(state) {
+    var flash = state && state.flash && typeof state.flash === "object" ? state.flash : null;
+    if (flash && trim(flash.formId).length) {
+      return noCodeConversationContext({ formId: flash.formId, formName: flash.formName });
+    }
+    var note = FLASH_NOTE_CREATED.exec(String((state && state.flashNote) || ""));
+    return note ? noCodeConversationContext({ formId: note[2], formName: note[1] }) : null;
+  }
+
   function savedNoCodeContext(state) {
     if (normalizeSkillProfile(state || {}) !== "nocode") { return null; }
-    return noCodeConversationContext(state.nocodeContext) || noCodeConversationContext(state.formMutation) || noCodeConversationContext(state.hostFormContext);
+    return noCodeConversationContext(state.nocodeContext) || noCodeConversationContext(state.formMutation) || noCodeConversationContext(state.hostFormContext)
+      || flashConversationContext(state);
   }
 
   function publicConversation(record) {
@@ -5860,7 +5881,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   // Listing writes nothing. A summary is kept in memory per record file, as long as the file keeps its date and size,
   // so a list reads only the records written since the previous one.
   var CONVERSATION_LIST_TEXT = 160;
-  var CONVERSATION_LIST_CACHE = "lib_ConvertigoAssistant.conversationList.v1";
+  // v2: the entries of v1 were computed before a Flash conversation kept its application (no nocodeContext)
+  var CONVERSATION_LIST_CACHE = "lib_ConvertigoAssistant.conversationList.v2";
   var CONVERSATION_LIST_CACHE_MAX = 20000;
 
   function conversationListText(value) {

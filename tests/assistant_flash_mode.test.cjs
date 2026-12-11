@@ -22,7 +22,7 @@ const CREATED_FALLBACK = { status: 'created', id: 'form-43', route: 'form', atte
   usage: { model: 'mistral/mistral-large-4', requests: 2, inputTokens: 11664, cachedTokens: 10752, outputTokens: 422, cost: 0.0023, keySource: 'server' } };
 
 const SERVER = backendParts(['flashNumber', 'flashBaseTables', 'flashTableList', 'flashEntities', 'flashModelFallback', 'flashAnswer', 'flashFill', 'flashSummaryFacts', 'flashSummaryText', 'flashDataNote', 'flashSpecNote', 'flashAgentNote',
-  'recordFlashConversation', 'flashFormFromScope'], ['FLASH_GENERATOR_PROJECT', 'FLASH_GENERATOR_SEQUENCE', 'FLASH_TEXTS']);
+  'recordFlashConversation', 'flashFormFromScope', 'noCodeConversationContext', 'flashConversationContext'], ['FLASH_GENERATOR_PROJECT', 'FLASH_GENERATOR_SEQUENCE', 'FLASH_TEXTS', 'FLASH_NOTE_CREATED']);
 
 function server({ scope = {}, answers = [], userKeys = false, keyAnswer = { ok: true, handle: 'lib_ConvertigoAssistant.gatewayKey.abcdef0123456789' }, tokens = ['tok-1', 'tok-2'] } = {}) {
   const calls = [], forgotten = [], transcript = [], saved = [], keyCalls = [];
@@ -135,7 +135,8 @@ test('the panel\'s model goes to the generator; the model it wrote with is answe
   assert.equal(s.transcript[1].content, '⚡ Flash a créé le formulaire « Sondage cantine » en 4 s avec Mistral Large 4 : 1 page, 5 champs. Il est ouvert dans l’éditeur.');
   const flash = s.saved[0].flash;
   assert.deepEqual(flash, { model: 'mistral/mistral-large-4', modelLabel: 'Mistral Large 4', requestedModel: 'deepseek-v4-1-flash-1017', modelFallback: CREATED_FALLBACK.modelFallback,
-    reasoning: 'medium', durationMs: 4200, requests: 2, inputTokens: 11664, cachedTokens: 10752, outputTokens: 422, costUsd: 0.0023, keySource: 'server' });
+    reasoning: 'medium', durationMs: 4200, requests: 2, inputTokens: 11664, cachedTokens: 10752, outputTokens: 422, costUsd: 0.0023, keySource: 'server',
+    formId: 'form-43', formName: 'Sondage cantine', route: 'form' });
   assert.equal(s.saved[0].created.model, 'deepseek-v4-1-flash-1017', 'the conversation goes on with the panel\'s model');
   // a resumed call sends no model: the job keeps the one it started with
   const resumed = server({ scope: { jobId: 'gen-1', model: 'deepseek-v4-1-flash-1017' }, answers: [CREATED] });
@@ -213,6 +214,56 @@ test('the tables of the designated base are read with the user\'s token and sent
   assert.equal(s.calls[0].sequence, 'tools_nocode_baserow_catalog_list');
   assert.deepEqual(s.calls[0].vars, { token: 'tok-1', includeColumns: 'true', databaseId: '77', __nolog: 'true' });
   assert.deepEqual(JSON.parse(s.calls[1].vars.tables), [{ id: 12, path: 'Ventes~>Clients', columns: [{ name: 'Nom', type: 'text', options: [] }, { name: 'Statut', type: 'single_select', options: ['Actif', 'Inactif'] }] }]);
+});
+
+// test-nocode 11/12 (D1): a Flash conversation reopened after a reload, before any agent turn, had "nocodeContext": null in
+// its record: the panel showed "Contexte non enregistré", greyed its input, and the conversations of the application did
+// not list it. Flash now records the application it created as the context of its conversation.
+test('the conversation Flash records is about the application it created', () => {
+  const form = server({ answers: [CREATED] });
+  form.run();
+  assert.deepEqual({ formId: form.saved[0].nocodeContext.formId, formName: form.saved[0].nocodeContext.formName }, { formId: 'form-42', formName: 'Satisfaction' });
+  assert.deepEqual({ formId: form.saved[0].flash.formId, formName: form.saved[0].flash.formName, route: form.saved[0].flash.route }, { formId: 'form-42', formName: 'Satisfaction', route: 'form' });
+  const app = server({ answers: [{ status: 'created', id: '1796982359988', route: 'app', durationMs: 14000, summary: { name: 'Suivi des prêts de matériel', pages: 3, tables: 1, base: 'Prêts' },
+    base: { id: 2180, name: 'Prêts' }, tables: [{ id: 7143, name: 'Prêts', created: true }], usage: {} }] });
+  app.run();
+  assert.equal(app.saved[0].nocodeContext.formId, '1796982359988');
+  assert.equal(app.saved[0].nocodeContext.formName, 'Suivi des prêts de matériel');
+  assert.equal(app.saved[0].flash.route, 'app');
+});
+
+test('a Flash conversation recorded without its application gets it back from its note, whatever reads the record', () => {
+  const parts = backendParts(['savedNoCodeContext', 'noCodeConversationContext', 'flashConversationContext'], ['FLASH_NOTE_CREATED']);
+  const context = { trim: value => String(value ?? '').trim(), normalizeSkillProfile: record => record.skillProfile || 'generalist' };
+  vm.runInNewContext(parts, context);
+  // the record of a conversation Flash made before this fix, as written on test-nocode: no context, no flash.formId
+  const made = server({ answers: [{ status: 'created', id: '1796982359988', route: 'app', durationMs: 14000, summary: { name: 'Suivi "prêts" (matériel), 2 pages', pages: 3, tables: 1, base: 'Prêts' },
+    base: { id: 2180, name: 'Prêts' }, tables: [{ id: 7143, name: 'Prêts', created: true }], usage: {} }] });
+  made.run();
+  const old = Object.assign({}, made.saved[0], { skillProfile: 'nocode', nocodeContext: null });
+  old.flash = Object.assign({}, old.flash);
+  delete old.flash.formId; delete old.flash.formName; delete old.flash.route;
+  const restored = plain(context.savedNoCodeContext(old));
+  assert.equal(restored.formId, '1796982359988');
+  assert.equal(restored.formName, 'Suivi "prêts" (matériel), 2 pages', 'the name as the note quotes it, with its own quotes and commas');
+  assert.equal(restored.pageId, '', 'the application, no page of it');
+  const form = server({ answers: [CREATED] });
+  form.run();
+  assert.equal(context.savedNoCodeContext(Object.assign({}, form.saved[0], { skillProfile: 'nocode', nocodeContext: null, flash: null })).formId, 'form-42');
+  // what a turn recorded wins; a conversation Flash did not start, or one of the Studio, gets nothing
+  const turned = Object.assign({}, old, { nocodeContext: { formId: 'other-form', formName: 'Autre' } });
+  assert.equal(context.savedNoCodeContext(turned).formId, 'other-form');
+  assert.equal(context.savedNoCodeContext({ skillProfile: 'nocode', nocodeContext: null, flashNote: '', flash: null }), null);
+  assert.equal(context.savedNoCodeContext(Object.assign({}, old, { skillProfile: 'generalist' })), null);
+  // once the note went to the agent (its first turn), the application Flash created stays the fallback
+  assert.equal(context.savedNoCodeContext({ skillProfile: 'nocode', nocodeContext: null, flashNote: '', flash: { formId: 'form-9', formName: 'Neuf' } }).formName, 'Neuf');
+});
+
+test('the lists and the reopening of a conversation read its application through savedNoCodeContext; the list cache is a new one', () => {
+  const source = read('js/agent_bridge_client.js');
+  assert.match(source, /function conversationListEntry\(record, providerFilter\) \{\n\s*var provider = [^\n]*\n\s*var resourceContext = savedNoCodeContext\(record\);/);
+  assert.match(source, /nocodeContext: record \? savedNoCodeContext\(record\) : null,/);
+  assert.match(source, /var CONVERSATION_LIST_CACHE = "lib_ConvertigoAssistant\.conversationList\.v2";/, 'the entries cached without the application are not served again');
 });
 
 test('the first agent turn of a Flash conversation gets the note once, the conversation record keeps it until then', () => {
