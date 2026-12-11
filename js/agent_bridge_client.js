@@ -7896,7 +7896,12 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       }
       return pm.contextLines(project, options && Array.isArray(options.projectMessageLines) ? options.projectMessageLines : []) || "";
     } catch (_noList) {
-      return "";
+      // The list cannot be read: the mode is still on, and its line says so.
+      try {
+        return trim(projectModule().MODE_LINE);
+      } catch (_noModule) {
+        return "";
+      }
     }
   }
 

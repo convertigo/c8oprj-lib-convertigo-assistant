@@ -1077,6 +1077,12 @@ C8O.nocodeProject = C8O.nocodeProject || {};
   // The lines the Assistant adds to the "Runtime NoCode context" of a turn (contract section 5), 2,000 characters at
   // most: beyond, the done requests are only counted, then the oldest decided lines go.
 
+  // The line that opens each turn of the project mode, even with no request yet: without it a first turn said nothing of
+  // the mode, and in the real-model trial of 11/12 neither model read the drawer nor noted a request. It names the first
+  // gesture, so the drawer is read before anything is built.
+  api.MODE_LINE = "- Project mode: on. Note each new request with nocode-requests-update before you build; " +
+    "ask the user only with a decision card (drawer project-mode.md).";
+
   api.contextLines = function (project, messageLines) {
     var view = api.view(project);
     var head = "- Requests of this application (yours, kept by the panel; change them with nocode-requests-update by id):";
@@ -1092,7 +1098,7 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     view.groups.inProgress.forEach(function (i) { requestLines.push(describe(i)); });
     view.groups.notStarted.forEach(function (i) { requestLines.push(describe(i)); });
     var done = view.groups.done.map(function (i) { return i.id + " " + quote(i.title); });
-    var lines = [];
+    var lines = [api.MODE_LINE];
     if (requestLines.length || done.length) {
       lines.push(head);
       requestLines.forEach(function (l) { lines.push(l); });
@@ -1126,9 +1132,10 @@ C8O.nocodeProject = C8O.nocodeProject || {};
       lines.splice(lines.indexOf(gone), 1);
       text = lines.join("\n");
     }
-    while (text.length > max && lines.length > 1) {
+    // The line of the mode and the one after it (the head of the list) always stay.
+    while (text.length > max && lines.length > 2) {
       var last = lines.length - 1 - (messageLines || []).length;
-      lines.splice(last > 1 ? last : 1, 1);
+      lines.splice(last > 2 ? last : 2, 1);
       text = lines.join("\n");
     }
     return text;

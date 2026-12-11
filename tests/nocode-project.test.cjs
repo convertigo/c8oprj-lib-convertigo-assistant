@@ -458,7 +458,7 @@ test('the context lines of a turn follow the contract and stay under 2,000 chara
   const project = withRequests();
   askDecision(project, 'c5', 'run2');
   const text = api.contextLines(project, ['This message answers decision d4m1q: option 1 "Liste fixe" (recommended).']);
-  assert.match(text, /^- Requests of this application \(yours, kept by the panel; change them with nocode-requests-update by id\):\n/);
+  assert.match(text, /^- Project mode: on\. [^\n]+\n- Requests of this application \(yours, kept by the panel; change them with nocode-requests-update by id\):\n/);
   assert.match(text, /\n  - r7k2p · to decide \(d4m1q\) · "Ajouter le motif d’absence" · page Demande\n/);
   assert.match(text, /\n  - r6y3w · not started · after r5t1z · "Calculer la date de retour" · page Demande/);
   assert.match(text, /\n- Open decision: d4m1q "Motif/);
@@ -471,6 +471,23 @@ test('the context lines of a turn follow the contract and stay under 2,000 chara
   const long = api.contextLines(big, ['This message validates v8k2c (request r2b8c): it is done.']);
   assert.ok(long.length <= 2000, String(long.length));
   assert.match(long, /This message validates v8k2c/);
+});
+
+// Real-model trial 11/12: with an empty list the turn said nothing of the mode, so neither model read the drawer of the
+// project mode nor noted a request. Each turn of the mode now opens with its line, the first gesture in it.
+test('project mode: every turn says the mode is on, even with no request yet, and what comes first', () => {
+  const fresh = api.empty('4521', T0);
+  const text = api.contextLines(fresh, []);
+  assert.equal(text, api.MODE_LINE);
+  assert.match(api.MODE_LINE, /^- Project mode: on\. /);
+  assert.match(api.MODE_LINE, /nocode-requests-update before you build/);
+  assert.match(api.MODE_LINE, /decision card/);
+  assert.match(api.MODE_LINE, /project-mode\.md/);
+  assert.ok(api.MODE_LINE.length <= 220, String(api.MODE_LINE.length));
+  const listed = api.contextLines(withRequests(), []);
+  assert.equal(listed.split('\n')[0], api.MODE_LINE, 'the line comes first, before the requests');
+  const answered = api.contextLines(fresh, ['This message answers decision d4m1q: option 1 "Liste fixe" (recommended).']);
+  assert.match(answered, /^- Project mode: on\. [^\n]+\n- This message answers decision d4m1q/);
 });
 
 test('bounds: answered entries are trimmed, open ones always stay, applied ids are bounded', () => {

@@ -94,6 +94,26 @@ test('a send builds its prompt twice: both carry the line of a click; it leaves 
   assert.equal(box.context('4521', {}).includes(click.line), false, 'never twice');
 });
 
+test('project mode: a turn whose list cannot be read still says the mode is on (real-model trial 11/12)', () => {
+  const pmBox = {};
+  vm.runInNewContext(read('js/nocode_project.js'), pmBox);
+  const real = pmBox.C8O.nocodeProject;
+  const box = {
+    Engine: { isStudioMode: () => false, isDesktopStudio: () => false },
+    C8O: { assistantAgentBridge: { noCodeProjectHost: () => ({}) } },
+    log: { warn() {} },
+    projectModule: () => ({
+      MODE_LINE: real.MODE_LINE,
+      engine: () => ({ read: () => { throw new Error('unreadable'); } }),
+      pendingLines: p => real.pendingLines(p),
+      contextLines: (p, lines) => real.contextLines(p, lines)
+    })
+  };
+  vm.runInNewContext(backendParts(['trim', 'noCodeProjectContext']) + '\nthis.context = noCodeProjectContext;', box);
+  assert.equal(box.context('4521', {}), real.MODE_LINE);
+  assert.equal(box.context('not-an-id', {}), '', 'no application open: no project mode');
+});
+
 test('the lines are confirmed where the Bridge accepted the send, and nowhere else', () => {
   const send = client.slice(client.indexOf('C8O.assistantAgentBridge.sendMessage = function'), client.indexOf('// Every event of a turn, read from runs/'));
   assert.equal((send.match(/confirmNoCodeProjectLines\(options\);/g) || []).length, 2);
