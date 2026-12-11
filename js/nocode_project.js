@@ -45,12 +45,11 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     writeBytes: 256 * 1024, // written at most: the oldest answered entries go first (fitToSize)
     context: 2000
   };
-  // The lock of the go (contract 3.7), drawn but not wired until the user decides it: at the click on Publish vN, a
-  // sequence of the Assistant (AgentPublishGo) would write in the server store, under PUBLISH_PASSES_KEY, the record
-  // goPass makes: {user, formId, rev, accessKey, goId, at}, the user being the one of the panel's session. The MCP would
-  // consume it once, for the same user, application and revision, within GO_PASS_TTL_MS. Nothing writes it at stage 1,
-  // and the list file never keeps it.
-  api.GO_PASS_ENABLED = false;
+  // The lock of the go (contract 3.7, the user's decision of 12/12: nothing is published before the click): the click on
+  // Publish vN writes in the server store, under PUBLISH_PASSES_KEY, the pass goPass makes, {user, formId, rev, goId,
+  // at, accessKey?}, the user being the one of the panel's session (host.writePublishPass), before its message leaves.
+  // The MCP consumes it once, for the same user, application and revision, within GO_PASS_TTL_MS. Not now and a new go
+  // card take it away (host.dropPublishPass). The list file never keeps it.
   api.PUBLISH_PASSES_KEY = "lib_ConvertigoMCP.publishPasses";
   api.GO_PASS_TTL_MS = 10 * 60 * 1000;
 
@@ -290,12 +289,50 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     return out;
   }
 
+  // Why a publication after a go did not leave: {code, reason}. code is the MCP's (go_required, access_moved,
+  // conflict, ...); reason, for go_required, says which: no_pass (no go at all), draft_changed, expired.
+  var GO_REASONS = ["no_pass", "draft_changed", "expired"];
+  function cleanRefusal(r) {
+    r = asObject(r);
+    var code = r ? line(r.code, 40).replace(/[^a-z0-9_]/gi, "") : "";
+    if (!code.length) {
+      return null;
+    }
+    var out = { code: code };
+    if (code === "go_required") {
+      out.reason = GO_REASONS.indexOf(str(r.reason)) >= 0 ? str(r.reason) : "no_pass";
+    } else if (code === "conflict") {
+      out.reason = "draft_changed";
+    }
+    return out;
+  }
+  api.cleanRefusal = cleanRefusal;
+
+  // A publication answered without publishing (published false, status refused or error, with its error), after a go
+  // or in its place: the refusal, else null. A publication still running is not one.
+  function publishRefusal(answer) {
+    if (!answer || str(answer.status) === "ok" || str(answer.status) === "running" || answer.published === true) {
+      return null;
+    }
+    var error = asObject(answer.error);
+    if (!error) {
+      return null;
+    }
+    return cleanRefusal({ code: error.code || "failed", reason: error.reason });
+  }
+  api.publishRefusal = publishRefusal;
+
   function cleanPublish(p) {
     if (!p || !validId("publish", p.id)) {
       return null;
     }
-    var state = ["asked", "go", "not_now", "published", "replaced"].indexOf(str(p.state)) >= 0 ? str(p.state) : "asked";
+    var state = ["asked", "go", "not_now", "published", "replaced", "refused"].indexOf(str(p.state)) >= 0 ? str(p.state) : "asked";
     var out = { id: p.id, state: state };
+    // refused: the go was given and nothing left (refusal); a card the MCP posted with its refusal says why (notice)
+    ["refusal", "notice"].forEach(function (key) {
+      var r = cleanRefusal(p[key]);
+      if (r) { out[key] = r; }
+    });
     if (trim(p.rev).length) { out.rev = line(p.rev, 80); }
     if (trim(p.version).length) { out.version = line(p.version, 20); }
     var current = asObject(p.current);
@@ -312,7 +349,7 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     if (note.length) { out.note = note; }
     var sharing = asObject(p.sharing);
     if (sharing) { out.sharing = { losingCount: asNumber(sharing.losingCount), gainingCount: asNumber(sharing.gainingCount) }; }
-    ["publishedVersion", "runId", "conversationId", "askedAt", "answeredAt", "publishedAt"].forEach(function (key) {
+    ["publishedVersion", "runId", "conversationId", "askedAt", "answeredAt", "publishedAt", "refusedAt"].forEach(function (key) {
       if (trim(p[key]).length) { out[key] = line(p[key], 120); }
     });
     return out;
@@ -536,7 +573,8 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     }
     var answer = asObject(call.answer);
     markApplied(project, callId);
-    if (!answer || str(answer.status) !== "ok") {
+    var refusal = kind === "published" ? publishRefusal(answer) : null;
+    if (!answer || (str(answer.status) !== "ok" && !refusal)) {
       trimProject(project);
       return { applied: false, reason: "failed_call" };
     }
@@ -592,6 +630,30 @@ C8O.nocodeProject = C8O.nocodeProject || {};
         project.online = { version: publish.current.version, at: project.online && project.online.version === publish.current.version ? project.online.at : undefined };
         if (!project.online.at) { delete project.online.at; }
       }
+    } else if (kind === "published" && refusal) {
+      // Nothing left: the go given becomes "nothing left" with the reason, never a card left at "Go given"; the up to
+      // date card the MCP answers with its refusal (the answer of nocode-publish-ask) is posted at once, with the reason.
+      for (var g = project.publishes.length - 1; g >= 0; g--) {
+        if (project.publishes[g].state === "go") {
+          project.publishes[g].state = "refused";
+          project.publishes[g].refusal = refusal;
+          project.publishes[g].refusedAt = at;
+          break;
+        }
+      }
+      var card = asObject(answer.card);
+      var fresh = card && str(card.status) === "ok" ? cleanPublish({
+        id: card.id, rev: card.rev, version: card.version, current: card.current, access: card.access,
+        validation: card.validation, checks: card.checks, note: card.note, state: "asked", notice: refusal,
+        runId: runId, conversationId: conversationId, askedAt: at
+      }) : null;
+      if (fresh && !findById(project.publishes, fresh.id)) {
+        replaceOpen(project.publishes, "", ["asked", "go"], function () { return true; });
+        project.publishes.push(fresh);
+      }
+      project.updatedAt = at;
+      trimProject(project);
+      return { applied: true, kind: kind, refused: refusal.code, card: fresh ? fresh.id : "" };
     } else if (kind === "published") {
       if (answer.published === false) {
         trimProject(project);
@@ -920,10 +982,15 @@ C8O.nocodeProject = C8O.nocodeProject || {};
         folded.push({ kind: v.state, id: v.id, runId: v.runId, at: v.answeredAt || v.askedAt, title: v.title || (request ? request.title : "") });
       }
     });
-    project.publishes.forEach(function (p) {
+    project.publishes.forEach(function (p, index) {
       if (p.runId && (p.state === "go" || p.state === "published" || p.state === "not_now")) {
         folded.push({ kind: p.state, id: p.id, runId: p.runId, at: p.publishedAt || p.answeredAt || p.askedAt,
           version: p.state === "published" ? (p.publishedVersion || p.version || "") : (p.version || "") });
+      } else if (p.runId && p.state === "refused") {
+        // the go given, then nothing left: why, unless a newer card (which says it) is open
+        var newer = project.publishes.slice(index + 1).some(function (n) { return n.state === "asked"; });
+        folded.push({ kind: "refused", id: p.id, runId: p.runId, at: p.refusedAt || p.answeredAt || p.askedAt,
+          version: p.version || "", refusal: p.refusal, newer: newer });
       }
     });
     folded = folded.slice(-40);
@@ -1095,6 +1162,9 @@ C8O.nocodeProject = C8O.nocodeProject || {};
   //   writeRefusal() -> null or {ok:false, error}   (POST from this server's page: same checks as the settings writes)
   //   userDirectory() -> java.io.File of agents/nocode/users/<userKey>, from the session's user, or null
   //   attachmentAvailable(attachment) -> boolean (its conversation still has it)
+  //   userKey() -> the folder key of the session's user (normalizeUserKey(callerUserId("")))
+  //   writePublishPass(pass) -> writes the go's pass of this user and application in the server store (throws if it cannot)
+  //   dropPublishPass(formId) -> takes away the pass of this user and application, if any
   //   now() -> ms
 
   api.engine = function (host) {
@@ -1304,11 +1374,32 @@ C8O.nocodeProject = C8O.nocodeProject || {};
         engineApi.remove(formId);
         return { ok: true, status: "ok", cleared: true, project: viewOf(engineApi, host, api.empty(formId, host.now ? host.now() : Date.now())) };
       }
-      var result = engineApi.update(formId, function (project) {
-        var answer = api.click(project, options, host.now ? host.now() : Date.now());
-        answer.project = viewOf(engineApi, host, project);
-        return answer;
-      });
+      // The go writes its pass before its message leaves, Not now takes it away (contract 3.7): in the same step as the
+      // card, so a pass that could not be written leaves the card as it was; a pass written for a list that could not be
+      // saved is taken away again.
+      var passWritten = false;
+      var result;
+      try {
+        result = engineApi.update(formId, function (project) {
+          var nowMs = host.now ? host.now() : Date.now();
+          var action = str(options.action);
+          var answer = api.click(project, options, nowMs);
+          if (answer.ok && action === "go") {
+            var clicked = findById(project.publishes, str(options.publishId));
+            host.writePublishPass(goPass(clicked, formId, host.userKey(), nowMs));
+            passWritten = true;
+          } else if (answer.ok && action === "not_now") {
+            host.dropPublishPass(formId);
+          }
+          answer.project = viewOf(engineApi, host, project);
+          return answer;
+        });
+      } catch (notSaved) {
+        if (passWritten) {
+          try { host.dropPublishPass(formId); } catch (_passStays) {}
+        }
+        throw notSaved;
+      }
       if (!result.ok) {
         return { ok: false, status: "failed", error: result.error, project: result.project };
       }

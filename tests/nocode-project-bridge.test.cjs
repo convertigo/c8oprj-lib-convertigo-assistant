@@ -102,3 +102,53 @@ test('the lines are confirmed where the Bridge accepted the send, and nowhere el
   const failure = send.slice(send.indexOf('state.status = "failed";'));
   assert.equal(failure.includes('confirmNoCodeProjectLines'), false, 'a failed send keeps them');
 });
+
+// The lock of the go (contract 3.7): the real host of the Assistant writes and takes away the passes in the server
+// store the MCP reads, one per user and application, the user being the one of the session.
+function hostFor(user, server) {
+  const { ts } = require('./helpers/assistant-source.cjs');
+  const ast = ts.createSourceFile('bridge.js', client, ts.ScriptTarget.Latest, true);
+  let hostSource;
+  (function visit(node) {
+    if (ts.isBinaryExpression(node) && node.left.getText(ast) === 'C8O.assistantAgentBridge.noCodeProjectHost') hostSource = node.right.getText(ast);
+    ts.forEachChild(node, visit);
+  })(ast);
+  class ConcurrentHashMap extends Map { put(k, v) { this.set(String(k), v); return null; } get(k) { return super.has(String(k)) ? super.get(String(k)) : null; } remove(k) { return this.delete(String(k)); } }
+  const box = {
+    C8O: { assistantAgentBridge: {} }, Date, JSON,
+    java: { util: { concurrent: { ConcurrentHashMap } } },
+    trim: v => String(v ?? '').trim(), callerUserId: () => user, normalizeUserKey: u => String(u).replace(/[^a-z0-9.-]/gi, '_'),
+    isLocalStudio: () => false, bridgeCallerRefusal: () => null, noCodeAgentRefusal: () => null, noCodeServerSettingsWriteRefusal: () => null,
+    sharedStorage: () => server, projectModule: () => ({ PUBLISH_PASSES_KEY: 'lib_ConvertigoMCP.publishPasses' })
+  };
+  vm.runInNewContext(backendParts(['publishPassStore']) + '\nC8O.assistantAgentBridge.noCodeProjectHost = ' + hostSource + ';', box);
+  return box.C8O.assistantAgentBridge.noCodeProjectHost();
+}
+
+test('the go writes its pass in the server store the MCP reads, under the session user only; not now and a new card take it away', () => {
+  const server = { values: new Map(), get(k) { return this.values.has(k) ? this.values.get(k) : null; }, set(k, v) { this.values.set(k, v); } };
+  const alice = hostFor('pm-alice@test.local', server);
+  const bob = hostFor('pm-bob@test.local', server);
+  assert.equal(alice.userKey(), 'pm-alice_test.local');
+  const pass = { user: 'pm-alice_test.local', formId: '4521', rev: '45-abc', goId: 'p3n7d', at: 1, accessKey: 'k1' };
+  alice.writePublishPass(pass);
+  const store = server.get('lib_ConvertigoMCP.publishPasses');
+  assert.equal(typeof store.put, 'function', 'a map the MCP reads with get');
+  assert.deepEqual(JSON.parse(store.get('pm-alice_test.local|4521')), pass);
+  // bob cannot write alice's pass, and takes away only his own
+  assert.throws(() => bob.writePublishPass(pass), /go_not_saved/);
+  assert.throws(() => alice.writePublishPass(Object.assign({}, pass, { formId: '../1' })), /go_not_saved/);
+  bob.dropPublishPass('4521');
+  assert.notEqual(store.get('pm-alice_test.local|4521'), null, 'alice keeps hers');
+  alice.dropPublishPass('4521');
+  assert.equal(store.get('pm-alice_test.local|4521'), null);
+  // no store: the go is not saved, so nothing can publish
+  assert.throws(() => hostFor('pm-alice@test.local', null).writePublishPass(pass), /go_not_saved/);
+  // the turn: a new go card or the card of a refusal takes the pass away; a refused publication is read
+  const remember = client.slice(client.indexOf('function rememberProjectCalls('), client.indexOf('function turnProjectCalls('));
+  assert.ok(remember.includes('if (applied && applied.applied && (applied.kind === "publish" || trim(applied.card).length)) {\n        host.dropPublishPass(formId);'));
+  assert.ok(remember.includes('(answer.status !== "ok" && !(kind === "published" && pm.publishRefusal(answer)))'));
+  assert.ok(client.includes('value.status === "ok" || value.status === "error" || value.status === "refused"'));
+  const refused = { status: 'refused', published: false, error: { code: 'go_required', reason: 'expired', message: 'go_required: ...' }, card: { status: 'ok', id: 'p5f2a9' } };
+  assert.deepEqual(plain(answerReader()({ rawOutput: { content: [{ type: 'text', text: JSON.stringify(refused) }] } }, 0)), refused);
+});

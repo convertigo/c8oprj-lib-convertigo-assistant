@@ -14,7 +14,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
 const PM = ['pmActive', 'pmFormId', 'pmView', 'pmLoad', 'pmShape', 'pmText', 'pmLanguage', 'pmAppName', 'pmTitle', 'pmOnlineVersion', 'pmPageText',
   'pmStrip', 'pmGroups', 'pmItemLine', 'pmPublication', 'pmPrepare', 'pmWhen', 'pmEntryTitle', 'pmEntryAnswer', 'pmEntryDetail',
   'pmToggle', 'pmToggleMenu', 'pmShowJournal', 'pmOpen', 'pmAskClear', 'pmCancelClear', 'pmClear',
-  'pmCardsFor', 'pmFoldedFor', 'pmFoldedText', 'pmTime', 'pmRequestTitle', 'pmFrameSrc', 'pmAccessView', 'pmGoView', 'pmCardInput', 'pmOpenInput', 'pmAct'];
+  'pmCardsFor', 'pmFoldedFor', 'pmFoldedText', 'pmRefusalText', 'pmTime', 'pmRequestTitle', 'pmFrameSrc', 'pmAccessView', 'pmGoView', 'pmCardInput', 'pmOpenInput', 'pmAct'];
 
 function subject(source, names, sandbox = {}) {
   const ast = ts.createSourceFile('source.ts', source, ts.ScriptTarget.Latest, true);
@@ -361,4 +361,38 @@ test('an answered card folds at its place: one line under the answer of its turn
   assert.equal(p.pmFoldedFor({ id: 'run-9' }), null);
   const template = read('_c8oProject/mobilePages/Page.yaml');
   assert.match(template, /<div \*ngIf="pmFoldedFor\(item\) as folded" class="tigo-pm-folded">.*\(click\)="pmOpen\(\{ decisionId: f\.id, change: true \}\)">\{\{pmText\(''change''\)\}\}/);
+});
+
+test('nothing published after a go (contract 3.7): each refusal says why on the up-to-date card, in the four languages; the go folds in "nothing left"', () => {
+  const p = panel();
+  const said = {
+    draft: p.pmRefusalText({ code: 'go_required', reason: 'draft_changed' }, true),
+    expired: p.pmRefusalText({ code: 'go_required', reason: 'expired' }, true),
+    access: p.pmRefusalText({ code: 'access_moved' }, true),
+    noGo: p.pmRefusalText({ code: 'go_required', reason: 'no_pass' }, true)
+  };
+  assert.equal(said.draft, 'Rien n’est publié : l’application a changé depuis votre go. Voici la carte à jour : vérifiez-la, puis publiez de nouveau.');
+  assert.equal(said.expired, 'Rien n’est publié : votre go date de plus de 10 minutes. Voici la carte à jour : vérifiez-la, puis publiez de nouveau.');
+  assert.equal(said.access, 'Rien n’est publié : qui verra l’application a changé depuis votre go. Voici la carte à jour : vérifiez-la, puis publiez de nouveau.');
+  assert.equal(said.noGo, 'Rien n’est publié : Tigo a voulu publier sans votre go. Voici la carte à jour : vérifiez-la, puis publiez de nouveau.');
+  assert.equal(p.pmRefusalText({ code: 'conflict', reason: 'draft_changed' }, false), 'Rien n’est publié : l’application a changé depuis votre go.');
+  assert.equal(p.pmRefusalText({ code: 'invalid' }, false), 'Rien n’est publié : la publication n’a pas abouti.');
+  for (const lang of ['en', 'it', 'es']) {
+    const other = panel({ lang });
+    const texts = ['draft_changed', 'expired', 'no_pass'].map(reason => other.pmRefusalText({ code: 'go_required', reason }, true))
+      .concat([other.pmRefusalText({ code: 'access_moved' }, true), other.pmFoldedText({ kind: 'refused', version: '3', newer: 'true' })]);
+    assert.equal(new Set(texts).size, 5, lang + ': five different texts');
+    for (const text of texts) assert.doesNotMatch(text, /^refused|^fold|\{v\}/, lang + ': ' + text);
+  }
+  // the go of the card that went nowhere: short when the newer card says why (newer comes as text after the XML), else the reason
+  assert.equal(p.pmFoldedText({ kind: 'refused', version: '3', newer: 'true', refusal: { code: 'access_moved' } }), 'Go donné · v3 · rien n’est parti');
+  assert.equal(p.pmFoldedText({ kind: 'refused', version: '3', newer: 'false', refusal: { code: 'go_required', reason: 'expired' } }), 'Rien n’est publié : votre go date de plus de 10 minutes.');
+  // the up-to-date card shows the accounts of the refusal's card, which the list keeps as numbers only
+  const card = { id: 'p5f2a9', version: '3', access: { status: 'computed', losingCount: '1', reach: { users: '1' } } };
+  const calls = [{ kind: 'published', answer: { status: 'refused', card: { id: 'p5f2a9', access: { status: 'computed', losingCount: 1, losing: [{ who: 'pm-bob', kind: 'user', roles: ['edit'] }], reach: { users: 1 } } } } }];
+  assert.match(p.pmAccessView(card, calls).losing, /pm-bob/);
+  const template = read('_c8oProject/mobilePages/Page.yaml');
+  assert.ok(template.includes('<p *ngIf="p.notice" class="tigo-pm-card-notice" role="status"><ion-icon name="alert-circle-outline" aria-hidden="true"></ion-icon><span>{{pmRefusalText(p.notice, true)}}</span></p>'));
+  assert.ok(template.includes("(f.kind === ''refused'' ? ''alert-circle-outline'' : ''checkmark-circle-outline'')"), 'the template is a quoted YAML string');
+  assert.ok(template.includes('.tigo-pm-card-notice {'));
 });

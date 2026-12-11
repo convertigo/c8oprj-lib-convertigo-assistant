@@ -246,7 +246,7 @@ test('the go: counts only are kept, never the accounts; the click carries the ac
   assert.equal(goUnavailable.line, 'This message gives the go p1unav: publish revision 9-x of application 4521 now (nocode-form-publish confirm:true).');
 });
 
-test('the lock of the go, drawn as contract 3.7 (not wired): a record of what the user saw, 10 minutes, the server store', () => {
+test('the pass of the go (contract 3.7): what the user saw when clicking, 10 minutes, the server store', () => {
   const publish = { id: 'p3n7d', rev: '45-abc', access: { status: 'computed', key: 'k1f00d' } };
   deq(api.goPass(publish, '4521', 'pm-alice_test.local--d6f9e37a163c7e70', at(6)),
     { user: 'pm-alice_test.local--d6f9e37a163c7e70', formId: '4521', rev: '45-abc', goId: 'p3n7d', at: at(6), accessKey: 'k1f00d' });
@@ -254,8 +254,151 @@ test('the lock of the go, drawn as contract 3.7 (not wired): a record of what th
     { user: 'u', formId: '4521', rev: '9-x', goId: 'p1unav', at: at(6) });
   assert.equal(api.GO_PASS_TTL_MS, 10 * 60 * 1000);
   assert.equal(api.PUBLISH_PASSES_KEY, 'lib_ConvertigoMCP.publishPasses');
-  assert.equal(api.GO_PASS_ENABLED, false);
-  assert.equal(/PUBLISH_PASSES_KEY\)|publishPasses\)/.test(source), false, 'nothing writes the store');
+  assert.equal(api.GO_PASS_ENABLED, undefined, 'no switch left: the go writes its pass');
+});
+
+// The engine side with the server store of the passes, shared by the users of one engine: each host is one session.
+function goBench() {
+  const Packages = fakePackages();
+  const box = { Packages };
+  vm.runInNewContext(source, box);
+  const pm = box.C8O.nocodeProject;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-go-'));
+  const store = new Map();
+  const writes = [];
+  const hostOf = (user, extra = {}) => Object.assign({
+    callerRefusal: () => null, writeRefusal: () => null, now: () => at(6),
+    userDirectory: () => new Packages.java.io.File(path.join(dir, 'users', user)),
+    userKey: () => user,
+    writePublishPass(pass) { if (pass.user !== user) { throw new Error('go_not_saved'); } writes.push(user); store.set(user + '|' + pass.formId, JSON.stringify(pass)); },
+    dropPublishPass(formId) { store.delete(user + '|' + formId); }
+  }, extra);
+  const seed = (host, id = 'p3n7d', rev = '45-abc') => pm.engine(host).update('4521', project => {
+    pm.applyCall(project, { tool: 'nocode-publish-ask', callId: 'ask-' + id, runId: 'run1', answer: { status: 'ok', id, rev, version: '3',
+      current: { version: '2', access: 'authenticated' }, access: { status: 'computed', key: 'k1f00d', losingCount: 0, reach: { users: 2, groups: 0 } },
+      validation: { errorCount: 0, warningCount: 0 } } }, at(5));
+  });
+  const done = () => fs.rmSync(dir, { recursive: true, force: true });
+  return { pm, Packages, store, writes, hostOf, seed, done };
+}
+
+test('the click on Publish vN writes the pass of the session user before its message; a second click writes none', () => {
+  const b = goBench();
+  const alice = b.hostOf('pm-alice_test.local--d6f9e37a163c7e70');
+  b.seed(alice);
+  const go = b.pm.handleAction(alice, { formId: '4521', action: 'go', publishId: 'p3n7d', text: 'Publie la v3.' });
+  assert.equal(go.ok, true, JSON.stringify(go.error));
+  assert.equal(go.message, 'Publie la v3.');
+  deq(JSON.parse(b.store.get('pm-alice_test.local--d6f9e37a163c7e70|4521')),
+    { user: 'pm-alice_test.local--d6f9e37a163c7e70', formId: '4521', rev: '45-abc', goId: 'p3n7d', at: at(6), accessKey: 'k1f00d' });
+  // the list never keeps it
+  const file = fs.readFileSync(path.join(alice.userDirectory().getPath(), 'apps', '4521', 'project.json'), 'utf8');
+  assert.equal(/k1f00d"?,?\s*"?goId|publishPasses|"pass"/.test(file), false);
+  const again = b.pm.handleAction(alice, { formId: '4521', action: 'go', publishId: 'p3n7d', text: 'Publie la v3.' });
+  assert.equal(again.ok, false);
+  assert.equal(again.error.code, 'stale_card');
+  assert.deepEqual(b.writes, ['pm-alice_test.local--d6f9e37a163c7e70'], 'one pass for one click');
+  b.done();
+});
+
+test('not now takes the pending pass away; another user neither inherits a pass nor takes one away', () => {
+  const b = goBench();
+  const alice = b.hostOf('alice');
+  const bob = b.hostOf('bob');
+  b.seed(alice);
+  assert.equal(b.pm.handleAction(alice, { formId: '4521', action: 'go', publishId: 'p3n7d', text: 'Publie.' }).ok, true);
+  // bob, co-author of the same application: his own list, his own key; his not now leaves alice's pass
+  b.seed(bob, 'p9bob1');
+  assert.equal(b.pm.handleAction(bob, { formId: '4521', action: 'not_now', publishId: 'p9bob1' }).ok, true);
+  assert.equal(b.store.has('alice|4521'), true, 'alice keeps her pass');
+  assert.equal(b.store.has('bob|4521'), false, 'bob never had one');
+  // a pass written for another user than the session's is refused, and the card stays as it was
+  const intruder = b.hostOf('bob', { userKey: () => 'alice' });
+  b.seed(bob, 'p9bob2');
+  const stolen = b.pm.handleAction(intruder, { formId: '4521', action: 'go', publishId: 'p9bob2', text: 'Publie.' });
+  assert.equal(stolen.ok, false);
+  assert.equal(b.pm.handleState(bob, { formId: '4521' }).project.open.publish.id, 'p9bob2', 'still to answer');
+  // alice is asked again (a new card) and says not now: her pass goes
+  b.seed(alice, 'p4new2', '46-def');
+  assert.equal(b.pm.handleAction(alice, { formId: '4521', action: 'not_now', publishId: 'p4new2' }).ok, true);
+  assert.equal(b.store.has('alice|4521'), false);
+  b.done();
+});
+
+test('a pass that cannot be written leaves the card to answer; a list that cannot be saved takes its pass away', () => {
+  const b = goBench();
+  const broken = b.hostOf('alice', { writePublishPass() { throw new Error('go_not_saved: no server store'); } });
+  b.seed(broken);
+  const go = b.pm.handleAction(broken, { formId: '4521', action: 'go', publishId: 'p3n7d', text: 'Publie.' });
+  assert.equal(go.ok, false);
+  const view = b.pm.handleState(broken, { formId: '4521' }).project;
+  assert.equal(view.open.publish.id, 'p3n7d', 'the card is still to answer');
+  assert.equal(view.undelivered.length, 0, 'no message waits');
+  // the pass is written, then the list fails to save: the pass goes again, nothing can publish without a saved go
+  const alice = b.hostOf('alice');
+  const move = b.Packages.java.nio.file.Files.move;
+  b.Packages.java.nio.file.Files.move = () => { throw new Error('disk full'); };
+  const lost = b.pm.handleAction(alice, { formId: '4521', action: 'go', publishId: 'p3n7d', text: 'Publie.' });
+  b.Packages.java.nio.file.Files.move = move;
+  assert.equal(lost.ok, false);
+  assert.equal(b.store.has('alice|4521'), false);
+  b.done();
+});
+
+// The four refusals of the lock, as the MCP answers them: nothing published, the reason, the up-to-date card.
+const freshCard = id => ({ status: 'ok', id, rev: '47-new', version: '3', current: { version: '2', access: 'authenticated' },
+  access: { status: 'computed', key: 'k2beef', losingCount: 1, losing: [{ who: 'pm-bob', kind: 'user', roles: ['edit'] }], reach: { users: 1, groups: 0 } },
+  validation: { errorCount: 0, warningCount: 0 } });
+function goGiven() {
+  const project = api.empty('4521', T0);
+  api.applyCall(project, { tool: 'nocode-publish-ask', callId: 'ask', runId: 'run1', answer: { status: 'ok', id: 'p3n7d', rev: '45-abc', version: '3',
+    access: { status: 'computed', key: 'k1f00d', losingCount: 0 } } }, at(1));
+  assert.equal(api.click(project, { action: 'go', publishId: 'p3n7d', text: 'Publie.' }, at(2)).ok, true);
+  return project;
+}
+
+for (const [label, error, reason] of [
+  ['the draft changed since the go', { code: 'go_required', reason: 'draft_changed', message: 'go_required: ...' }, 'draft_changed'],
+  ['the go expired (10 minutes)', { code: 'go_required', reason: 'expired', message: 'go_required: ...' }, 'expired'],
+  ['the access moved', { code: 'access_moved', message: 'access_moved: ...' }, undefined],
+  ['the agent published without a card', { code: 'go_required', reason: 'no_pass', message: 'go_required: ...' }, 'no_pass']
+]) {
+  test('refused publication, ' + label + ': the go card never stays at Go given, an up-to-date card says why', () => {
+    const project = goGiven();
+    const applied = api.applyCall(project, { tool: 'mcp_Convertigo.nocode_form_publish', callId: 'pub', runId: 'run2', conversationId: 'conv1',
+      answer: JSON.stringify({ status: 'refused', published: false, error, id: '4521', card: freshCard('p5f2a9'), next: 'Ask the user.' }) }, at(3));
+    assert.equal(applied.applied, true);
+    assert.equal(applied.card, 'p5f2a9');
+    const view = api.view(project);
+    const notice = reason ? { code: error.code, reason } : { code: error.code };
+    deq(view.open.publish.notice, notice, 'the new card says why');
+    assert.equal(view.open.publish.id, 'p5f2a9');
+    assert.equal(view.open.publish.rev, '47-new');
+    assert.equal(view.open.publish.runId, 'run2', 'under the answer of the turn that tried');
+    const folded = view.folded.filter(f => f.id === 'p3n7d');
+    deq(folded.map(f => ({ kind: f.kind, refusal: f.refusal, newer: f.newer })), [{ kind: 'refused', refusal: notice, newer: true }]);
+    assert.equal(view.folded.some(f => f.kind === 'go'), false, 'no Go given left');
+    assert.equal(view.journal.some(e => e.kind === 'published'), false, 'nothing published');
+    assert.notEqual(project.online && project.online.version, '3', 'v3 is not online');
+  });
+}
+
+test('a refusal without a card still folds the go in "nothing left" with its reason; a running publication or another tool changes nothing', () => {
+  const project = goGiven();
+  api.applyCall(project, { tool: 'nocode-form-publish', callId: 'run', runId: 'run2', answer: { status: 'running', publishId: 'j1', next: 'Wait.' } }, at(3));
+  assert.equal(api.view(project).folded[0].kind, 'go', 'still running: the go stays');
+  api.applyCall(project, { tool: 'nocode-form-publish', callId: 'pub', runId: 'run2', answer: { status: 'refused', published: false,
+    error: { code: 'access_moved', message: 'access_moved: ...' }, id: '4521' } }, at(4));
+  const view = api.view(project);
+  deq(view.folded.map(f => ({ kind: f.kind, refusal: f.refusal, newer: f.newer })), [{ kind: 'refused', refusal: { code: 'access_moved' }, newer: false }]);
+  assert.equal(view.open.publish, null, 'no card to click: the line says why');
+  // an unknown go_required reason is read as no go; a conflict as a draft that changed
+  deq(api.cleanRefusal({ code: 'go_required', reason: 'whatever' }), { code: 'go_required', reason: 'no_pass' });
+  deq(api.cleanRefusal({ code: 'conflict' }), { code: 'conflict', reason: 'draft_changed' });
+  assert.equal(api.publishRefusal({ status: 'ok', published: true }), null);
+  assert.equal(api.publishRefusal({ status: 'refused', published: false }), null, 'no error: not a refusal it can say');
+  // a refused decision tool is still a failed call
+  assert.equal(api.applyCall(project, { tool: 'nocode-decision-ask', callId: 'd', answer: { status: 'refused', error: { code: 'x' } } }, at(5)).applied, false);
 });
 
 test('not now is told to the next turn; the publication marks done requests online and keeps its counts', () => {
@@ -467,8 +610,10 @@ test('the values of a sequence arrive as Java strings (objects): a click still f
   vm.runInNewContext(source, box);
   const pm = box.C8O.nocodeProject;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-'));
+  const passes = new Map();
   const host = { callerRefusal: () => null, writeRefusal: () => null, now: () => T0,
-    userDirectory: () => new Packages.java.io.File(path.join(dir, 'u')) };
+    userDirectory: () => new Packages.java.io.File(path.join(dir, 'u')), userKey: () => 'u',
+    writePublishPass: pass => passes.set(pass.user + '|' + pass.formId, JSON.stringify(pass)), dropPublishPass: id => passes.delete('u|' + id) };
   // what Rhino gives a sequence variable: an object, never === a primitive
   const javaString = value => vm.runInContext('new String(v)', Object.assign(box, { v: value }));
   assert.notEqual(javaString('d4m1q'), 'd4m1q');
@@ -490,6 +635,9 @@ test('the values of a sequence arrive as Java strings (objects): a click still f
   assert.equal(validate.message, 'C’est validé.');
   const go = pm.handleAction(host, { formId: javaString('4521'), action: javaString('go'), publishId: javaString('p3n7d'), text: javaString('Publie la v1.') });
   assert.equal(go.ok, true, JSON.stringify(go.error));
+  const pass = JSON.parse(passes.get('u|4521'));
+  assert.equal(typeof pass.formId, 'string');
+  deq({ formId: pass.formId, goId: pass.goId, rev: pass.rev }, { formId: '4521', goId: 'p3n7d', rev: '1-a' }, 'plain strings in the pass');
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

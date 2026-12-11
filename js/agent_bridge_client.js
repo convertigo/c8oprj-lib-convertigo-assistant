@@ -7726,7 +7726,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return C8O.nocodeProject;
   }
 
-  // The answer of a tool in an event ({status: ok or error, ...}), wherever the runtime puts it, or null. An answer cut
+  // The answer of a tool in an event ({status: ok, error or refused, ...}), wherever the runtime puts it, or null. An answer cut
   // at 1,800 characters (Claude Code) is read up to its "next", which the MCP writes last.
   function projectAnswer(value, depth) {
     if (depth > 8 || value == null) {
@@ -7752,7 +7752,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     if (typeof value !== "object") {
       return null;
     }
-    if (!Array.isArray(value) && (value.status === "ok" || value.status === "error")) {
+    if (!Array.isArray(value) && (value.status === "ok" || value.status === "error" || value.status === "refused")) {
       return value;
     }
     var nested = Array.isArray(value) ? value : [value.structuredContent, value.structured_content, value.structured, value.result,
@@ -7793,7 +7793,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     }
     var answer = projectAnswer(data.result, 0) || projectAnswer(data.item && data.item.result, 0) || projectAnswer(data.update, 0) ||
       projectAnswer(data.detail, 0) || projectAnswer(preview, 0);
-    if (!answer || answer.status !== "ok") {
+    var kind = pm.toolKind(tool);
+    // a publication refused (the lock of the go: go_required, access_moved...) is read too: its go card must not stay at
+    // "Go given", and the card it answers with is posted at once
+    if (!answer || (answer.status !== "ok" && !(kind === "published" && pm.publishRefusal(answer)))) {
       return;
     }
     var runid = String(state.runid || "");
@@ -7803,16 +7806,21 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         return;
       }
     }
-    turn.calls = turn.calls.concat([{ kind: pm.toolKind(tool), callId: callId, answer: answer }]).slice(-8);
+    turn.calls = turn.calls.concat([{ kind: kind, callId: callId, answer: answer }]).slice(-8);
     state.projectCalls = turn;
     var formId = projectFormId(state);
     if (!formId.length) {
       return;
     }
     try {
-      pm.engine(C8O.assistantAgentBridge.noCodeProjectHost()).update(formId, function (project) {
-        pm.applyCall(project, { tool: tool, callId: callId, runId: runid, conversationId: trim(state.threadid), answer: answer });
+      var host = C8O.assistantAgentBridge.noCodeProjectHost();
+      var applied = pm.engine(host).update(formId, function (project) {
+        return pm.applyCall(project, { tool: tool, callId: callId, runId: runid, conversationId: trim(state.threadid), answer: answer });
       });
+      // a new go card takes away the pass of an earlier go (contract 3.7)
+      if (applied && applied.applied && (applied.kind === "publish" || trim(applied.card).length)) {
+        host.dropPublishPass(formId);
+      }
     } catch (listNotSaved) {
       try { log.warn("(lib_ConvertigoAssistant) the list of requests was not saved: " + listNotSaved); } catch (_noLog) {}
     }
@@ -15366,9 +15374,49 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         }
         return false;
       },
+      userKey: userKey,
+      // the pass of the go (contract 3.7): one per user and application, a JSON text in the server store the MCP reads
+      writePublishPass: function (pass) {
+        var key = userKey();
+        if (!key.length || !pass || String(pass.user) !== key || !/^[0-9]{1,20}$/.test(String(pass.formId))) {
+          throw new Error("go_not_saved: no pass for this user");
+        }
+        var store = publishPassStore(true);
+        if (store === null) {
+          throw new Error("go_not_saved: no server store");
+        }
+        store.put(key + "|" + String(pass.formId), JSON.stringify(pass));
+      },
+      dropPublishPass: function (formId) {
+        var key = userKey();
+        var store = publishPassStore(false);
+        if (key.length && store !== null && /^[0-9]{1,20}$/.test(String(formId))) {
+          store.remove(key + "|" + String(formId));
+        }
+      },
       now: function () {
         return Date.now();
       }
     };
   };
+
+  // The server store of the passes of the go, shared with the Convertigo MCP (lib_ConvertigoMCP.publishPasses), made
+  // by the first go: in memory only.
+  function publishPassStore(create) {
+    var storage = sharedStorage();
+    if (storage === null || !storage.get) {
+      return null;
+    }
+    var name = projectModule().PUBLISH_PASSES_KEY;
+    var store = storage.get(name);
+    if ((store === null || typeof store === "undefined" || typeof store.put !== "function") && create) {
+      store = new java.util.concurrent.ConcurrentHashMap();
+      if (storage.set) {
+        storage.set(name, store);
+      } else {
+        storage.put(name, store);
+      }
+    }
+    return store === null || typeof store === "undefined" || typeof store.put !== "function" ? null : store;
+  }
 }());
