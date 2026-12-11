@@ -10827,13 +10827,18 @@ scriptContent:
                 ];
                 return groups.filter((g: any) => g.items && g.items.length);
             }
+            public pmPageText(name: any) {
+                // a page named "Page 1" is said as is, never "Page Page 1"
+                var page = String(name || "").trim();
+                return /^(page|pagina|página)\b/i.test(page) ? page : this.pmText("page", { p: page });
+            }
             public pmItemLine(item: any) {
                 var parts: string[] = [];
                 if (item.putOff === true || item.putOff === "true") { parts.push(this.pmText("putOff")); }
                 else if (item.question && item.status === "to_decide") { parts.push(String(item.question)); }
                 else if (item.note) { parts.push(String(item.note)); }
                 if (item.afterTitle) { parts.push(this.pmText("after", { t: item.afterTitle })); }
-                else if (item.page && !item.note && !(item.question && item.status === "to_decide")) { parts.push(this.pmText("page", { p: item.page })); }
+                else if (item.page && !item.note && !(item.question && item.status === "to_decide")) { parts.push(this.pmPageText(item.page)); }
                 if (item.attachment && (item.attachment.available === false || item.attachment.available === "false")) { parts.push(this.pmText("attachmentGone")); }
                 return parts.join(" · ");
             }
@@ -10904,7 +10909,7 @@ scriptContent:
                 var parts: string[] = [];
                 if (entry.kind === "changed" && entry.from) { parts.push(this.pmText("changedFrom", { f: entry.from })); }
                 if (entry.request) { parts.push(String(entry.request)); }
-                else if (entry.page) { parts.push(this.pmText("page", { p: entry.page })); }
+                else if (entry.page) { parts.push(this.pmPageText(entry.page)); }
                 return parts.join(" · ");
             }
             public pmToggle(open?: boolean) {
@@ -32772,7 +32777,7 @@ title: Tigo
           .tigo-pm { box-sizing: border-box; grid-column: 1 / -1; position: relative; width: 100%; --pm-warn: #b45309; --pm-blue: #2563eb; --pm-green: #15803d; --pm-red: #b42318; --pm-line: var(--modern-border, rgba(127, 127, 127, 0.28)); --pm-muted: var(--modern-muted, #64748b); --pm-surface: var(--modern-surface, var(--ion-background-color, #ffffff)); --pm-accent: var(--ion-color-primary, #0e7490); }
           ion-header:has(.tigo-pm.is-open) { z-index: 120; }
           .tigo-pm-strip { align-items: center; background: color-mix(in srgb, var(--pm-surface) 92%, var(--pm-accent) 8%); border: 0; border-bottom: 1px solid var(--pm-line); color: inherit; cursor: pointer; display: flex; font: inherit; font-size: 13px; gap: 8px; height: 40px; padding: 0 12px 0 16px; text-align: left; width: 100%; }
-          .tigo-pm.is-open .tigo-pm-strip { background: color-mix(in srgb, var(--pm-surface) 84%, var(--pm-accent) 16%); }
+          .tigo-pm.is-open .tigo-pm-strip { background: color-mix(in srgb, var(--pm-surface) 84%, var(--pm-accent) 16%); position: relative; z-index: 32; }
           .tigo-pm-strip:focus-visible { outline: 2px solid var(--pm-accent); outline-offset: -2px; }
           .tigo-pm-strip-label { flex: 0 0 auto; font-weight: 700; }
           .tigo-pm-strip-icon { display: none; flex: 0 0 auto; font-size: 16px; }

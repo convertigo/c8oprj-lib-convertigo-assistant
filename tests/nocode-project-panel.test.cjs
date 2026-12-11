@@ -11,7 +11,7 @@ const ts = require(path.join(root, '_private/ionic/node_modules/typescript'));
 const { read, pageClass } = require('./helpers/assistant-source.cjs');
 
 const plain = value => JSON.parse(JSON.stringify(value));
-const PM = ['pmActive', 'pmFormId', 'pmView', 'pmLoad', 'pmShape', 'pmText', 'pmLanguage', 'pmAppName', 'pmTitle', 'pmOnlineVersion',
+const PM = ['pmActive', 'pmFormId', 'pmView', 'pmLoad', 'pmShape', 'pmText', 'pmLanguage', 'pmAppName', 'pmTitle', 'pmOnlineVersion', 'pmPageText',
   'pmStrip', 'pmGroups', 'pmItemLine', 'pmPublication', 'pmPrepare', 'pmWhen', 'pmEntryTitle', 'pmEntryAnswer', 'pmEntryDetail',
   'pmToggle', 'pmToggleMenu', 'pmShowJournal', 'pmOpen', 'pmAskClear', 'pmCancelClear', 'pmClear',
   'pmCardsFor', 'pmFoldedFor', 'pmFoldedText', 'pmTime', 'pmRequestTitle', 'pmFrameSrc', 'pmAccessView', 'pmGoView', 'pmCardInput', 'pmOpenInput', 'pmAct'];
@@ -116,6 +116,8 @@ test('the list: groups in order, the lines under the titles, the publication box
     ['waiting', 'Vous attendent', 2], ['progress', 'En cours', 1], ['notstarted', 'Pas commenc\u00e9es', 1], ['done', 'Faites depuis la v2', 3]]);
   assert.equal(p.pmItemLine(pm.groups.waiting[0]), 'Liste fixe ou texte libre ?', 'the question, without its page');
   assert.equal(p.pmItemLine(pm.groups.waiting[1]), 'Page Validation');
+  assert.equal(p.pmItemLine({ status: 'in_progress', page: 'Page 1' }), 'Page 1', 'never "Page Page 1" (bench 11/12)');
+  assert.equal(p.pmEntryDetail({ kind: 'validated', page: 'Page 1' }), 'Page 1');
   assert.equal(p.pmItemLine(pm.groups.inProgress[0]), 'Essai dans l\u2019aper\u00e7u. \u00b7 capture supprim\u00e9e avec sa conversation');
   assert.equal(p.pmItemLine(pm.groups.notStarted[0]), 'Apr\u00e8s \u00ab Afficher le solde de cong\u00e9s \u00bb');
   assert.equal(p.pmItemLine({ status: 'to_decide', putOff: 'true', question: 'Q ?' }), 'D\u00e9cision remise \u00e0 plus tard');
