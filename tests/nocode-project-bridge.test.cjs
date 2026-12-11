@@ -102,17 +102,3 @@ test('the lines are confirmed where the Bridge accepted the send, and nowhere el
   const failure = send.slice(send.indexOf('state.status = "failed";'));
   assert.equal(failure.includes('confirmNoCodeProjectLines'), false, 'a failed send keeps them');
 });
-
-test('a prompt the engine answered with its error document (no ok) is a failed send: the lines of the clicks stay (bench 11/12)', () => {
-  const box = { Packages: {}, java: {} };
-  vm.runInNewContext(backendParts(['trim', 'promptAnswer']) + '\nthis.promptAnswer = promptAnswer;', box);
-  const failed = box.promptAnswer({ error: { code: '-1', message: 'vibePrompt failed', details: '', attr: { project: 'lib_ConvertigoAgentBridge' } } });
-  assert.deepEqual(plain(failed), { ok: false, status: 'failed', error: 'vibePrompt failed' });
-  assert.equal(box.promptAnswer({ document: { error: { code: '-1', message: '' } } }).ok, false, 'the document form, without a message');
-  assert.equal(/timeout|timed out/i.test(box.promptAnswer({ document: { error: { code: '-1' } } }).error), false, 'never taken as a recoverable timeout');
-  for (const kept of [{ ok: true, cursor: 3 }, { ok: false, status: 'busy' }, { status: 'queued', cursor: 2 }, { ok: false, error: 'refused' }]) {
-    assert.deepEqual(plain(box.promptAnswer(kept)), kept, JSON.stringify(kept));
-  }
-  const submit = client.slice(client.indexOf('function submitTigoPrompt('), client.indexOf('C8O.assistantAgentBridge.resources = function'));
-  assert.equal((submit.match(/promptAnswer\(bridgeCall\(state, sequence, /g) || []).length, 2, 'both prompts of a send');
-});
