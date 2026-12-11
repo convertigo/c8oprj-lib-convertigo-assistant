@@ -49,12 +49,14 @@ test('no suggestion of the app outside No Code, without a form, or for a form th
   assert.deepEqual(plain(statePage({ form, selected: 'f2' }).getNoCodeStateSuggestions()), [], 'the catalog of another form');
 });
 
-test('an empty application: describe it, and publish it, each with why', () => {
+// test-nocode 11/12: "Publier l’application" was offered on an application with nothing in it.
+test('an empty application: describe it, with why; its publication is not offered before it holds something', () => {
   const list = plain(statePage({ form: { id: 'f1', name: 'Suivi des migrations', elementCount: '0', tableCount: '0', publication: { status: 'never', version: '' } } }).getNoCodeStateSuggestions());
   assert.deepEqual(list, [
-    { label: 'Décrire ce que l’application doit faire', question: 'Construis l’application « Suivi des migrations » : ', why: 'L’application est encore vide', icon: 'create-outline', target: 'describe' },
-    { label: 'Publier l’application', question: 'Valide l’application « Suivi des migrations » puis publie-la, et dis-moi qui pourra l’ouvrir.', why: 'Jamais publiée', icon: 'globe-outline', target: 'publish' }
+    { label: 'Décrire ce que l’application doit faire', question: 'Construis l’application « Suivi des migrations » : ', why: 'L’application est encore vide', icon: 'create-outline', target: 'describe' }
   ]);
+  const unknown = plain(statePage({ form: { id: 'f1', name: 'Suivi des migrations', publication: { status: 'never' } } }).getNoCodeStateSuggestions());
+  assert.deepEqual(unknown.map((s) => s.target), ['publish', 'validate'], 'a count the catalog did not give does not hide the publication');
 });
 
 test('fields without a table, never published: the database, the publication and a check, three at most', () => {

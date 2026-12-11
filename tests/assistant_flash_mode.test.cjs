@@ -106,7 +106,7 @@ test('a data application is summed up with its tables and its base', () => {
     base: { id: 2180, name: 'Prêts de matériel' }, tables: [{ id: 5721, name: 'Prêts', created: true }], usage: {} }] });
   const out = s.run();
   assert.equal(out.route, 'app');
-  assert.equal(s.transcript[1].content, '⚡ Flash a créé l’application « Prêts » en 16 s : 5 pages, 1 table dans la base no-code « Prêts de matériel ». Il est ouvert dans l’éditeur.');
+  assert.equal(s.transcript[1].content, '⚡ Flash a créé l’application « Prêts » en 16 s : 5 pages, 1 table dans la base no-code « Prêts de matériel ». Elle est ouverte dans l’éditeur.');
   assert.match(s.saved[0].flashNote, /data application "Prêts" \(id app-7, 5 pages, 1 tables in the no-code database "Prêts de matériel"\)/);
   assert.match(s.saved[0].flashNote, /Its data is in the no-code database "Prêts de matériel" \(id 2180\), in Prêts \(table id 5721, new\); use these ids for its data, with no catalog search and no read of the empty tables before adding rows\./);
   assert.match(s.saved[0].flashNote, /Its outline \(tables, the data, inputs and buttons of each page\) is in the turn context: start from it, read with nocode-form-get only the parts you need/);
@@ -167,6 +167,12 @@ test('the summary follows the language of the conversation', () => {
   assert.equal(s.context.flashSummaryText(answer, 'es'), '⚡ Flash creó el formulario «Survey» en 1 s: 2 páginas, 1 campo. Está abierto en el editor.');
   assert.equal(s.context.flashSummaryText(answer, 'it'), '⚡ Flash ha creato il modulo «Survey» in 1 s: 2 pagine, 1 campo. È aperto nell’editor.');
   assert.equal(s.context.flashSummaryText(answer, 'de'), s.context.flashSummaryText(answer, 'fr'));
+  // test-nocode 11/12: "Il est ouvert" was said of an application
+  const app = { route: 'app', formName: 'Visites', formId: 'f', pages: 2, fields: 0, tables: 1, base: '', durationMs: 900, model: '', modelLabel: '' };
+  assert.equal(s.context.flashSummaryText(app, 'fr'), '⚡ Flash a créé l’application « Visites » en 1 s : 2 pages, 1 table. Elle est ouverte dans l’éditeur.');
+  assert.equal(s.context.flashSummaryText(app, 'es'), '⚡ Flash creó la aplicación «Visites» en 1 s: 2 páginas, 1 tabla. Está abierta en el editor.');
+  assert.equal(s.context.flashSummaryText(app, 'it'), '⚡ Flash ha creato l’applicazione «Visites» in 1 s: 2 pagine, 1 tabella. È aperta nell’editor.');
+  assert.equal(s.context.flashSummaryText(app, 'en'), '⚡ Flash created the application "Visites" in 1 s: 2 pages, 1 table. It is open in the editor.');
 });
 
 test('on a server with one gateway key per user, the user\'s key goes with the call, and nothing runs without it', () => {
