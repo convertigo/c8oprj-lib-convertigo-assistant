@@ -20,7 +20,7 @@ const assigned = {};
 assert.ok(assigned.sendMessage && assigned.queueMessage);
 
 const QUEUE_PARTS = ['conversationQueueFile', 'queuedMessageItem', 'readQueuedMessages', 'writeQueuedMessages', 'publicQueuedMessages',
-  'lockConversationQueue', 'claimQueuedMessages', 'restoreQueuedMessages', 'queueResponse', 'runningTurnOf', 'turnRunningResponse'];
+  'lockConversationQueue', 'claimQueuedMessages', 'restoreQueuedMessages', 'queueResponse', 'runningTurnOf', 'turnRunningResponse', 'acceptedBridgeAnswer'];
 const QUEUE_CONSTANTS = ['QUEUED_MESSAGES_MAX', 'QUEUED_MESSAGE_TEXT_MAX', 'QUEUE_LOCK_WAIT_MS'];
 
 // queue.json and its temporary file in memory, with the java.io.File / Files calls the queue makes
