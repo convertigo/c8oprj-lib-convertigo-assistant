@@ -2,6 +2,8 @@
 // conversation Flash records (those are in assistant_flash_mode.test.cjs and assistant_prewarm.test.cjs):
 // - D3: on an application Flash created, the suggestion of its state said "La table « 7143 » est vide": a table bound by
 //   its id has no name in the form, the Baserow catalog read by the same call has it.
+// - D5: "Autoriser l'aperçu" clicked in a browser that cannot share its tab ended as a refusal of the user, in the card and
+//   in what the agent heard: the page answers "declined" for every failure of the share, the panel tells the two apart.
 // node --test tests/assistant_live_1211.test.cjs
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -77,4 +79,94 @@ test('an empty table without a name is offered sample data without showing its i
   const named = sample(statePage({ form: { ...form, tables: [{ id: '7143', name: 'Prêts', rows: 0 }] } }).getNoCodeStateSuggestions());
   assert.deepEqual([named.label, named.why, named.question], ['Ajouter des données d’exemple', 'La table « Prêts » est vide',
     'Ajoute quelques lignes d’exemple réalistes dans la table « Prêts » de l’application « Prêts ».']);
+});
+
+// ---- D5: the browser could not share the tab, which is not a refusal of the user --------------------------------------------
+
+const PREVIEW = ['forwardAgentHostRequests', 'onPreviewCaptureResult', 'sendPreviewCaptureResult', 'offerPreviewShare', 'onPreviewShareCta', 'previewShareUnavailable',
+  'previewTurnCard', 'previewCardWaits', 'previewSharedText', 'agentPreviewText', 'feedbackCard', 'normalizeAgentHostContextValue'];
+
+function previewPanel({ language = 'fr' } = {}) {
+  const sandbox = {};
+  const view = subject(PREVIEW, sandbox);
+  const clock = { now: 1765450000000 };
+  sandbox.clock = clock;
+  vm.runInContext('Date.now = function () { return clock.now; };', sandbox);
+  const posted = [], calls = [];
+  view.agentUiLanguage = () => language;
+  view.local = { Messages: [{ type: 'assistant', writing: true }], Conversation: 'agent-1', RunID: 'run-1' };
+  view.agentHostContext = { capabilities: ['preview-capture'] };
+  view.tick = () => {};
+  view.scrollChatBottom = () => {};
+  view.isEmbeddedInC8Oforms = () => true;
+  view.postAgentHostMessage = (message) => { posted.push(plain(message)); return true; };
+  view.getAgentContextUserId = () => 'testuser';
+  view.c8o = { callJsonObject: (name, params) => { calls.push(plain(params)); return { async: () => Promise.resolve({}) }; } };
+  const ask = (...ids) => {
+    view.forwardAgentHostRequests(ids.map((id) => ({ requestId: id, kind: 'preview-capture', formId: 'f1', formName: 'Prêts', page: '1', device: 'mobile' })), 'agent-1');
+    ids.forEach((id) => view.onPreviewCaptureResult({ requestId: id, status: 'waiting_sharing', mode: 'tab' }));
+    return view.local.Messages.find((m) => m.variant === 'preview');
+  };
+  const failed = () => calls.filter((c) => c.status === 'failed').map((c) => [c.requestId, c.reason]);
+  return { view, clock, posted, calls, ask, failed };
+}
+
+test('"Allow" then a refusal of the page at once: the browser could not share the tab, the card and the agent hear that', () => {
+  const p = previewPanel();
+  const card = p.ask('cap-1', 'cap-2');
+  p.clock.now += 4000; // the user reads the card
+  p.view.onPreviewShareCta(card, { id: 'allow' });
+  assert.equal(p.posted.at(-1).type, 'ConvertigoAssistant.preview-share.start');
+  p.clock.now += 40; // getDisplayMedia rejected without any prompt
+  p.view.onPreviewCaptureResult({ requestId: 'cap-1', status: 'failed', reason: 'declined' });
+  p.view.onPreviewCaptureResult({ requestId: 'cap-2', status: 'failed', reason: 'declined' });
+  assert.deepEqual(p.failed(), [['cap-1', 'sharing_unavailable'], ['cap-2', 'sharing_unavailable']]);
+  assert.equal(card.message, 'Ce navigateur n’a pas pu partager cet onglet : Tigo continue sans voir l’aperçu.');
+  assert.equal(card.folded, true);
+  for (const [language, text] of [['en', 'This browser could not share this tab: Tigo goes on without seeing the preview.'],
+    ['it', 'Questo browser non ha potuto condividere questa scheda: Tigo continua senza vedere l’anteprima.'],
+    ['es', 'Este navegador no ha podido compartir esta pestaña: Tigo continúa sin ver la vista previa.']]) {
+    assert.equal(previewPanel({ language }).view.agentPreviewText('unavailable'), text);
+  }
+});
+
+test('a refusal stays a refusal: the share prompt of the browser cancelled, "Not now" on the card, a page that draws the preview', () => {
+  const cancelled = previewPanel();
+  let card = cancelled.ask('cap-1');
+  cancelled.view.onPreviewShareCta(card, { id: 'allow' });
+  cancelled.clock.now += 2600; // the user looked at the prompt of the browser, then cancelled it
+  cancelled.view.onPreviewCaptureResult({ requestId: 'cap-1', status: 'failed', reason: 'declined' });
+  assert.deepEqual(cancelled.failed(), [['cap-1', 'declined']]);
+  assert.equal(card.message, 'D’accord, Tigo continue sans voir l’aperçu.');
+
+  const notNow = previewPanel();
+  card = notNow.ask('cap-1');
+  notNow.view.onPreviewShareCta(card, { id: 'decline' });
+  assert.deepEqual(notNow.failed(), [['cap-1', 'declined']]);
+  assert.equal(card.message, 'D’accord, Tigo continue sans voir l’aperçu.');
+
+  // a page that never asked the user anything (no card) and answers declined: nothing says the browser failed
+  const bare = previewPanel();
+  bare.view.forwardAgentHostRequests([{ requestId: 'cap-9', kind: 'preview-capture', formId: 'f1', formName: 'Prêts', page: '1', device: 'mobile' }], 'agent-1');
+  bare.view.onPreviewCaptureResult({ requestId: 'cap-9', status: 'failed', reason: 'declined' });
+  assert.deepEqual(bare.failed(), [['cap-9', 'declined']]);
+
+  // a failure of the capture itself right after the click keeps its reason
+  const broken = previewPanel();
+  card = broken.ask('cap-1');
+  broken.view.onPreviewShareCta(card, { id: 'allow' });
+  broken.view.onPreviewCaptureResult({ requestId: 'cap-1', status: 'failed', reason: 'render_timeout' });
+  assert.deepEqual(broken.failed(), [['cap-1', 'render_timeout']]);
+  assert.equal(card.message, 'L’aperçu n’a pas pu être capturé : Tigo continue sans le voir.');
+});
+
+test('a page that says itself that the tab cannot be shared is believed, and the server passes the reason to the MCP', () => {
+  const p = previewPanel();
+  const card = p.ask('cap-1');
+  p.view.onPreviewShareCta(card, { id: 'allow' });
+  p.clock.now += 5000;
+  p.view.onPreviewCaptureResult({ requestId: 'cap-1', status: 'failed', reason: 'sharing_unavailable' });
+  assert.deepEqual(p.failed(), [['cap-1', 'sharing_unavailable']]);
+  assert.equal(card.message, 'Ce navigateur n’a pas pu partager cet onglet : Tigo continue sans voir l’aperçu.');
+  assert.match(read('js/agent_host_requests.js'), /var REASONS = \{ sharing_off: true, declined: true, sharing_unavailable: true, /);
 });
