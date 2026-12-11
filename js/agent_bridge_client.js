@@ -10575,8 +10575,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     });
     markSuccessfulNoCodeFormMutation(state, event, data, type);
     rememberNextSteps(state, event, data, type, preview);
-    rememberProjectCalls(state, event, data, type, preview);
     markNoCodeTurnWrite(state, event, data, type);
+    rememberProjectCalls(state, event, data, type, preview);
     state.lastStatusText = label;
   }
 
@@ -12469,13 +12469,13 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     }
     options = withCallerUserId(options);
     options = withNoCodeServerSettings(options);
-    declareNoCodeProjectMode(options, normalizeThreadId(options.threadid));
     return timedCall("conversation", function () {
       return createConversationSteps(options);
     });
   };
 
   function createConversationSteps(options) {
+    declareNoCodeProjectMode(options, normalizeThreadId(options.threadid));
     var workspaceRoot = resolveWorkspaceRoot(options);
     var userKey = normalizeUserKey(options.userId);
     var provider = trim(options.provider).length ? normalizeProvider(options.provider) : "all";
@@ -13368,8 +13368,22 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     }
   }
 
+  // A Bridge sequence that failed in the engine answers the engine's error document ({error: {...}} or
+  // {document: {error: {...}}}), without ok. A prompt that answers so was not accepted: the send fails, the lines of the
+  // clicks stay for the next message (bench 11/12: it was taken as accepted, the line of a go was lost and the cursor
+  // went back to the start of the session).
+  function promptAnswer(result) {
+    if (result && typeof result === "object" && result.ok !== true && result.ok !== false) {
+      var error = result.document && typeof result.document === "object" ? result.document.error : result.error;
+      if (error && typeof error === "object") {
+        return { ok: false, status: "failed", error: trim(error.message || error.details || error.code) || "the prompt failed in the engine" };
+      }
+    }
+    return result;
+  }
+
   function submitTigoPrompt(state, sequence, payload) {
-    if (!C8O.tigoResources || agentSlashCommandName(state, payload.prompt).length) { return bridgeCall(state, sequence, payload, 70000); }
+    if (!C8O.tigoResources || agentSlashCommandName(state, payload.prompt).length) { return promptAnswer(bridgeCall(state, sequence, payload, 70000)); }
     // A compaction replaces the history with a summary that can drop the skills supplied earlier: supply them again on
     // the next message. Vibe counts the compactions of its session (a new session supplies them anyway).
     var compactions = Number(state.usage && state.usage.metrics && state.usage.metrics.compactions) || 0;
@@ -13382,7 +13396,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     var enriched = {};
     Object.keys(payload).forEach(function (k) { enriched[k] = payload[k]; });
     enriched.prompt = String(payload.prompt || "") + resources.text;
-    var result = bridgeCall(state, sequence, enriched, 70000);
+    var result = promptAnswer(bridgeCall(state, sequence, enriched, 70000));
     if (result.ok !== false) {
       rememberCodexSessionFromResult(state, result);
       state.resourceSkillVersions = resources.versions;

@@ -31,7 +31,7 @@ test('the answer of a project tool is found wherever the runtime puts it, a cut 
 });
 
 test('the calls are read after next-steps, applied once to the list of the open application, and given to the page', () => {
-  assert.match(client, /rememberNextSteps\(state, event, data, type, preview\);\n\s+rememberProjectCalls\(state, event, data, type, preview\);/);
+  assert.match(client, /markNoCodeTurnWrite\(state, event, data, type\);\n\s+rememberProjectCalls\(state, event, data, type, preview\);/);
   assert.match(client, /nextSteps: turnNextSteps\(state\),\n\s+\/\/ The calls of the project-manager tools of this turn \(No Code\): the cards under the answer\.\n\s+projectCalls: turnProjectCalls\(state\),/);
   assert.match(client, /state\.nextSteps = null;\n\s+state\.nextStepsPending = null;\n\s+state\.projectCalls = null;/, 'a message drops them');
   const remember = client.slice(client.indexOf('function rememberProjectCalls('), client.indexOf('function turnProjectCalls('));
@@ -51,7 +51,7 @@ test('the mode is declared for the MCP at the opening of the panel and at each m
   assert.ok(declare.includes('store.put("user:" + normalizeUserKey(user), value);'), 'the key the MCP reads (C8O.reporting.feedbackUserKey)');
   assert.ok(declare.includes('store.put("conversation:" + id, value);'));
   assert.ok(declare.includes('new java.util.concurrent.ConcurrentHashMap()'));
-  assert.match(client, /options = withNoCodeServerSettings\(options\);\n\s+declareNoCodeProjectMode\(options, normalizeThreadId\(options\.threadid\)\);\n\s+return timedCall\("conversation"/, 'AgentCreateConversation');
+  assert.match(client, /function createConversationSteps\(options\) \{\n\s+declareNoCodeProjectMode\(options, normalizeThreadId\(options\.threadid\)\);/, 'AgentCreateConversation');
   assert.match(client, /options = withNoCodeServerSettings\(options\);\n\s+declareNoCodeProjectMode\(options, normalizeThreadId\(options\.threadid\)\);\n\s+var question = enrichNoCodePrompt\(/, 'AgentSendMessage, before the prompt');
 });
 
@@ -101,4 +101,18 @@ test('the lines are confirmed where the Bridge accepted the send, and nowhere el
   assert.match(send, /appendProgress\(state, lang\(state\)\.bridgeStateRecover\);[\s\S]{0,160}confirmNoCodeProjectLines\(options\);\n\s+return \{\n\s+ok: true,/, 'a recoverable Bridge error: the turn goes on');
   const failure = send.slice(send.indexOf('state.status = "failed";'));
   assert.equal(failure.includes('confirmNoCodeProjectLines'), false, 'a failed send keeps them');
+});
+
+test('a prompt the engine answered with its error document (no ok) is a failed send: the lines of the clicks stay (bench 11/12)', () => {
+  const box = { Packages: {}, java: {} };
+  vm.runInNewContext(backendParts(['trim', 'promptAnswer']) + '\nthis.promptAnswer = promptAnswer;', box);
+  const failed = box.promptAnswer({ error: { code: '-1', message: 'vibePrompt failed', details: '', attr: { project: 'lib_ConvertigoAgentBridge' } } });
+  assert.deepEqual(plain(failed), { ok: false, status: 'failed', error: 'vibePrompt failed' });
+  assert.equal(box.promptAnswer({ document: { error: { code: '-1', message: '' } } }).ok, false, 'the document form, without a message');
+  assert.equal(/timeout|timed out/i.test(box.promptAnswer({ document: { error: { code: '-1' } } }).error), false, 'never taken as a recoverable timeout');
+  for (const kept of [{ ok: true, cursor: 3 }, { ok: false, status: 'busy' }, { status: 'queued', cursor: 2 }, { ok: false, error: 'refused' }]) {
+    assert.deepEqual(plain(box.promptAnswer(kept)), kept, JSON.stringify(kept));
+  }
+  const submit = client.slice(client.indexOf('function submitTigoPrompt('), client.indexOf('C8O.assistantAgentBridge.resources = function'));
+  assert.equal((submit.match(/promptAnswer\(bridgeCall\(state, sequence, /g) || []).length, 2, 'both prompts of a send');
 });

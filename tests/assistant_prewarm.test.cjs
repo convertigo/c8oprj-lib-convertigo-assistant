@@ -66,7 +66,9 @@ function fixture({ clock = 1000000, store = true, symbols = {}, started = [] } =
     providerSequence: (provider, action) => 'agent_vibe_' + action,
     bridgeCall: (state, sequence, payload, timeout, background) => { calls.push({ sequence, payload, timeout, background }); return { ok: true, status: 'background' }; },
     marks: [],
-    sendMark(name) { sandbox.marks.push(name); }
+    sendMark(name) { sandbox.marks.push(name); },
+    // the project-manager mode of No Code (tests/nocode-project-bridge.test.cjs)
+    declareNoCodeProjectMode: () => {}
   };
   vm.runInNewContext(backendParts(PARTS, CONSTANTS), sandbox);
   // another HTTP session of the same engine (a reload after the session ended, another tab or device)
@@ -234,6 +236,7 @@ function sendWith({ taken, prompt }) {
     trim: v => String(v ?? '').trim(), normalizeProvider: v => v, normalizeModel: (_p, m) => m, normalizeReasoningEffort: v => v,
     normalizeSkillProfile: () => 'nocode',
     optionsWithRequestFallbacks: v => v, enrichNoCodePrompt: v => v, extractUserMessage: v => v, buildSequencePrompt: v => v,
+    declareNoCodeProjectMode: () => {}, confirmNoCodeProjectLines: () => {},
     normalizeThreadId: v => String(v ?? ''), readState: () => null, ensureState: v => v,
     createState: options => ({ threadid: options.threadid || 'agent-new', handle: options.threadid || 'agent-new', provider: options.provider, status: '' }),
     applySkillAgentProfile() {}, clearCancellationRequested() {}, firstOptionValue: () => '', noCodeConversationContext: () => null, conversationTitleFromText: v => v,

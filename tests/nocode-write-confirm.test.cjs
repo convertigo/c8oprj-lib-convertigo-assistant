@@ -137,7 +137,7 @@ test('the prompt says whether the user confirms each change', () => {
   const block = backendParts(['noCodePromptContextBlock']);
   for (const on of [true, false]) {
     const sandbox = {
-      normalizeSkillProfile: () => 'nocode', firstOptionValue: () => '', assistantLanguageName: () => 'French',
+      normalizeSkillProfile: () => 'nocode', firstOptionValue: () => '', assistantLanguageName: () => 'French', noCodeProjectContext: () => '',
       writeConfirmModule: () => confirm, noCodeWriteConfirmOn: () => { throw new Error('read once, by the message'); }
     };
     vm.runInNewContext(block, sandbox);
