@@ -45,7 +45,7 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     writeBytes: 256 * 1024, // written at most: the oldest answered entries go first (fitToSize)
     context: 2000
   };
-  // The lock of the go (contract 3.7, the user's decision of 12/12: nothing is published before the click): the click on
+  // The lock of the go (contract 3.7, the user's decision of 11/12: nothing is published before the click): the click on
   // Publish vN writes in the server store, under PUBLISH_PASSES_KEY, the pass goPass makes, {user, formId, rev, goId,
   // at, accessKey?}, the user being the one of the panel's session (host.writePublishPass), before its message leaves.
   // The MCP consumes it once, for the same user, application and revision, within GO_PASS_TTL_MS. Not now and a new go
