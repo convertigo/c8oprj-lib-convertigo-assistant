@@ -4559,6 +4559,20 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return trim(value && value.status).toLowerCase();
   }
 
+  // A start or a prompt of a send is accepted only when the Agent Bridge answers ok: true (every answer of its start and
+  // prompt sequences says ok). Anything else is a refusal like {ok: false}: the engine's error document of a sequence
+  // that threw ({error: {...}} or {document: {error: {...}}}), no answer, an answer of another shape. It was taken as
+  // accepted: the send answered "queued" with the turn's cursor at 0, and the panel read the session's events from its
+  // start as the answer of the turn (common bench 11/12). ok: false is kept as it is (busy, a start required).
+  function acceptedBridgeAnswer(result) {
+    if (result && typeof result === "object" && (result.ok === true || result.ok === false)) {
+      return result;
+    }
+    var error = result && typeof result === "object" ? (result.document && typeof result.document === "object" ? result.document.error : result.error) : null;
+    var message = error && typeof error === "object" ? trim(error.message || error.details || error.code) : trim(error);
+    return { ok: false, status: "failed", error: message.length ? message : "The agent bridge gave no answer the message could rely on." };
+  }
+
   function codexPromptRequiresStart(result) {
     var status = bridgeStatus(result);
     if (status === "not_found" || status === "not_running" || status === "restart_required") {
@@ -13956,7 +13970,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       }
       state.interactions = [];
       if (isResidentProvider(provider) && trim(state.externalSessionId).length) {
-        var ensureStarted = bridgeCall(state, startSequence, startPayload, 90000);
+        var ensureStarted = acceptedBridgeAnswer(bridgeCall(state, startSequence, startPayload, 90000));
         if (ensureStarted.ok === false) {
           throw new Error(ensureStarted.error || startSequence + " failed");
         }
@@ -13967,7 +13981,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
           promptPayload.sessionId = state.externalSessionId || promptPayload.sessionId;
           promptPayload.claudeSessionId = promptPayload.sessionId;
         }
-        prompt = submitTigoPrompt(state, promptSequence, promptPayload);
+        prompt = acceptedBridgeAnswer(submitTigoPrompt(state, promptSequence, promptPayload));
         if (prompt.ok === false && codexPromptRequiresStart(prompt)) {
           if (isResidentProvider(provider) && existingViewerCdpEndpoint(options).length) {
             clearCodexExternalSession(state);
@@ -13983,7 +13997,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         }
       }
       if (prompt === null) {
-        var start = bridgeCall(state, startSequence, startPayload, 90000);
+        var start = acceptedBridgeAnswer(bridgeCall(state, startSequence, startPayload, 90000));
         if (start.ok === false) {
           throw new Error(start.error || startSequence + " failed");
         }
@@ -14023,7 +14037,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
           promptPayload.sessionId = state.externalSessionId || "";
           promptPayload.claudeSessionId = promptPayload.sessionId;
         }
-        prompt = submitTigoPrompt(state, promptSequence, promptPayload);
+        prompt = acceptedBridgeAnswer(submitTigoPrompt(state, promptSequence, promptPayload));
       }
       if (prompt.ok === false && trim(prompt.status) === "busy" && stateBeforeSend !== null) {
         // A turn started between the check above and this prompt: the conversation stays as that turn left it.

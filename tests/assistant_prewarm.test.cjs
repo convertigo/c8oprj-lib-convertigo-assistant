@@ -254,7 +254,7 @@ function sendWith({ taken, prompt, state = null }) {
     takePrewarmedConversation: () => taken, runningTurnOf: () => null,
     prewarmNoCodeConversation: (options, provider) => { events.push('prewarm:' + provider + ':' + (options.threadid || '')); return null; }
   };
-  vm.runInNewContext(backendParts(['lockConversationSend', 'unlockConversationRead', 'latestSavedState'], ['CONVERSATION_SEND_BUSY']) + '\nvar sendMessage = ' + send + ';', sandbox);
+  vm.runInNewContext(backendParts(['lockConversationSend', 'unlockConversationRead', 'latestSavedState', 'acceptedBridgeAnswer'], ['CONVERSATION_SEND_BUSY']) + '\nvar sendMessage = ' + send + ';', sandbox);
   const response = sandbox.sendMessage({ threadid: state ? state.threadid : '', Question: 'OK ?', provider: 'convertigo', userId: 'forms-user' });
   return { response, events };
 }
