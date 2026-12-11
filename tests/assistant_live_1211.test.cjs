@@ -4,6 +4,8 @@
 //   its id has no name in the form, the Baserow catalog read by the same call has it.
 // - D5: "Autoriser l'aperçu" clicked in a browser that cannot share its tab ended as a refusal of the user, in the card and
 //   in what the agent heard: the page answers "declined" for every failure of the share, the panel tells the two apart.
+// - D4: Stop clicked during a tool call left the turn running 15 s: its interrupt waited, on the Bridge context the calls
+//   of a panel share, behind the start of the next spare process.
 // node --test tests/assistant_live_1211.test.cjs
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -169,4 +171,45 @@ test('a page that says itself that the tab cannot be shared is believed, and the
   assert.deepEqual(p.failed(), [['cap-1', 'sharing_unavailable']]);
   assert.equal(card.message, 'Ce navigateur n’a pas pu partager cet onglet : Tigo continue sans voir l’aperçu.');
   assert.match(read('js/agent_host_requests.js'), /var REASONS = \{ sharing_off: true, declined: true, sharing_unavailable: true, /);
+});
+
+// D4: the calls of a panel to the Bridge share one engine context, which runs them one at a time.
+function bridgeCalls(sessionId) {
+  const posts = [];
+  const sandbox = {
+    trim: (value) => String(value ?? '').trim(),
+    requireBridgeCaller() {}, shouldAttachMcpTokenHandle: () => false, attachGatewayKeyHandle() {}, isOwnBridgeUrl: () => false, sendMark() {},
+    normalizeSkillProfile: () => 'nocode',
+    callerSessionId: () => sessionId,
+    defaultBridgeUrl: () => 'http://localhost/convertigo/projects/lib_ConvertigoAgentBridge/.json',
+    postForm: (url, payload) => { posts.push(payload); return { result: { ok: true, status: 'interrupted' } }; },
+    startBackgroundPost: (url, payload) => { posts.push(payload); },
+    java: { lang: {
+      Integer: { toHexString: (value) => (value >>> 0).toString(16) },
+      String: function (text) { this.hashCode = () => { let h = 0; for (const c of String(text)) h = (Math.imul(31, h) + c.charCodeAt(0)) | 0; return h; }; }
+    } }
+  };
+  vm.runInNewContext(backendParts(['bridgeCall']), sandbox);
+  return { sandbox, posts };
+}
+
+test('Stop does not queue behind the start of the next spare process: the interrupt has a Bridge context of its own', () => {
+  const { sandbox, posts } = bridgeCalls('session-A');
+  const state = { userId: 'forms-user', threadid: 'agent-1' };
+  // the turn that took the spare starts the next one in the background, then the user clicks Stop
+  sandbox.bridgeCall(state, 'agent_vibe_start', { handle: 'agent-2', prewarm: true }, 90000, true);
+  sandbox.bridgeCall(state, 'agent_interrupt', { handle: 'agent-1', waitMs: 8000 }, 20000);
+  sandbox.bridgeCall(state, 'agent_interrupt', { handle: 'agent-1', waitMs: 8000 }, 20000);
+  sandbox.bridgeCall(state, 'agent_interrupt', { handle: 'agent-3', waitMs: 8000 }, 20000);
+  sandbox.bridgeCall(state, 'agent_vibe_close', { handle: 'agent-1' }, 15000);
+  assert.equal(posts[0].__context, undefined, 'the start of the spare runs on the shared context');
+  assert.match(posts[1].__context, /^studio_assistant_interrupt_[0-9a-f]+$/, 'the interrupt does not wait for it');
+  assert.equal(posts[2].__context, posts[1].__context, 'stable for a conversation: no new engine context per Stop');
+  assert.notEqual(posts[3].__context, posts[1].__context, 'one per conversation');
+  assert.equal(posts[4].__context, undefined, 'the close of a turn that does not stop keeps its place after the starts');
+  assert.equal(posts[1].handle, 'agent-1');
+  assert.equal(posts[1].waitMs, 8000);
+  const other = bridgeCalls('session-B');
+  other.sandbox.bridgeCall(state, 'agent_interrupt', { handle: 'agent-1', waitMs: 8000 }, 20000);
+  assert.notEqual(other.posts[0].__context, posts[1].__context, 'and per browser session, as the reads of the events');
 });

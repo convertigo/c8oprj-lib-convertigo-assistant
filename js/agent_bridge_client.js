@@ -4524,6 +4524,16 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       var providerContext = ["convertigo", "codex", "vibe", "claude"].indexOf(settingsProvider) >= 0 ? settingsProvider + "_" : "";
       payload.__context = "studio_assistant_settings_" + settingsContextKind + providerContext + java.lang.Integer.toHexString(new java.lang.String(callerSessionId()).hashCode());
     }
+    // A Stop never queues. On the shared context its interrupt waited behind the other calls of the panel, the start of
+    // the next spare process above all (a background call of the turn that took the previous one): Stop clicked during a
+    // tool call left the turn running 15 s, the time of that cold start (test-nocode, 11/12; 13.7 s on a bench with a
+    // start slowed to 20 s, 0.2 s without one). The interrupt only signals the running turn of its handle, and a turn
+    // not started yet is stopped by the cancellation mark the sending path reads after its start and its prompt. The
+    // close that follows a turn that does not stop keeps the shared context: it must come after the start it undoes.
+    if (sequence === "agent_interrupt") {
+      var interruptKey = String(params && params.handle || "") + "|" + callerSessionId();
+      payload.__context = "studio_assistant_interrupt_" + java.lang.Integer.toHexString(new java.lang.String(interruptKey).hashCode());
+    }
     var bridgeUrl = trim(options.bridgeBaseUrl) || defaultBridgeUrl(options);
     var headers = { "X-Convertigo-No-Log": "true" };
     if (isOwnBridgeUrl(bridgeUrl)) {
