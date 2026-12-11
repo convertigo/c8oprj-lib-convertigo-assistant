@@ -99,6 +99,7 @@ function startSandbox() {
     trim: value => String(value ?? '').trim(),
     boolValue: (value, fallback) => (value === undefined || value === '' ? fallback : value === true || value === 'true'),
     resolveWorkspaceRoot: () => '/ws', normalizeUserKey: value => 'key:' + value, normalizeProvider: value => value,
+    declareNoCodeProjectMode: () => {},
     normalizeSkillProfile: () => 'nocode', normalizeThreadId: value => String(value ?? ''),
     latestConversationRecord: () => null, setBuffer() {}, sendMark() {},
     panelStartSettings: () => { events.push('settings'); return READY; },

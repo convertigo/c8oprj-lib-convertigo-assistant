@@ -124,7 +124,12 @@ test('the facts of Flash give in the panel the summary the server writes, in eac
   }
   p.agentUiLanguage = () => 'fr';
   assert.equal(p.flashSummaryText(plain(server.facts({ route: 'app', formName: 'Visites', durationMs: 5000, pages: 2, tables: 1, base: 'B' }))),
-    '⚡ Flash a créé l’application « Visites » en 5 s : 2 pages, 1 table dans la base no-code « B ». Elle est ouverte dans l’éditeur.');
+    '⚡ Flash a créé l’application « Visites » en 5 s : 2 pages, 1 table dans la base no-code « B ». Elle est ouverte dans l’éditeur.',
+    'an application is feminine (remark of the b.62 round)');
+  p.agentUiLanguage = () => 'it';
+  assert.match(p.flashSummaryText(plain(server.facts({ route: 'app', formName: 'V', durationMs: 5000, pages: 1, tables: 1 }))), /È aperta nell’editor\.$/);
+  p.agentUiLanguage = () => 'es';
+  assert.match(p.flashSummaryText(plain(server.facts({ route: 'form', formName: 'V', durationMs: 5000, pages: 1, fields: 1 }))), /Está abierto en el editor\.$/);
 });
 
 test('the transcript keeps the facts, the reads give them, the reopened message is written from them; the call sends the language', () => {

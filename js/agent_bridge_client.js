@@ -461,6 +461,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         lines.push("  " + outline[o]);
       }
     }
+    var projectLines = noCodeProjectContext(currentFormId, options);
+    if (projectLines.length) {
+      lines.push(projectLines);
+    }
     if (language.length) {
       lines.push("- Reply to the user and write progress/details in " + language + ".");
     }
@@ -7798,6 +7802,214 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return next.steps.slice(0);
   }
 
+  // Tigo No Code in project-manager mode (js/nocode_project.js): the four project tools of the Convertigo MCP
+  // (nocode-requests-update, nocode-decision-ask, nocode-validation-ask, nocode-publish-ask) and the publication
+  // (nocode-form-publish), read from the events of the turn like next-steps, the answer first. Each successful call is
+  // applied once to the list the user keeps for the open application, and the calls of the turn go to the page (the go
+  // card shows the accounts that the list never keeps).
+  function projectModule() {
+    if (typeof C8O.nocodeProject === "undefined" || typeof C8O.nocodeProject.applyCall !== "function") {
+      include("js/nocode_project.js");
+    }
+    return C8O.nocodeProject;
+  }
+
+  // The answer of a tool in an event ({status: ok, error or refused, ...}), wherever the runtime puts it, or null. An answer cut
+  // at 1,800 characters (Claude Code) is read up to its "next", which the MCP writes last.
+  function projectAnswer(value, depth) {
+    if (depth > 8 || value == null) {
+      return null;
+    }
+    if (typeof value === "string") {
+      var text = trim(value);
+      if (text.charAt(0) !== "{" && text.charAt(0) !== "[") {
+        return null;
+      }
+      try {
+        return projectAnswer(JSON.parse(text), depth + 1);
+      } catch (_cutAnswer) {
+        var next = text.lastIndexOf(",\"next\"");
+        if (next > 0) {
+          try {
+            return projectAnswer(JSON.parse(text.substring(0, next) + "}"), depth + 1);
+          } catch (_stillCut) {}
+        }
+        return null;
+      }
+    }
+    if (typeof value !== "object") {
+      return null;
+    }
+    if (!Array.isArray(value) && (value.status === "ok" || value.status === "error" || value.status === "refused")) {
+      return value;
+    }
+    var nested = Array.isArray(value) ? value : [value.structuredContent, value.structured_content, value.structured, value.result,
+      value.Ok, value.rawOutput, value.raw_output, value.content, value.output, value.text];
+    for (var i = 0; i < nested.length; i++) {
+      var found = projectAnswer(nested[i], depth + 1);
+      if (found) {
+        return found;
+      }
+    }
+    return null;
+  }
+
+  // the application the turn works on: the one open when the message was sent
+  function projectFormId(state) {
+    var sent = state && state.hostFormContext ? trim(state.hostFormContext.formId) : "";
+    var saved = savedNoCodeContext(state);
+    var id = sent.length ? sent : (saved ? trim(saved.formId) : "");
+    return /^[0-9]{1,20}$/.test(id) ? id : "";
+  }
+
+  function rememberProjectCalls(state, event, data, type, preview) {
+    if (!state || !data || (type !== "tool/start" && type !== "tool/update") || normalizeSkillProfile(state) !== "nocode" || isLocalStudio()) {
+      return;
+    }
+    var callId = toolCallId(data);
+    var remembered = callId.length && state.toolCalls && state.toolCalls[callId] ? state.toolCalls[callId] : {};
+    var names = [toolNameFromData(data), eventToolTitle(event, data), remembered.toolName, remembered.title];
+    var pm = projectModule();
+    var tool = "";
+    for (var i = 0; i < names.length && !tool.length; i++) {
+      if (pm.toolKind(names[i]).length) {
+        tool = trim(names[i]);
+      }
+    }
+    if (!tool.length || !callId.length) {
+      return;
+    }
+    var kind = pm.toolKind(tool);
+    var succeeded = isSuccessfulToolStatus(trim(eventToolStatus(data)).toLowerCase());
+    if (!succeeded && kind !== "published") {
+      return;
+    }
+    var answer = projectAnswer(data.result, 0) || projectAnswer(data.item && data.item.result, 0) || projectAnswer(data.update, 0) ||
+      projectAnswer(data.detail, 0) || projectAnswer(preview, 0);
+    // A publication refused (the lock of the go: go_required, access_moved...) is read too: its go card must not stay at
+    // "Go given", and the card it answers with is posted at once. The runtime marks such a call failed, its answer
+    // carrying an error (Vibe, bench pmgo 11/12): only a refusal is read from a failed call.
+    var refused = kind === "published" && answer ? pm.publishRefusal(answer) : null;
+    if (!answer || (succeeded ? answer.status !== "ok" && !refused : !refused)) {
+      return;
+    }
+    var runid = String(state.runid || "");
+    var turn = state.projectCalls && state.projectCalls.runid === runid ? state.projectCalls : { runid: runid, calls: [] };
+    for (var c = 0; c < turn.calls.length; c++) {
+      if (turn.calls[c].callId === callId) {
+        return;
+      }
+    }
+    turn.calls = turn.calls.concat([{ kind: kind, callId: callId, answer: answer }]).slice(-8);
+    state.projectCalls = turn;
+    var formId = projectFormId(state);
+    if (!formId.length) {
+      return;
+    }
+    try {
+      var host = C8O.assistantAgentBridge.noCodeProjectHost();
+      var applied = pm.engine(host).update(formId, function (project) {
+        return pm.applyCall(project, { tool: tool, callId: callId, runId: runid, conversationId: trim(state.threadid), answer: answer });
+      });
+      // a new go card takes away the pass of an earlier go (contract 3.7)
+      if (applied && applied.applied && (applied.kind === "publish" || trim(applied.card).length)) {
+        host.dropPublishPass(formId);
+      }
+    } catch (listNotSaved) {
+      try { log.warn("(lib_ConvertigoAssistant) the list of requests was not saved: " + listNotSaved); } catch (_noLog) {}
+    }
+  }
+
+  // The project calls of the run the state holds now, for the page: null for another run or none.
+  function turnProjectCalls(state) {
+    var turn = state && state.projectCalls;
+    if (!turn || String(turn.runid || "") !== String(state.runid || "") || !turn.calls || !turn.calls.length) {
+      return null;
+    }
+    return turn.calls.slice(0);
+  }
+
+  // This panel shows the cards of the project-manager mode: declared to the Convertigo MCP in the server store
+  // (lib_ConvertigoAssistant.panelFeatures, which its four project tools read) under the user and the conversation, at
+  // the opening of the No Code panel and at each message. An older panel never writes it: the tools then answer
+  // panel_unsupported and the agent asks in its text. In memory only, replaced at each write.
+  var PANEL_FEATURES_KEY = "lib_ConvertigoAssistant.panelFeatures";
+
+  function declareNoCodeProjectMode(options, conversationId) {
+    try {
+      if (isLocalStudio() || normalizeSkillProfile(options) !== "nocode") {
+        return;
+      }
+      var user = trim(callerUserId(""));
+      var storage = sharedStorage();
+      if (!user.length || storage === null || !storage.get) {
+        return;
+      }
+      var store = storage.get(PANEL_FEATURES_KEY);
+      if (store === null || typeof store === "undefined" || typeof store.put !== "function") {
+        store = new java.util.concurrent.ConcurrentHashMap();
+        if (storage.set) {
+          storage.set(PANEL_FEATURES_KEY, store);
+        } else {
+          storage.put(PANEL_FEATURES_KEY, store);
+        }
+      }
+      var value = JSON.stringify({ features: ["pm"], at: Number(java.lang.System.currentTimeMillis()) });
+      store.put("user:" + normalizeUserKey(user), value);
+      var id = trim(conversationId);
+      if (/^[A-Za-z0-9._-]{1,128}$/.test(id)) {
+        store.put("conversation:" + id, value);
+      }
+    } catch (_notDeclared) {}
+  }
+
+  // The lines of the list of requests of the user for the open application, its open cards and what this message
+  // answers: 2,000 characters at most, never the text of an attachment, only its name. A click leaves its line in the
+  // list with the id of its card. A send reads the lines once and keeps them on its options for each build of its
+  // prompt (the outline is added after the first build: bench 11/12); they leave the list only once the Bridge accepted
+  // that send (confirmNoCodeProjectLines), so a send that fails leaves them for the next one.
+  function noCodeProjectContext(formId, options) {
+    var id = trim(formId);
+    if (isLocalStudio() || !/^[0-9]{1,20}$/.test(id)) {
+      return "";
+    }
+    try {
+      var pm = projectModule();
+      var project = pm.engine(C8O.assistantAgentBridge.noCodeProjectHost()).read(id);
+      if (options && !Array.isArray(options.projectMessageLines)) {
+        var waiting = pm.pendingLines(project);
+        options.projectMessageLines = waiting.lines;
+        options.projectMessageCards = waiting.cards;
+        options.projectFormId = id;
+      }
+      return pm.contextLines(project, options && Array.isArray(options.projectMessageLines) ? options.projectMessageLines : []) || "";
+    } catch (_noList) {
+      // The list cannot be read: the mode is still on, and its line says so.
+      try {
+        return trim(projectModule().MODE_LINE);
+      } catch (_noModule) {
+        return "";
+      }
+    }
+  }
+
+  // The Bridge accepted the send: the lines it carried leave the list.
+  function confirmNoCodeProjectLines(options) {
+    var cards = options && Array.isArray(options.projectMessageCards) ? options.projectMessageCards : [];
+    if (!cards.length || !trim(options.projectFormId).length) {
+      return;
+    }
+    try {
+      var pm = projectModule();
+      pm.engine(C8O.assistantAgentBridge.noCodeProjectHost()).update(trim(options.projectFormId), function (project) {
+        pm.confirmDelivered(project, cards, options.projectMessageLines);
+      });
+      options.projectMessageCards = [];
+    } catch (linesKept) {
+      try { log.warn("(lib_ConvertigoAssistant) the lines of the list stay for the next message: " + linesKept); } catch (_noLog) {}
+    }
+  }
+
   // A turn that wrote in No Code (state.nocodeWrites, for its run only): at its end the panel reads the open app again,
   // its publication and its tables, for the suggestions of its state. It counts the writes the form detection below
   // misses: a run_typescript call, an answer without the form, a Baserow table, a publication.
@@ -10485,6 +10697,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     markSuccessfulNoCodeFormMutation(state, event, data, type);
     rememberNextSteps(state, event, data, type, preview);
     markNoCodeTurnWrite(state, event, data, type);
+    rememberProjectCalls(state, event, data, type, preview);
     state.lastStatusText = label;
   }
 
@@ -11771,6 +11984,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         messages: responseMessages(state),
         // The agent's offers at the end of the turn (MCP next-steps): the chips under the answer.
         nextSteps: turnNextSteps(state),
+        // The calls of the project-manager tools of this turn (No Code): the cards under the answer.
+        projectCalls: turnProjectCalls(state),
         // the agent's questions and permission requests waiting for the user (answered through AgentInteractionAnswer)
         interactions: typeof panelInteractions === "function" ? panelInteractions(state) : []
       },
@@ -12381,6 +12596,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   };
 
   function createConversationSteps(options) {
+    declareNoCodeProjectMode(options, normalizeThreadId(options.threadid));
     var workspaceRoot = resolveWorkspaceRoot(options);
     var userKey = normalizeUserKey(options.userId);
     var provider = trim(options.provider).length ? normalizeProvider(options.provider) : "all";
@@ -13592,6 +13808,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     }
     options = withCallerUserId(optionsWithRequestFallbacks(options || {}));
     options = withNoCodeServerSettings(options);
+    declareNoCodeProjectMode(options, normalizeThreadId(options.threadid));
     var question = enrichNoCodePrompt(String(options.Question || options.question || ""), options);
     var rawUserQuestion = trim(options.rawUserQuestion || options.userQuestion || extractUserMessage(question));
     options.Question = question;
@@ -13723,6 +13940,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       state.unverifiedChanges = null;
       state.nextSteps = null;
       state.nextStepsPending = null;
+      state.projectCalls = null;
       state.readErrors = 0;
       state.runErrorRequestIds = [];
       state.mcpTokenRenewal = "";
@@ -14078,6 +14296,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         // (the Bridge keeps one per user)
         prewarmNoCodeConversation(options, provider);
       }
+      confirmNoCodeProjectLines(options);
 
       return {
         ok: true,
@@ -14102,6 +14321,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         state.updatedAt = now();
         saveState(state);
         setStateBuffer(state);
+        confirmNoCodeProjectLines(options);
         return {
           ok: true,
           id: state.runid,
@@ -15209,4 +15429,96 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       bridge: bridge
     };
   };
+
+  // Tigo No Code in project-manager mode (js/nocode_project.js, sequences AgentProjectState and AgentProjectAction): the
+  // checks of the conversations and of the settings writes, and the user's No Code folder, for its list of requests.
+  // No Code only; the user is the one of the session, never a name the page sends.
+  C8O.assistantAgentBridge.noCodeProjectHost = function () {
+    var userKey = function () {
+      var userId = trim(callerUserId(""));
+      return userId.length ? normalizeUserKey(userId) : "";
+    };
+    return {
+      callerRefusal: function () {
+        if (isLocalStudio()) {
+          return { ok: false, status: "failed", error: { code: "nocode_only",
+            message: "nocode_only: The list of requests belongs to the No Code Studio." } };
+        }
+        var refusal = bridgeCallerRefusal() || noCodeAgentRefusal(false);
+        if (refusal) {
+          return refusal;
+        }
+        return userKey().length ? null : { ok: false, status: "failed", error: { code: "authentication_required",
+          message: "authentication_required: Authenticated Assistant session required" } };
+      },
+      writeRefusal: function () {
+        var refusal = noCodeServerSettingsWriteRefusal();
+        return refusal ? { ok: false, status: "failed", error: { code: refusal.error.code,
+          message: refusal.error.code + ": The list of requests is changed from the Tigo panel of this server, using POST." } } : null;
+      },
+      userDirectory: function () {
+        var key = userKey();
+        return key.length ? new File(new File(new File(agentsDirectory(resolveWorkspaceRoot({})), "nocode"), "users"), safePathPart(key)) : null;
+      },
+      // a capture lives in its conversation's folder and goes with it
+      attachmentAvailable: function (attachment) {
+        var key = userKey();
+        var conversationId = trim(attachment && attachment.conversationId);
+        if (!key.length || !conversationId.length) {
+          return false;
+        }
+        var providers = agentsDirectory(resolveWorkspaceRoot({})).listFiles();
+        for (var i = 0; providers !== null && i < providers.length; i++) {
+          var dir = new File(new File(new File(new File(providers[i], "users"), safePathPart(key)), "conversations"), safePathPart(conversationId));
+          if (dir.isDirectory()) {
+            return true;
+          }
+        }
+        return false;
+      },
+      userKey: userKey,
+      // the pass of the go (contract 3.7): one per user and application, a JSON text in the server store the MCP reads
+      writePublishPass: function (pass) {
+        var key = userKey();
+        if (!key.length || !pass || String(pass.user) !== key || !/^[0-9]{1,20}$/.test(String(pass.formId))) {
+          throw new Error("go_not_saved: no pass for this user");
+        }
+        var store = publishPassStore(true);
+        if (store === null) {
+          throw new Error("go_not_saved: no server store");
+        }
+        store.put(key + "|" + String(pass.formId), JSON.stringify(pass));
+      },
+      dropPublishPass: function (formId) {
+        var key = userKey();
+        var store = publishPassStore(false);
+        if (key.length && store !== null && /^[0-9]{1,20}$/.test(String(formId))) {
+          store.remove(key + "|" + String(formId));
+        }
+      },
+      now: function () {
+        return Date.now();
+      }
+    };
+  };
+
+  // The server store of the passes of the go, shared with the Convertigo MCP (lib_ConvertigoMCP.publishPasses), made
+  // by the first go: in memory only.
+  function publishPassStore(create) {
+    var storage = sharedStorage();
+    if (storage === null || !storage.get) {
+      return null;
+    }
+    var name = projectModule().PUBLISH_PASSES_KEY;
+    var store = storage.get(name);
+    if ((store === null || typeof store === "undefined" || typeof store.put !== "function") && create) {
+      store = new java.util.concurrent.ConcurrentHashMap();
+      if (storage.set) {
+        storage.set(name, store);
+      } else {
+        storage.put(name, store);
+      }
+    }
+    return store === null || typeof store === "undefined" || typeof store.put !== "function" ? null : store;
+  }
 }());

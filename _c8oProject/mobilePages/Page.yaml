@@ -6,9 +6,12 @@ scriptContent:
     - com.twinsoft.convertigo.beans.common.FormatedContent: 
       →: |
         '/*Begin_c8o_PageImport*/
+        import { inject as pmInject } from "@angular/core";
+        import { DomSanitizer as PmDomSanitizer } from "@angular/platform-browser";
         /*End_c8o_PageImport*/
         /*Begin_c8o_PageDeclaration*/
             private tigoResourceLanguageSubscription: any = null;
+            private pmSanitizer: any = pmInject(PmDomSanitizer);
         	private threadid = null;
         	public agentHostContext: any = {};
         	public agentHostContextMessageHandler: any = null;
@@ -10708,6 +10711,489 @@ scriptContent:
                 // An application is open in No Code: the panel has a form of the host (its editor), not the list of applications.
                 return !!(this.local && String(this.local.NoCodeSelectedFormId || "").trim().length);
             }
+            // Tigo No Code in project-manager mode, stage 1 (10/12): the requests of the open application, kept by the Assistant
+            // for the user of the session (js/nocode_project.js, AgentProjectState and AgentProjectAction). A strip under the header
+            // counts them; it unfolds into the list, the publication state and the journal of decisions.
+            public pmActive() {
+                return !!(this.isEmbeddedNoCodeAgent && this.isEmbeddedNoCodeAgent() && this.isNoCodeAppOpen());
+            }
+            public pmFormId() {
+                var id = String((this.local && this.local.NoCodeSelectedFormId) || "").trim();
+                return /^[0-9]{1,20}$/.test(id) ? id : "";
+            }
+            public pmView() {
+                // the list of the open application, read once per application (and again after a click or a turn)
+                var local: any = this.local;
+                if (!local || !this.pmActive()) { return null; }
+                var formId = this.pmFormId();
+                if (!formId) { return null; }
+                if (local.PmFormId !== formId) {
+                    local.PmFormId = formId;
+                    local.PmProject = null;
+                    local.PmSheetOpen = false;
+                    local.PmJournal = false;
+                    local.PmMenuOpen = false;
+                    local.PmConfirmClear = false;
+                    local.PmNotice = "";
+                    this.pmLoad();
+                }
+                return local.PmProject || null;
+            }
+            public pmLoad() {
+                var local: any = this.local;
+                var formId = this.pmFormId();
+                if (!local || !formId || local.PmLoading === formId) { return; }
+                local.PmLoading = formId;
+                var done = (result: any) => {
+                    if (local.PmLoading === formId) { local.PmLoading = ""; }
+                    if (local.PmFormId !== formId) { return; }
+                    if (result && result.ok === true && result.project) { local.PmProject = this.pmShape(result.project); }
+                    this.tick();
+                };
+                try {
+                    this.c8o.callJsonObject("lib_ConvertigoAssistant.AgentProjectState", { formId: formId }).async()
+                        .then((response: any) => done(response && response.result ? response.result : null)).catch(() => done(null));
+                } catch (e) { done(null); }
+            }
+            public pmShape(project: any) {
+                // the view AgentProjectState answers, every list present whatever the XML round trip left
+                var list = (value: any) => Array.isArray(value) ? value : (value && typeof value === "object" ? [value] : []);
+                var number = (value: any) => Math.max(0, Number(value) || 0);
+                var groups: any = (project && project.groups) || {};
+                var counts: any = (project && project.counts) || {};
+                var online: any = project && project.online && project.online.version ? { version: String(project.online.version), at: String(project.online.at || "") } : null;
+                return {
+                    formId: String((project && project.formId) || ""),
+                    empty: !!(project && (project.empty === true || project.empty === "true")),
+                    online: online,
+                    counts: { waiting: number(counts.waiting), inProgress: number(counts.inProgress), notStarted: number(counts.notStarted), done: number(counts.done), online: number(counts.online) },
+                    groups: { waiting: list(groups.waiting), inProgress: list(groups.inProgress), notStarted: list(groups.notStarted), done: list(groups.done) },
+                    decisions: list(project && project.open && project.open.decisions).map((d: any) => Object.assign({}, d, { options: list(d.options) })),
+                    validations: list(project && project.open && project.open.validations),
+                    decided: list(project && project.decided).map((d: any) => Object.assign({}, d, { options: list(d.options) })),
+                    undelivered: list(project && project.undelivered),
+                    folded: list(project && project.folded),
+                    publish: project && project.open && project.open.publish ? project.open.publish : null,
+                    journal: list(project && project.journal)
+                };
+            }
+            public pmText(key: string, values?: any) {
+                // the texts of the strip, the list and the journal, in the four Assistant languages
+                var texts: any = {
+                    fr: { foldRefused: "Go donné · v{v} · rien n’est parti", refusedDraft: "Rien n’est publié : l’application a changé depuis votre go.", refusedExpired: "Rien n’est publié : votre go date de plus de 10 minutes.", refusedAccess: "Rien n’est publié : qui verra l’application a changé depuis votre go.", refusedNoGo: "Rien n’est publié : Tigo a voulu publier sans votre go.", refusedOther: "Rien n’est publié : la publication n’a pas abouti.", refusedCardHint: "Voici la carte à jour : vérifiez-la, puis publiez de nouveau.", foldDecided: "Décidé · {t} : {a}", foldPutOff: "Décision remise à plus tard · {t}", foldValidated: "Validé · {t}", foldRetouch: "Retouche demandée · {t}", foldGo: "Go donné · v{v}", foldPublished: "Publiée · v{v}", foldNotNow: "Publication de la v{v} remise à plus tard", authorsOnly: "ses auteurs seulement", undelivered: "Votre réponse « {m} » n’est pas encore partie vers Tigo.", resend: "Renvoyer", journalGone: "Le journal parle d’une v{v}, mais l’appli n’est plus en ligne.", nobody: "personne", accounts1: "1 compte", accountsN: "{n} comptes", groups1: "1 groupe", groupsN: "{n} groupes", anyone: "toute personne qui a le lien", andOthers: "et {n} autres", onlineLogin: "En ligne : avec connexion", onlinePublic: "En ligne : lien public", settingsChanged: "Les réglages d’accès ont changé depuis la v{v}.", accessLater: "Tout changement d’accès s’affichera à la publication.", goTitle: "Publier la v{v} de {app} ?", goInside: "La v{v} contient", goOutside: "Pas dans la v{v}", goButton: "Publier la v{v}", notNowButton: "Pas maintenant", errorsN: "{n} erreurs", noError: "aucune erreur", warnings1: "1 avertissement", warningsN: "{n} avertissements", checkedLabel: "Vérifié", reachLabel: "Qui la verra", losingLabel: "Perd l’accès", gainingLabel: "Gagne l’accès", decisionHead: "Décision", validationHead: "À valider", goHead: "Votre go", otherAnswer: "Autre réponse…", decideLater: "Décider plus tard", send: "Envoyer", ownPlaceholder: "Votre réponse…", validateButton: "Valider", retouchButton: "Retoucher", retouchPlaceholder: "Ce qu’il faut changer…", validateMessage: "C’est validé.", goMessage: "Publie la v{v}.", beforeLabel: "Avant · en ligne v{v}", afterLabel: "Après · en direct", neverPublished: "Jamais publiée", beforeTab: "Avant", afterTab: "Après", cardFailed: "Le clic n’a pas été enregistré. Réessayez.", role_edit: "modification", role_responses: "réponses", role_shared: "partage", role_invited: "invitation", role_anonymous: "anonyme", role_access: "accès", requests: "Demandes", none: "Aucune demande pour l’instant", nothingWaiting: "Rien ne vous attend", onlineShort: "v{v} en ligne", waiting1: "1 vous attend", waitingN: "{n} vous attendent", inProgress: "{n} en cours", notStarted: "{n} pas commencées", done1: "1 faite", doneN: "{n} faites", listTitle: "Demandes de {app}", listTitleNoApp: "Demandes de cette appli", groupWaiting: "Vous attendent", groupInProgress: "En cours", groupNotStarted: "Pas commencées", groupDone: "Faites", groupDoneSince: "Faites depuis la v{v}", onlineSince: "v{v} en ligne depuis le {d}", onlineNoDate: "v{v} en ligne", notPublished: "Pas encore publiée", pending1: "1 changement validé n’est pas encore en ligne.", pendingN: "{n} changements validés ne sont pas encore en ligne.", allOnline: "Tout ce qui est fait est en ligne.", nothingYet: "Rien n’est encore fait.", prepare: "Préparer la v{v}", preparePrompt: "Prépare la publication de la v{v} : dis-moi ce qu’elle contient avant de publier.", decide: "Décider", look: "Voir", putOff: "Décision remise à plus tard", after: "Après « {t} »", page: "Page {p}", attachment: "Depuis {a}", attachmentGone: "capture supprimée avec sa conversation", status_to_decide: "À décider", status_to_validate: "À valider", status_in_progress: "En cours", status_not_started: "Pas commencée", status_done: "Validée", menu: "Plus d’actions", journal: "Journal des décisions", back: "Retour aux demandes", journalEmpty: "Aucune décision pour l’instant.", change: "Changer", recommended: "(Recommandé)", today: "aujourd’hui", clear: "Effacer les demandes et le journal de cette appli", clearTitle: "Effacer les demandes et le journal de {app} ?", clearText: "Tigo oubliera ce qui a été demandé et décidé sur cette appli. L’appli elle-même ne change pas.", clearConfirm: "Effacer", cancel: "Annuler", cleared: "Demandes et journal effacés.", clearFailed: "L’effacement n’a pas abouti. Réessayez.", openList: "Afficher les demandes", closeList: "Masquer les demandes", putOffEntry: "Remise à plus tard", changedFrom: "avant : {f}", validated: "Validé", retouch: "Retouche demandée", published: "Publiée · v{v}", notNow: "Publication de la v{v} reportée", accessLost: "{n} ont perdu l’accès", accessGained: "{n} ont gagné l’accès", app: "cette appli" },
+                    en: { foldRefused: "Go given · v{v} · nothing went out", refusedDraft: "Nothing was published: the application changed since your go.", refusedExpired: "Nothing was published: your go is more than 10 minutes old.", refusedAccess: "Nothing was published: who will see the application changed since your go.", refusedNoGo: "Nothing was published: Tigo tried to publish without your go.", refusedOther: "Nothing was published: the publication did not go through.", refusedCardHint: "Here is the up-to-date card: check it, then publish again.", foldDecided: "Decided · {t}: {a}", foldPutOff: "Decision put off · {t}", foldValidated: "Validated · {t}", foldRetouch: "Changes asked · {t}", foldGo: "Go given · v{v}", foldPublished: "Published · v{v}", foldNotNow: "Publication of v{v} put off", authorsOnly: "its authors only", undelivered: "Your answer “{m}” has not reached Tigo yet.", resend: "Send again", journalGone: "The log mentions a v{v}, but the app is not online any more.", nobody: "nobody", accounts1: "1 account", accountsN: "{n} accounts", groups1: "1 group", groupsN: "{n} groups", anyone: "anyone with the link", andOthers: "and {n} more", onlineLogin: "Online: sign-in required", onlinePublic: "Online: public link", settingsChanged: "The access settings changed since v{v}.", accessLater: "Any change of access will show at the publication.", goTitle: "Publish v{v} of {app}?", goInside: "v{v} contains", goOutside: "Not in v{v}", goButton: "Publish v{v}", notNowButton: "Not now", errorsN: "{n} errors", noError: "no error", warnings1: "1 warning", warningsN: "{n} warnings", checkedLabel: "Checked", reachLabel: "Who will see it", losingLabel: "Loses access", gainingLabel: "Gains access", decisionHead: "Decision", validationHead: "To validate", goHead: "Your go", otherAnswer: "Other answer…", decideLater: "Decide later", send: "Send", ownPlaceholder: "Your answer…", validateButton: "Validate", retouchButton: "Ask changes", retouchPlaceholder: "What to change…", validateMessage: "It is validated.", goMessage: "Publish v{v}.", beforeLabel: "Before · online v{v}", afterLabel: "After · live", neverPublished: "Never published", beforeTab: "Before", afterTab: "After", cardFailed: "The click was not recorded. Try again.", role_edit: "editing", role_responses: "responses", role_shared: "sharing", role_invited: "invitation", role_anonymous: "anonymous", role_access: "access", requests: "Requests", none: "No requests yet", nothingWaiting: "Nothing waiting for you", onlineShort: "v{v} online", waiting1: "1 waiting for you", waitingN: "{n} waiting for you", inProgress: "{n} in progress", notStarted: "{n} not started", done1: "1 done", doneN: "{n} done", listTitle: "Requests for {app}", listTitleNoApp: "Requests for this app", groupWaiting: "Waiting for you", groupInProgress: "In progress", groupNotStarted: "Not started", groupDone: "Done", groupDoneSince: "Done since v{v}", onlineSince: "v{v} online since {d}", onlineNoDate: "v{v} online", notPublished: "Not published yet", pending1: "1 validated change is not online yet.", pendingN: "{n} validated changes are not online yet.", allOnline: "Everything done is online.", nothingYet: "Nothing is done yet.", prepare: "Prepare v{v}", preparePrompt: "Prepare the publication of v{v}: tell me what it contains before publishing.", decide: "Decide", look: "View", putOff: "Decision put off", after: "After “{t}”", page: "Page {p}", attachment: "From {a}", attachmentGone: "capture deleted with its conversation", status_to_decide: "To decide", status_to_validate: "To validate", status_in_progress: "In progress", status_not_started: "Not started", status_done: "Validated", menu: "More actions", journal: "Decision log", back: "Back to the requests", journalEmpty: "No decisions yet.", change: "Change", recommended: "(Recommended)", today: "today", clear: "Clear the requests and the log of this app", clearTitle: "Clear the requests and the log of {app}?", clearText: "Tigo will forget what was asked and decided on this app. The app itself does not change.", clearConfirm: "Clear", cancel: "Cancel", cleared: "Requests and log cleared.", clearFailed: "Clearing failed. Try again.", openList: "Show the requests", closeList: "Hide the requests", putOffEntry: "Put off", changedFrom: "before: {f}", validated: "Validated", retouch: "Changes asked", published: "Published · v{v}", notNow: "Publication of v{v} put off", accessLost: "{n} lost access", accessGained: "{n} gained access", app: "this app" },
+                    it: { foldRefused: "Via dato · v{v} · non è partito nulla", refusedDraft: "Non è stato pubblicato nulla: l’applicazione è cambiata dopo il tuo via.", refusedExpired: "Non è stato pubblicato nulla: il tuo via risale a più di 10 minuti fa.", refusedAccess: "Non è stato pubblicato nulla: chi vedrà l’applicazione è cambiato dopo il tuo via.", refusedNoGo: "Non è stato pubblicato nulla: Tigo ha provato a pubblicare senza il tuo via.", refusedOther: "Non è stato pubblicato nulla: la pubblicazione non è andata a buon fine.", refusedCardHint: "Ecco la scheda aggiornata: controllala, poi pubblica di nuovo.", foldDecided: "Deciso · {t}: {a}", foldPutOff: "Decisione rimandata · {t}", foldValidated: "Convalidato · {t}", foldRetouch: "Modifica richiesta · {t}", foldGo: "Via dato · v{v}", foldPublished: "Pubblicata · v{v}", foldNotNow: "Pubblicazione della v{v} rimandata", authorsOnly: "solo i suoi autori", undelivered: "La tua risposta «{m}» non è ancora arrivata a Tigo.", resend: "Invia di nuovo", journalGone: "Il registro cita una v{v}, ma l’app non è più online.", nobody: "nessuno", accounts1: "1 account", accountsN: "{n} account", groups1: "1 gruppo", groupsN: "{n} gruppi", anyone: "chiunque abbia il link", andOthers: "e altri {n}", onlineLogin: "Online: con accesso", onlinePublic: "Online: link pubblico", settingsChanged: "Le impostazioni di accesso sono cambiate dalla v{v}.", accessLater: "Ogni cambio di accesso apparirà alla pubblicazione.", goTitle: "Pubblicare la v{v} di {app}?", goInside: "La v{v} contiene", goOutside: "Non nella v{v}", goButton: "Pubblica la v{v}", notNowButton: "Non ora", errorsN: "{n} errori", noError: "nessun errore", warnings1: "1 avviso", warningsN: "{n} avvisi", checkedLabel: "Verificato", reachLabel: "Chi la vedrà", losingLabel: "Perde l’accesso", gainingLabel: "Ottiene l’accesso", decisionHead: "Decisione", validationHead: "Da convalidare", goHead: "Il tuo via", otherAnswer: "Altra risposta…", decideLater: "Decidere più tardi", send: "Invia", ownPlaceholder: "La tua risposta…", validateButton: "Convalida", retouchButton: "Ritocca", retouchPlaceholder: "Cosa cambiare…", validateMessage: "È convalidato.", goMessage: "Pubblica la v{v}.", beforeLabel: "Prima · online v{v}", afterLabel: "Dopo · dal vivo", neverPublished: "Mai pubblicata", beforeTab: "Prima", afterTab: "Dopo", cardFailed: "Il clic non è stato registrato. Riprova.", role_edit: "modifica", role_responses: "risposte", role_shared: "condivisione", role_invited: "invito", role_anonymous: "anonimo", role_access: "accesso", requests: "Richieste", none: "Nessuna richiesta per ora", nothingWaiting: "Niente ti aspetta", onlineShort: "v{v} online", waiting1: "1 ti aspetta", waitingN: "{n} ti aspettano", inProgress: "{n} in corso", notStarted: "{n} non iniziate", done1: "1 fatta", doneN: "{n} fatte", listTitle: "Richieste per {app}", listTitleNoApp: "Richieste per questa app", groupWaiting: "Ti aspettano", groupInProgress: "In corso", groupNotStarted: "Non iniziate", groupDone: "Fatte", groupDoneSince: "Fatte dalla v{v}", onlineSince: "v{v} online dal {d}", onlineNoDate: "v{v} online", notPublished: "Non ancora pubblicata", pending1: "1 modifica convalidata non è ancora online.", pendingN: "{n} modifiche convalidate non sono ancora online.", allOnline: "Tutto ciò che è fatto è online.", nothingYet: "Niente è ancora fatto.", prepare: "Prepara la v{v}", preparePrompt: "Prepara la pubblicazione della v{v}: dimmi cosa contiene prima di pubblicare.", decide: "Decidere", look: "Vedere", putOff: "Decisione rimandata", after: "Dopo «{t}»", page: "Pagina {p}", attachment: "Da {a}", attachmentGone: "acquisizione eliminata con la sua conversazione", status_to_decide: "Da decidere", status_to_validate: "Da convalidare", status_in_progress: "In corso", status_not_started: "Non iniziata", status_done: "Convalidata", menu: "Altre azioni", journal: "Registro delle decisioni", back: "Torna alle richieste", journalEmpty: "Nessuna decisione per ora.", change: "Cambia", recommended: "(Consigliato)", today: "oggi", clear: "Cancella le richieste e il registro di questa app", clearTitle: "Cancellare le richieste e il registro di {app}?", clearText: "Tigo dimenticherà ciò che è stato chiesto e deciso su questa app. L’app stessa non cambia.", clearConfirm: "Cancella", cancel: "Annulla", cleared: "Richieste e registro cancellati.", clearFailed: "Cancellazione non riuscita. Riprova.", openList: "Mostra le richieste", closeList: "Nascondi le richieste", putOffEntry: "Rimandata", changedFrom: "prima: {f}", validated: "Convalidata", retouch: "Modifica richiesta", published: "Pubblicata · v{v}", notNow: "Pubblicazione della v{v} rimandata", accessLost: "{n} hanno perso l’accesso", accessGained: "{n} hanno ottenuto l’accesso", app: "questa app" },
+                    es: { foldRefused: "Visto bueno dado · v{v} · no salió nada", refusedDraft: "No se publicó nada: la aplicación cambió desde su visto bueno.", refusedExpired: "No se publicó nada: su visto bueno tiene más de 10 minutos.", refusedAccess: "No se publicó nada: quién verá la aplicación cambió desde su visto bueno.", refusedNoGo: "No se publicó nada: Tigo intentó publicar sin su visto bueno.", refusedOther: "No se publicó nada: la publicación no se completó.", refusedCardHint: "Esta es la tarjeta actualizada: revísela y vuelva a publicar.", foldDecided: "Decidido · {t}: {a}", foldPutOff: "Decisión aplazada · {t}", foldValidated: "Validado · {t}", foldRetouch: "Cambios pedidos · {t}", foldGo: "Visto bueno dado · v{v}", foldPublished: "Publicada · v{v}", foldNotNow: "Publicación de la v{v} aplazada", authorsOnly: "solo sus autores", undelivered: "Su respuesta «{m}» aún no ha llegado a Tigo.", resend: "Enviar de nuevo", journalGone: "El registro menciona una v{v}, pero la app ya no está en línea.", nobody: "nadie", accounts1: "1 cuenta", accountsN: "{n} cuentas", groups1: "1 grupo", groupsN: "{n} grupos", anyone: "cualquiera con el enlace", andOthers: "y {n} más", onlineLogin: "En línea: con inicio de sesión", onlinePublic: "En línea: enlace público", settingsChanged: "Los ajustes de acceso cambiaron desde la v{v}.", accessLater: "Cualquier cambio de acceso se mostrará al publicar.", goTitle: "¿Publicar la v{v} de {app}?", goInside: "La v{v} contiene", goOutside: "No en la v{v}", goButton: "Publicar la v{v}", notNowButton: "Ahora no", errorsN: "{n} errores", noError: "ningún error", warnings1: "1 aviso", warningsN: "{n} avisos", checkedLabel: "Verificado", reachLabel: "Quién la verá", losingLabel: "Pierde el acceso", gainingLabel: "Obtiene el acceso", decisionHead: "Decisión", validationHead: "Por validar", goHead: "Su visto bueno", otherAnswer: "Otra respuesta…", decideLater: "Decidir más tarde", send: "Enviar", ownPlaceholder: "Su respuesta…", validateButton: "Validar", retouchButton: "Retocar", retouchPlaceholder: "Qué cambiar…", validateMessage: "Está validado.", goMessage: "Publica la v{v}.", beforeLabel: "Antes · en línea v{v}", afterLabel: "Después · en directo", neverPublished: "Nunca publicada", beforeTab: "Antes", afterTab: "Después", cardFailed: "El clic no se registró. Inténtelo de nuevo.", role_edit: "edición", role_responses: "respuestas", role_shared: "compartido", role_invited: "invitación", role_anonymous: "anónimo", role_access: "acceso", requests: "Solicitudes", none: "Ninguna solicitud por ahora", nothingWaiting: "Nada le espera", onlineShort: "v{v} en línea", waiting1: "1 le espera", waitingN: "{n} le esperan", inProgress: "{n} en curso", notStarted: "{n} sin empezar", done1: "1 hecha", doneN: "{n} hechas", listTitle: "Solicitudes de {app}", listTitleNoApp: "Solicitudes de esta app", groupWaiting: "Le esperan", groupInProgress: "En curso", groupNotStarted: "Sin empezar", groupDone: "Hechas", groupDoneSince: "Hechas desde la v{v}", onlineSince: "v{v} en línea desde el {d}", onlineNoDate: "v{v} en línea", notPublished: "Aún no publicada", pending1: "1 cambio validado aún no está en línea.", pendingN: "{n} cambios validados aún no están en línea.", allOnline: "Todo lo hecho está en línea.", nothingYet: "Aún no hay nada hecho.", prepare: "Preparar la v{v}", preparePrompt: "Prepara la publicación de la v{v}: dime qué contiene antes de publicar.", decide: "Decidir", look: "Ver", putOff: "Decisión aplazada", after: "Después de «{t}»", page: "Página {p}", attachment: "Desde {a}", attachmentGone: "captura eliminada con su conversación", status_to_decide: "Por decidir", status_to_validate: "Por validar", status_in_progress: "En curso", status_not_started: "Sin empezar", status_done: "Validada", menu: "Más acciones", journal: "Registro de decisiones", back: "Volver a las solicitudes", journalEmpty: "Ninguna decisión por ahora.", change: "Cambiar", recommended: "(Recomendado)", today: "hoy", clear: "Borrar las solicitudes y el registro de esta app", clearTitle: "¿Borrar las solicitudes y el registro de {app}?", clearText: "Tigo olvidará lo que se pidió y decidió en esta app. La app en sí no cambia.", clearConfirm: "Borrar", cancel: "Cancelar", cleared: "Solicitudes y registro borrados.", clearFailed: "No se pudo borrar. Inténtelo de nuevo.", openList: "Mostrar las solicitudes", closeList: "Ocultar las solicitudes", putOffEntry: "Aplazada", changedFrom: "antes: {f}", validated: "Validado", retouch: "Cambios pedidos", published: "Publicada · v{v}", notNow: "Publicación de la v{v} aplazada", accessLost: "{n} perdieron el acceso", accessGained: "{n} obtuvieron el acceso", app: "esta app" }
+                };
+                var language = "en";
+                try {
+                    language = ("" + (this.global && this.global.currentLanguage ? this.global.currentLanguage() : (this.translate && this.translate.currentLang ? this.translate.currentLang : "en"))).substring(0, 2).toLowerCase();
+                } catch (e) {}
+                var table: any = texts[language] || texts.en;
+                var text: string = table[key] != null ? table[key] : (texts.en[key] != null ? texts.en[key] : key);
+                values = values || {};
+                return text.replace(/\{(\w+)\}/g, (all: string, name: string) => values[name] != null ? String(values[name]) : all);
+            }
+            public pmLanguage() {
+                try { return ("" + (this.global && this.global.currentLanguage ? this.global.currentLanguage() : (this.translate && this.translate.currentLang ? this.translate.currentLang : "en"))).substring(0, 2).toLowerCase(); } catch (e) {}
+                return "en";
+            }
+            public pmAppName() {
+                var name = String((this.local && this.local.NoCodeSelectedFormName) || "").trim();
+                return name.length ? name : this.pmText("app");
+            }
+            public pmTitle() {
+                var name = String((this.local && this.local.NoCodeSelectedFormName) || "").trim();
+                return name.length ? this.pmText("listTitle", { app: name }) : this.pmText("listTitleNoApp");
+            }
+            public pmOnlineVersion(pm: any) {
+                // the version online: the catalog of the open application says it for sure ("" when never published), else the list
+                var catalog: any = (this.local && this.local.NoCodeContextCatalog) || {};
+                var form: any = catalog.selectedForm || null;
+                var known: any = form && String(form.id) === this.pmFormId() && form.publication && typeof form.publication === "object" ? form.publication : null;
+                if (known && String(known.status || "").trim() === "never") { return ""; }
+                if (known && String(known.version || "").trim()) { return String(known.version).trim(); }
+                return pm && pm.online ? String(pm.online.version) : "";
+            }
+            public pmStrip(pm: any) {
+                // the counts of the strip; an empty list, or nothing left for the user, says so in words
+                if (!pm) { return { empty: "", parts: [] }; }
+                if (pm.empty) { return { empty: this.pmText("none"), parts: [] }; }
+                var c: any = pm.counts;
+                // the done requests the list shows (not online yet): the strip and the list say the same number
+                var done = c.done;
+                if (!c.waiting && !c.inProgress && !c.notStarted) {
+                    var online = this.pmOnlineVersion(pm);
+                    return { empty: this.pmText("nothingWaiting") + (online ? " · " + this.pmText("onlineShort", { v: online }) : ""), parts: [] };
+                }
+                var parts: any[] = [];
+                if (c.waiting) { parts.push({ kind: "waiting", text: this.pmText(c.waiting > 1 ? "waitingN" : "waiting1", { n: c.waiting }) }); }
+                if (c.inProgress) { parts.push({ kind: "progress", text: this.pmText("inProgress", { n: c.inProgress }) }); }
+                if (!c.waiting && !c.inProgress && c.notStarted) { parts.push({ kind: "notstarted", text: this.pmText("notStarted", { n: c.notStarted }) }); }
+                if (done) { parts.push({ kind: "done", text: this.pmText(done > 1 ? "doneN" : "done1", { n: done }) }); }
+                return { empty: "", parts: parts };
+            }
+            public pmGroups(pm: any) {
+                if (!pm) { return []; }
+                var groups: any[] = [
+                    { kind: "waiting", title: this.pmText("groupWaiting"), items: pm.groups.waiting },
+                    { kind: "progress", title: this.pmText("groupInProgress"), items: pm.groups.inProgress },
+                    { kind: "notstarted", title: this.pmText("groupNotStarted"), items: pm.groups.notStarted },
+                    { kind: "done", title: this.pmOnlineVersion(pm) ? this.pmText("groupDoneSince", { v: this.pmOnlineVersion(pm) }) : this.pmText("groupDone"), items: pm.groups.done }
+                ];
+                return groups.filter((g: any) => g.items && g.items.length);
+            }
+            public pmPageText(name: any) {
+                // a page named "Page 1" is said as is, never "Page Page 1"
+                var page = String(name || "").trim();
+                return /^(page|pagina|página)\b/i.test(page) ? page : this.pmText("page", { p: page });
+            }
+            public pmItemLine(item: any) {
+                var parts: string[] = [];
+                if (item.putOff === true || item.putOff === "true") { parts.push(this.pmText("putOff")); }
+                else if (item.question && item.status === "to_decide") { parts.push(String(item.question)); }
+                else if (item.note) { parts.push(String(item.note)); }
+                if (item.afterTitle) { parts.push(this.pmText("after", { t: item.afterTitle })); }
+                else if (item.page && !item.note && !(item.question && item.status === "to_decide")) { parts.push(this.pmPageText(item.page)); }
+                if (item.attachment && (item.attachment.available === false || item.attachment.available === "false")) { parts.push(this.pmText("attachmentGone")); }
+                return parts.join(" · ");
+            }
+            public pmPublication(pm: any) {
+                // the last box of the list: what is online (the catalog of the open application says it for sure, the list adds the
+                // date it saw), what is not yet, and the next version to prepare; nothing is said that is not known
+                if (!pm) { return null; }
+                var catalog: any = (this.local && this.local.NoCodeContextCatalog) || {};
+                var form: any = catalog.selectedForm || null;
+                var known: any = form && String(form.id) === this.pmFormId() && form.publication && typeof form.publication === "object" ? form.publication : null;
+                var status = known ? String(known.status || "").trim() : "";
+                var version = this.pmOnlineVersion(pm);
+                var pending = pm.counts.done;
+                if (!version && status !== "never" && !pending) { return null; }
+                var date = "";
+                if (version && pm.online && String(pm.online.version) === version && pm.online.at) {
+                    try { date = new Date(pm.online.at).toLocaleDateString(this.pmLanguage(), { day: "2-digit", month: "2-digit" }); } catch (e) {}
+                }
+                var next = /^[0-9]+$/.test(version) ? String(Number(version) + 1) : (status === "never" ? "1" : "");
+                // the catalog says never published while the list saw a version online: the catalog is right, the box says why the
+                // journal speaks of that version and offers no first version beside it
+                var gone = status === "never" && pm.online && String(pm.online.version || "").trim() ? String(pm.online.version) : "";
+                var lines: string[] = [];
+                if (gone) { lines.push(this.pmText("journalGone", { v: gone })); }
+                if (pending) { lines.push(this.pmText(pending > 1 ? "pendingN" : "pending1", { n: pending })); }
+                else if (version && pm.counts.online) { lines.push(this.pmText("allOnline")); }
+                return {
+                    title: version ? (date ? this.pmText("onlineSince", { v: version, d: date }) : this.pmText("onlineNoDate", { v: version })) : (status === "never" ? this.pmText("notPublished") : ""),
+                    line: lines.join(" "),
+                    next: pending && next && !gone ? next : ""
+                };
+            }
+            public pmPrepare(version: string) {
+                // put in the composer, never sent: the user completes or sends it
+                var text = this.pmText("preparePrompt", { v: version });
+                this.local.Question = text;
+                if (this.chatfooter && this.chatfooter.setQuestionText) { this.chatfooter.setQuestionText(text, true); }
+                this.pmToggle(false);
+            }
+            public pmWhen(at: string) {
+                var date = new Date(at);
+                if (isNaN(date.getTime())) { return ""; }
+                var language = this.pmLanguage();
+                var time = date.toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit" });
+                var today = new Date();
+                if (date.toDateString() === today.toDateString()) { return time + " · " + this.pmText("today"); }
+                return date.toLocaleDateString(language, { day: "2-digit", month: "2-digit" }) + " · " + time;
+            }
+            public pmEntryTitle(entry: any) {
+                if (entry.kind === "published") { return this.pmText("published", { v: entry.version || "?" }); }
+                if (entry.kind === "not_now") { return this.pmText("notNow", { v: entry.version || "?" }); }
+                return String(entry.question || entry.title || "");
+            }
+            public pmEntryAnswer(entry: any) {
+                if (entry.kind === "decided" || entry.kind === "changed") { return String(entry.answer || ""); }
+                if (entry.kind === "put_off") { return this.pmText("putOffEntry"); }
+                if (entry.kind === "validated") { return this.pmText("validated"); }
+                if (entry.kind === "retouch") { return this.pmText("retouch"); }
+                if (entry.kind === "published") {
+                    var parts: string[] = [];
+                    if (Number(entry.gainingCount) > 0) { parts.push(this.pmText("accessGained", { n: entry.gainingCount })); }
+                    if (Number(entry.losingCount) > 0) { parts.push(this.pmText("accessLost", { n: entry.losingCount })); }
+                    return parts.join(" · ");
+                }
+                return "";
+            }
+            public pmEntryDetail(entry: any) {
+                var parts: string[] = [];
+                if (entry.kind === "changed" && entry.from) { parts.push(this.pmText("changedFrom", { f: entry.from })); }
+                if (entry.request) { parts.push(String(entry.request)); }
+                else if (entry.page) { parts.push(this.pmPageText(entry.page)); }
+                return parts.join(" · ");
+            }
+            public pmToggle(open?: boolean) {
+                var local: any = this.local;
+                local.PmSheetOpen = typeof open === "boolean" ? open : local.PmSheetOpen !== true;
+                local.PmMenuOpen = false;
+                local.PmConfirmClear = false;
+                if (!local.PmSheetOpen) { local.PmJournal = false; local.PmNotice = ""; }
+                this.tick();
+            }
+            public pmToggleMenu() {
+                this.local.PmMenuOpen = this.local.PmMenuOpen !== true;
+                this.tick();
+            }
+            public pmShowJournal(show: boolean) {
+                this.local.PmJournal = show === true;
+                this.local.PmMenuOpen = false;
+                this.local.PmConfirmClear = false;
+                this.tick();
+            }
+            public pmOpen(target: any) {
+                // a card of the thread (decision, validation, go): opened from the list or the journal
+                this.local.PmFocus = target || null;
+                this.pmToggle(false);
+            }
+            public pmAskClear() {
+                this.local.PmMenuOpen = false;
+                this.local.PmConfirmClear = true;
+                this.local.PmNotice = "";
+                this.tick();
+            }
+            public pmCancelClear() {
+                this.local.PmConfirmClear = false;
+                this.tick();
+            }
+            public pmClear() {
+                // the user removes the list and the journal of this application (the file of the Assistant): asked once, confirmed
+                var local: any = this.local;
+                var formId = this.pmFormId();
+                if (!formId || local.PmClearing === true) { return; }
+                local.PmClearing = true;
+                var done = (result: any) => {
+                    local.PmClearing = false;
+                    local.PmConfirmClear = false;
+                    local.PmJournal = false;
+                    if (local.PmFormId !== formId) { return; }
+                    if (result && result.ok === true) {
+                        local.PmProject = this.pmShape(result.project || { formId: formId, empty: true });
+                        local.PmNotice = this.pmText("cleared");
+                    } else {
+                        local.PmNotice = this.pmText("clearFailed");
+                    }
+                    this.tick();
+                };
+                try {
+                    this.c8o.callJsonObject("lib_ConvertigoAssistant.AgentProjectAction", { formId: formId, action: "clear" }).async()
+                        .then((response: any) => done(response && response.result ? response.result : null)).catch(() => done(null));
+                } catch (e) { done(null); }
+            }
+            public pmCardsFor(item: any) {
+                // the open cards of the list (a decision, a change to validate, the go) under the last answer of the conversation,
+                // once its turn is over; a card the list or the journal asked to open (put off, or to change) too
+                if (!item || !this.pmActive() || this.local.IsProcessing === true) { return null; }
+                if (!this.lastAgentMessageItem || item !== this.lastAgentMessageItem()) { return null; }
+                var calls: any[] = Array.isArray(item.projectCalls) ? item.projectCalls : [];
+                var pm: any = this.pmView();
+                var key = String(item.id || "") + ":" + calls.length;
+                if (pm && this.local.PmSyncedTurn !== key) {
+                    // a new answer: the server applied its calls and confirmed (or kept) the lines of the clicks; read the list again
+                    // once, without closing what the user opened
+                    this.local.PmSyncedTurn = key;
+                    this.pmLoad();
+                }
+                if (!pm) { return null; }
+                var focus: any = this.local.PmFocus || {};
+                var decisions = pm.decisions.filter((d: any) => d.state === "open" || (d.state === "put_off" && focus.decisionId === d.id));
+                if (focus.change && focus.decisionId) {
+                    var decided = pm.decided.find((d: any) => d.id === focus.decisionId);
+                    if (decided && !decisions.some((d: any) => d.id === decided.id)) { decisions = decisions.concat([decided]); }
+                }
+                // an answer whose message did not reach the agent (a send that failed): said, and sent again on demand
+                var undelivered = pm.undelivered.slice(-2);
+                var cards = { decisions: decisions.slice(-1), validations: pm.validations.slice(-1), publish: pm.publish, calls: calls, undelivered: undelivered };
+                return cards.decisions.length || cards.validations.length || cards.publish || cards.undelivered.length ? cards : null;
+            }
+            public pmResend(entry: any) {
+                // the message of a card answered while its send failed: the next send carries its line, once
+                var message = String((entry && entry.message) || "");
+                if (message.length && this.chatfooter && this.chatfooter.setQuestionText && this.chatfooter.submitQuestionFromUI) {
+                    this.chatfooter.setQuestionText(message, false);
+                    this.chatfooter.submitQuestionFromUI(null);
+                }
+            }
+            public pmFoldedFor(item: any) {
+                // the cards answered in the turn of this answer, each folded in one line at its place (from the list, so after a
+                // reload too): Decided with Changer, put off with Decide, Validated, Changes asked, Go given, Published, not now
+                if (!item || !this.pmActive() || !this.local || !this.local.PmProject) { return null; }
+                var runId = String(item.id == null ? "" : item.id);
+                if (!runId.length) { return null; }
+                var lines = (this.local.PmProject.folded || []).filter((f: any) => f && String(f.runId) === runId);
+                return lines.length ? lines : null;
+            }
+            public pmFoldedText(f: any) {
+                if (f.kind === "decided") { return this.pmText("foldDecided", { t: f.title, a: f.answer }); }
+                if (f.kind === "put_off") { return this.pmText("foldPutOff", { t: f.title }); }
+                if (f.kind === "validated") { return this.pmText("foldValidated", { t: f.title }); }
+                if (f.kind === "retouch") { return this.pmText("foldRetouch", { t: f.title }); }
+                if (f.kind === "go") { return this.pmText("foldGo", { v: f.version }); }
+                if (f.kind === "published") { return this.pmText("foldPublished", { v: f.version }); }
+                if (f.kind === "not_now") { return this.pmText("foldNotNow", { v: f.version }); }
+                // the go given, then nothing left (contract 3.7): the newer card says why; without one, the line says it
+                if (f.kind === "refused") { return f.newer === true || f.newer === "true" ? this.pmText("foldRefused", { v: f.version }) : this.pmRefusalText(f.refusal, false); }
+                return "";
+            }
+            public pmRefusalText(refusal: any, withCard: boolean) {
+                // why nothing was published after a go, or in its place: the lock of the go (go_required: no go, the draft changed,
+                // the go expired) or the access shown that changed (access_moved); any other refusal says only that nothing left
+                var r: any = refusal || {};
+                var reason = String(r.reason || "");
+                var code = String(r.code || "");
+                var key = reason === "draft_changed" ? "refusedDraft" : reason === "expired" ? "refusedExpired"
+                    : code === "access_moved" ? "refusedAccess" : (code === "go_required" || reason === "no_pass") ? "refusedNoGo" : "refusedOther";
+                return this.pmText(key) + (withCard ? " " + this.pmText("refusedCardHint") : "");
+            }
+            public pmTime(at: string) {
+                var date = new Date(at);
+                return isNaN(date.getTime()) ? "" : date.toLocaleTimeString(this.pmLanguage(), { hour: "2-digit", minute: "2-digit" });
+            }
+            public pmRequestTitle(requestId: string) {
+                var pm: any = this.local && this.local.PmProject;
+                if (!pm) { return ""; }
+                var all: any[] = [].concat(pm.groups.waiting, pm.groups.inProgress, pm.groups.notStarted, pm.groups.done);
+                var found: any = all.find((r: any) => r && r.id === requestId);
+                return found ? String(found.title || "") : "";
+            }
+            public pmFrameSrc(validation: any, before: boolean) {
+                // the framed viewer of the open application on this page: the draft live (after) or the version online (before);
+                // the address is made here from the application and the page, never taken from an answer
+                var formId = this.pmFormId();
+                var page = String((validation && validation.page && validation.page.techName) || "").trim();
+                if (!formId || !/^[A-Za-z0-9_-]{1,80}$/.test(page)) { return null; }
+                var base = String(window.location.href).split("/projects/")[0] + "/projects/C8Oforms/DisplayObjects/mobile/";
+                var url = base + "viewer/" + (before ? "published_" : "") + formId + "/:edit/:i?previewFrame=1&previewPage=" + encodeURIComponent(page);
+                var cache: any = this.local.PmFrames || (this.local.PmFrames = {});
+                if (!cache[url]) { cache[url] = this.pmSanitizer.bypassSecurityTrustResourceUrl(url); }
+                return cache[url];
+            }
+            public pmAccessView(publish: any, calls: any[]) {
+                // what the go card says of access (contract 3.5): computed, the accounts the tool answered in this turn (the list keeps
+                // only their numbers); never "personne" unless 0 was computed, never "as vN"
+                // the card asked in this turn, or the up-to-date card a refused publication answered with
+                var live: any = null;
+                (calls || []).forEach((c: any) => {
+                    var answer: any = c && c.answer;
+                    if (answer && c.kind === "publish" && answer.id === publish.id) { live = answer; }
+                    if (answer && c.kind === "published" && answer.card && answer.card.id === publish.id) { live = answer.card; }
+                });
+                var access: any = (live && live.access) || publish.access || { status: "unavailable" };
+                var stored: any = publish.access || {};
+                var number = (value: any) => Math.max(0, Number(value) || 0);
+                var role = (r: string) => this.pmText("role_" + r) !== "role_" + r ? this.pmText("role_" + r) : r;
+                var who = (list: any, count: number) => {
+                    var items: any[] = Array.isArray(list) ? list : (list && typeof list === "object" ? [list] : []);
+                    if (!count) { return this.pmText("nobody"); }
+                    if (!items.length) { return this.pmText(count > 1 ? "accountsN" : "accounts1", { n: count }); }
+                    var names = items.slice(0, 5).map((a: any) => {
+                        var name = a.kind === "anyone" ? this.pmText("anyone") : String(a.who || "");
+                        // "access" alone says no more than the name: only the roles that do are shown
+                        var roles = (Array.isArray(a.roles) ? a.roles : (a.roles ? [a.roles] : [])).filter((r: any) => String(r) !== "access").map(role).join(", ");
+                        return roles ? name + " · " + roles : name;
+                    });
+                    return names.join(" ; ") + (count > names.length ? " " + this.pmText("andOthers", { n: count - names.length }) : "");
+                };
+                if (String(access.status) !== "computed") {
+                    var current: any = publish.current || null;
+                    return {
+                        computed: false,
+                        online: current ? this.pmText(current.access === "anonymous" ? "onlinePublic" : "onlineLogin") : "",
+                        settingsChanged: (access.settingsChanged === true || access.settingsChanged === "true" || stored.settingsChanged === true) && current ? this.pmText("settingsChanged", { v: current.version }) : ""
+                    };
+                }
+                var losingCount = number(access.losingCount != null ? access.losingCount : stored.losingCount);
+                var gainingCount = number(access.gainingCount != null ? access.gainingCount : stored.gainingCount);
+                var first = access.firstPublication === true || access.firstPublication === "true" || stored.firstPublication === true;
+                var reach: any = access.reach || stored.reach || null;
+                var reachText = "";
+                if (reach) {
+                    var parts: string[] = [];
+                    if (number(reach.users)) { parts.push(this.pmText(number(reach.users) > 1 ? "accountsN" : "accounts1", { n: number(reach.users) })); }
+                    if (number(reach.groups)) { parts.push(this.pmText(number(reach.groups) > 1 ? "groupsN" : "groups1", { n: number(reach.groups) })); }
+                    if (reach.anyone === true || reach.anyone === "true") { parts.push(this.pmText("anyone")); }
+                    reachText = parts.join(", ");
+                }
+                // who will see it is always said; a publication that reaches no account and no group stays with its authors. A first
+                // publication takes access from nobody: no line on losing (and none on gaining, as the Studio shows it)
+                // red for a real loss only (at least one account), green for a real gain; a computed zero is good news, said plainly
+                return {
+                    computed: true,
+                    losing: first ? "" : who(access.losing, losingCount),
+                    losingAlert: !first && losingCount > 0,
+                    gaining: first ? "" : who(access.gaining, gainingCount),
+                    gainingPositive: !first && gainingCount > 0,
+                    reach: reachText || this.pmText("authorsOnly")
+                };
+            }
+            public pmGoView(publish: any) {
+                var pm: any = this.local && this.local.PmProject;
+                var version = String(publish.version || "");
+                var inside = pm ? pm.groups.done.map((r: any) => r.title) : [];
+                var outside = pm ? [].concat(pm.groups.waiting, pm.groups.inProgress, pm.groups.notStarted).map((r: any) => r.title) : [];
+                var validation: any = publish.validation || {};
+                var checked: string[] = [];
+                var errors = Math.max(0, Number(validation.errorCount) || 0), warnings = Math.max(0, Number(validation.warningCount) || 0);
+                checked.push(errors ? this.pmText("errorsN", { n: errors }) : this.pmText("noError"));
+                if (warnings) { checked.push(this.pmText(warnings > 1 ? "warningsN" : "warnings1", { n: warnings })); }
+                var checks: any[] = Array.isArray(publish.checks) ? publish.checks : (publish.checks ? [publish.checks] : []);
+                return {
+                    title: this.pmText("goTitle", { v: version, app: this.pmAppName() }),
+                    insideTitle: this.pmText("goInside", { v: version }),
+                    inside: inside,
+                    outside: outside.length ? this.pmText("goOutside", { v: version }) + " : " + outside.join(", ") + "." : "",
+                    checked: checked.concat(checks.map((c: any) => String(c))).join(" · "),
+                    note: String(publish.note || ""),
+                    button: this.pmText("goButton", { v: version })
+                };
+            }
+            public pmCardInput(id: string) {
+                var input: any = this.local.PmCardInput;
+                return input && input.id === id ? input : null;
+            }
+            public pmOpenInput(id: string, kind: string) {
+                this.local.PmCardInput = { id: id, kind: kind, text: "" };
+                this.tick();
+            }
+            public pmAct(input: any) {
+                // a click of a card: recorded by AgentProjectAction, then its message sent as the message of the user (none for put off and
+                // not now); the list comes back with the answer
+                var local: any = this.local;
+                var formId = this.pmFormId();
+                if (!formId || local.PmActing === true) { return; }
+                var params: any = { formId: formId, action: String(input.action) };
+                ["decisionId", "validationId", "publishId", "option", "text"].forEach((k: string) => {
+                    if (input[k] != null && String(input[k]).trim().length) { params[k] = String(input[k]); }
+                });
+                local.PmActing = true;
+                local.PmCardError = "";
+                var done = (result: any) => {
+                    local.PmActing = false;
+                    if (local.PmFormId !== formId) { return; }
+                    if (result && result.project) { local.PmProject = this.pmShape(result.project); }
+                    if (result && result.ok === true) {
+                        local.PmFocus = null;
+                        local.PmCardInput = null;
+                        var message = String(result.message || "");
+                        if (message.length && this.chatfooter && this.chatfooter.setQuestionText && this.chatfooter.submitQuestionFromUI) {
+                            this.chatfooter.setQuestionText(message, false);
+                            this.chatfooter.submitQuestionFromUI(null);
+                        }
+                    } else {
+                        local.PmCardError = this.pmText("cardFailed");
+                    }
+                    this.tick();
+                };
+                try {
+                    this.c8o.callJsonObject("lib_ConvertigoAssistant.AgentProjectAction", params).async()
+                        .then((response: any) => done(response && response.result ? response.result : null)).catch(() => done(null));
+                } catch (e) { done(null); }
+            }
             public getNoCodeStarterSuggestions() {
                 // The starters of No Code when no application is open (the list of applications, 10/12): what a user would type, in
                 // their voice, short, open where they complete it, put in the composer and never sent; never a word on skills, tools
@@ -12653,6 +13139,9 @@ title: Tigo
                     →: |
                       if (page.postponeAgentStackOffer) { page.postponeAgentStackOffer(); }
                       resolve();
+  ↓ProjectStrip [ngx.components.UICustom-1797610000101]: 
+    comment: 'No Code project-manager mode (stage 1): the strip of the requests of the open application, its list, the publication state, the journal of decisions and the clearing of both (pmView, js/nocode_project.js).'
+    htmlTemplate: '<div *ngIf="pmView() as pm" class="tigo-pm" [class.is-open]="local?.PmSheetOpen === true"><button type="button" class="tigo-pm-strip" (click)="pmToggle()" [attr.aria-expanded]="local?.PmSheetOpen === true" aria-controls="tigo-pm-sheet" [attr.aria-label]="pmText(local?.PmSheetOpen === true ? ''closeList'' : ''openList'')"><span class="tigo-pm-strip-label">{{pmText(''requests'')}}</span><ion-icon class="tigo-pm-strip-icon" name="list-outline" aria-hidden="true"></ion-icon><span class="tigo-pm-strip-counts"><ng-container *ngIf="pmStrip(pm) as s"><span *ngIf="s.empty" class="tigo-pm-strip-empty">{{s.empty}}</span><ng-container *ngFor="let part of s.parts; let i = index"><span *ngIf="i" class="tigo-pm-sep" aria-hidden="true">·</span><span class="tigo-pm-count" [ngClass]="''is-'' + part.kind"><span class="tigo-pm-dot" aria-hidden="true"></span>{{part.text}}</span></ng-container></ng-container></span><ion-icon class="tigo-pm-chevron" [name]="local?.PmSheetOpen === true ? ''chevron-up'' : ''chevron-down''" aria-hidden="true"></ion-icon></button><div *ngIf="local?.PmSheetOpen === true" class="tigo-pm-backdrop" (click)="pmToggle(false)"></div><section *ngIf="local?.PmSheetOpen === true" id="tigo-pm-sheet" class="tigo-pm-sheet" [attr.aria-label]="pmTitle()"><div class="tigo-pm-sheet-head"><button *ngIf="local?.PmJournal === true" type="button" class="tigo-pm-icon-button" (click)="pmShowJournal(false)" [attr.aria-label]="pmText(''back'')"><ion-icon name="arrow-back" aria-hidden="true"></ion-icon></button><p class="tigo-pm-sheet-title">{{local?.PmJournal === true ? pmText(''journal'') : pmTitle()}}</p><button type="button" class="tigo-pm-icon-button" (click)="pmToggleMenu()" [attr.aria-expanded]="local?.PmMenuOpen === true" [attr.aria-label]="pmText(''menu'')"><ion-icon name="ellipsis-horizontal" aria-hidden="true"></ion-icon></button><div *ngIf="local?.PmMenuOpen === true" class="tigo-pm-menu" role="menu"><button *ngIf="local?.PmJournal !== true" type="button" role="menuitem" (click)="pmShowJournal(true)"><ion-icon name="book-outline" aria-hidden="true"></ion-icon><span>{{pmText(''journal'')}}</span></button><button type="button" role="menuitem" class="is-danger" (click)="pmAskClear()"><ion-icon name="trash-outline" aria-hidden="true"></ion-icon><span>{{pmText(''clear'')}}</span></button></div></div><div *ngIf="local?.PmConfirmClear === true" class="tigo-pm-confirm" role="alertdialog" aria-labelledby="tigo-pm-confirm-title" aria-describedby="tigo-pm-confirm-text"><p id="tigo-pm-confirm-title" class="tigo-pm-confirm-title">{{pmText(''clearTitle'', { app: pmAppName() })}}</p><p id="tigo-pm-confirm-text" class="tigo-pm-confirm-text">{{pmText(''clearText'')}}</p><div class="tigo-pm-confirm-actions"><button type="button" class="tigo-pm-button is-danger" [disabled]="local?.PmClearing === true" (click)="pmClear()">{{pmText(''clearConfirm'')}}</button><button type="button" class="tigo-pm-button" (click)="pmCancelClear()">{{pmText(''cancel'')}}</button></div></div><p *ngIf="local?.PmNotice" class="tigo-pm-notice" role="status">{{local.PmNotice}}</p><div class="tigo-pm-sheet-body"><ng-container *ngIf="local?.PmJournal !== true"><p *ngIf="pm.empty" class="tigo-pm-empty">{{pmText(''none'')}}</p><ng-container *ngFor="let group of pmGroups(pm)"><p class="tigo-pm-group" [ngClass]="''is-'' + group.kind">{{group.title}} <span class="tigo-pm-group-count">{{group.items.length}}</span></p><ng-container *ngIf="group.kind !== ''done''"><div *ngFor="let item of group.items" class="tigo-pm-item"><span class="tigo-pm-pill" [ngClass]="''is-'' + item.status">{{pmText(''status_'' + item.status)}}</span><p class="tigo-pm-item-title">{{item.title}}</p><p *ngIf="pmItemLine(item) as line" class="tigo-pm-item-line">{{line}}</p><button *ngIf="item.decisionId" type="button" class="tigo-pm-button is-small" (click)="pmOpen({ decisionId: item.decisionId })">{{pmText(''decide'')}}</button><button *ngIf="item.validationId" type="button" class="tigo-pm-button is-small" (click)="pmOpen({ validationId: item.validationId })">{{pmText(''look'')}}</button></div></ng-container><div *ngIf="group.kind === ''done''" class="tigo-pm-done"><p *ngFor="let item of group.items" class="tigo-pm-done-line"><ion-icon name="checkmark" aria-hidden="true"></ion-icon><span>{{item.title}}</span></p></div></ng-container><div *ngIf="pmPublication(pm) as pub" class="tigo-pm-pub"><p *ngIf="pub.title" class="tigo-pm-pub-title"><ion-icon name="globe-outline" aria-hidden="true"></ion-icon><span>{{pub.title}}</span></p><p *ngIf="pub.line" class="tigo-pm-pub-line">{{pub.line}}</p><button *ngIf="pub.next" type="button" class="tigo-pm-button" (click)="pmPrepare(pub.next)"><ion-icon name="globe-outline" aria-hidden="true"></ion-icon><span>{{pmText(''prepare'', { v: pub.next })}}</span></button></div></ng-container><ng-container *ngIf="local?.PmJournal === true"><p *ngIf="!pm.journal.length" class="tigo-pm-empty">{{pmText(''journalEmpty'')}}</p><div *ngFor="let entry of pm.journal" class="tigo-pm-entry"><div class="tigo-pm-entry-head"><span class="tigo-pm-entry-when">{{pmWhen(entry.at)}}</span><button *ngIf="(entry.kind === ''decided'' || entry.kind === ''changed'') && (entry.current === true || entry.current === ''true'')" type="button" class="tigo-pm-link" (click)="pmOpen({ decisionId: entry.id, change: true })">{{pmText(''change'')}}</button></div><p class="tigo-pm-entry-title">{{pmEntryTitle(entry)}}</p><p *ngIf="pmEntryAnswer(entry) as answer" class="tigo-pm-entry-answer"><ion-icon name="checkmark" aria-hidden="true"></ion-icon><span>{{answer}}</span><span *ngIf="entry.recommended === true || entry.recommended === ''true''" class="tigo-pm-rec">{{pmText(''recommended'')}}</span></p><p *ngIf="pmEntryDetail(entry) as detail" class="tigo-pm-entry-detail">{{detail}}</p></div></ng-container></div></section></div>'
 ↓Content [ngx.components.UIDynamicElement-1772100000030]: 
   beanData: '{"ionBean":"Content","Padding":"plain:ion-no-padding"}'
   identifier: content
@@ -21683,6 +22172,9 @@ title: Tigo
                           →: |
                             		page.copyAgentMessage(props.stack.root.scope.item);
                             		resolve();
+            ↓ProjectCards [ngx.components.UICustom-1797610000103]: 
+              comment: 'Under the last answer - the open cards of the No Code project-manager mode (a decision, a change to validate, the go), from the list of the open application; a click records it (AgentProjectAction) and sends its message (pmCardsFor, pmAct).'
+              htmlTemplate: '<div *ngIf="pmFoldedFor(item) as folded" class="tigo-pm-folded"><p *ngFor="let f of folded" class="tigo-pm-folded-line" [ngClass]="''is-'' + f.kind"><ion-icon [name]="f.kind === ''put_off'' || f.kind === ''not_now'' ? ''time-outline'' : (f.kind === ''retouch'' ? ''create-outline'' : (f.kind === ''refused'' ? ''alert-circle-outline'' : ''checkmark-circle-outline''))" aria-hidden="true"></ion-icon><span class="tigo-pm-folded-text">{{pmFoldedText(f)}}</span><button *ngIf="f.kind === ''decided''" type="button" class="tigo-pm-link" (click)="pmOpen({ decisionId: f.id, change: true })">{{pmText(''change'')}}</button><button *ngIf="f.kind === ''put_off''" type="button" class="tigo-pm-link" (click)="pmOpen({ decisionId: f.id })">{{pmText(''decide'')}}</button></p></div><ng-container *ngIf="pmCardsFor(item) as cards"><p *ngIf="local?.PmCardError" class="tigo-pm-notice" role="alert">{{local.PmCardError}}</p><section *ngFor="let u of cards.undelivered" class="tigo-pm-card is-undelivered" role="status"><p class="tigo-pm-card-text">{{pmText(''undelivered'', { m: u.message })}}</p><div class="tigo-pm-card-actions"><button type="button" class="tigo-pm-button is-primary" (click)="pmResend(u)"><ion-icon name="refresh" aria-hidden="true"></ion-icon><span>{{pmText(''resend'')}}</span></button></div></section><section *ngFor="let d of cards.decisions" class="tigo-pm-card is-decision" [attr.aria-label]="pmText(''decisionHead'')"><div class="tigo-pm-card-head"><span class="tigo-pm-card-icon"><ion-icon name="help-circle-outline" aria-hidden="true"></ion-icon></span><span class="tigo-pm-card-kind">{{pmText(''decisionHead'')}}</span><span class="tigo-pm-card-time">{{pmTime(d.askedAt)}}</span></div><p class="tigo-pm-card-title">{{d.question}}</p><p *ngIf="d.why" class="tigo-pm-card-text">{{d.why}}</p><div class="tigo-pm-options" role="group" [attr.aria-label]="d.question"><button *ngFor="let o of d.options; let i = index" type="button" class="tigo-pm-option" [class.is-recommended]="o.recommended === true || o.recommended === ''true''" [disabled]="local?.PmActing === true" (click)="pmAct({ action: d.state === ''decided'' ? ''change'' : ''decide'', decisionId: d.id, option: i + 1 })"><span class="tigo-pm-radio" aria-hidden="true"></span><span class="tigo-pm-option-body"><span class="tigo-pm-option-label">{{o.label}}<span *ngIf="o.recommended === true || o.recommended === ''true''" class="tigo-pm-rec"> {{pmText(''recommended'')}}</span></span><span *ngIf="o.detail" class="tigo-pm-option-detail">{{o.detail}}</span></span></button></div><div *ngIf="pmCardInput(d.id) as input" class="tigo-pm-input"><textarea rows="2" [(ngModel)]="input.text" [attr.aria-label]="pmText(''ownPlaceholder'')" [placeholder]="pmText(''ownPlaceholder'')"></textarea><button type="button" class="tigo-pm-button is-primary" [disabled]="local?.PmActing === true || !input.text.trim()" (click)="pmAct({ action: ''decide_own'', decisionId: d.id, text: input.text })">{{pmText(''send'')}}</button></div><div class="tigo-pm-card-links"><button *ngIf="!pmCardInput(d.id) && d.state !== ''decided''" type="button" class="tigo-pm-link" (click)="pmOpenInput(d.id, ''own'')">{{pmText(''otherAnswer'')}}</button><button *ngIf="d.state === ''open''" type="button" class="tigo-pm-link is-muted" [disabled]="local?.PmActing === true" (click)="pmAct({ action: ''put_off'', decisionId: d.id })">{{pmText(''decideLater'')}}</button></div></section><section *ngFor="let v of cards.validations" class="tigo-pm-card is-validation" [attr.aria-label]="pmText(''validationHead'')"><div class="tigo-pm-card-head"><span class="tigo-pm-card-icon"><ion-icon name="eye-outline" aria-hidden="true"></ion-icon></span><span class="tigo-pm-card-kind">{{pmText(''validationHead'')}}</span><span class="tigo-pm-card-time">{{pmTime(v.askedAt)}}</span></div><p class="tigo-pm-card-title">{{v.title || pmRequestTitle(v.requestId)}}</p><p *ngIf="v.summary" class="tigo-pm-card-text">{{v.summary}}</p><div *ngIf="v.beforeVersion" class="tigo-pm-frame-tabs" role="group"><button type="button" [attr.aria-pressed]="local?.PmFrameSide === ''before''" [class.is-on]="local?.PmFrameSide === ''before''" (click)="local.PmFrameSide = ''before''">{{pmText(''beforeTab'')}}</button><button type="button" [attr.aria-pressed]="local?.PmFrameSide !== ''before''" [class.is-on]="local?.PmFrameSide !== ''before''" (click)="local.PmFrameSide = ''after''">{{pmText(''afterTab'')}}</button></div><div class="tigo-pm-frames" [class.show-before]="local?.PmFrameSide === ''before''" [class.is-single]="!v.beforeVersion"><figure *ngIf="v.beforeVersion && pmFrameSrc(v, true) as src" class="tigo-pm-frame is-before"><div class="tigo-pm-frame-box"><iframe [src]="src" loading="lazy" tabindex="-1" [attr.title]="pmText(''beforeLabel'', { v: v.beforeVersion })"></iframe></div><figcaption>{{pmText(''beforeLabel'', { v: v.beforeVersion })}}</figcaption></figure><figure *ngIf="pmFrameSrc(v, false) as src" class="tigo-pm-frame is-after"><div class="tigo-pm-frame-box"><iframe [src]="src" loading="lazy" tabindex="-1" [attr.title]="pmText(''afterLabel'')"></iframe></div><figcaption>{{pmText(''afterLabel'')}}<span *ngIf="v.neverPublished === true || v.neverPublished === ''true''" class="tigo-pm-never"> · {{pmText(''neverPublished'')}}</span></figcaption></figure></div><div *ngIf="pmCardInput(v.id) as input" class="tigo-pm-input"><textarea rows="2" [(ngModel)]="input.text" [attr.aria-label]="pmText(''retouchPlaceholder'')" [placeholder]="pmText(''retouchPlaceholder'')"></textarea><button type="button" class="tigo-pm-button is-primary" [disabled]="local?.PmActing === true || !input.text.trim()" (click)="pmAct({ action: ''retouch'', validationId: v.id, text: input.text })">{{pmText(''send'')}}</button></div><div class="tigo-pm-card-actions"><button type="button" class="tigo-pm-button is-primary" [disabled]="local?.PmActing === true" (click)="pmAct({ action: ''validate'', validationId: v.id, text: pmText(''validateMessage'') })"><ion-icon name="checkmark" aria-hidden="true"></ion-icon><span>{{pmText(''validateButton'')}}</span></button><button *ngIf="!pmCardInput(v.id)" type="button" class="tigo-pm-button" (click)="pmOpenInput(v.id, ''retouch'')"><ion-icon name="create-outline" aria-hidden="true"></ion-icon><span>{{pmText(''retouchButton'')}}</span></button></div></section><section *ngIf="cards.publish as p" class="tigo-pm-card is-go" [attr.aria-label]="pmText(''goHead'')"><ng-container *ngIf="pmGoView(p) as go"><div class="tigo-pm-card-head"><span class="tigo-pm-card-icon"><ion-icon name="globe-outline" aria-hidden="true"></ion-icon></span><span class="tigo-pm-card-kind">{{pmText(''goHead'')}}</span><span class="tigo-pm-card-time">{{pmTime(p.askedAt)}}</span></div><p *ngIf="p.notice" class="tigo-pm-card-notice" role="status"><ion-icon name="alert-circle-outline" aria-hidden="true"></ion-icon><span>{{pmRefusalText(p.notice, true)}}</span></p><p class="tigo-pm-card-title">{{go.title}}</p><p *ngIf="go.inside.length" class="tigo-pm-card-label">{{go.insideTitle}}</p><p *ngFor="let title of go.inside" class="tigo-pm-done-line"><ion-icon name="checkmark" aria-hidden="true"></ion-icon><span>{{title}}</span></p><p *ngIf="go.outside" class="tigo-pm-card-text">{{go.outside}}</p><div *ngIf="pmAccessView(p, cards.calls) as access" class="tigo-pm-access"><ng-container *ngIf="access.computed"><p *ngIf="access.reach"><b>{{pmText(''reachLabel'')}}</b> : {{access.reach}}</p><p *ngIf="access.gaining" [class.is-gaining]="access.gainingPositive"><b>{{pmText(''gainingLabel'')}}</b> : {{access.gaining}}</p><p *ngIf="access.losing" [class.is-losing]="access.losingAlert"><b>{{pmText(''losingLabel'')}}</b> : {{access.losing}}</p></ng-container><ng-container *ngIf="!access.computed"><p *ngIf="access.online">{{access.online}}</p><p>{{pmText(''accessLater'')}}</p><p *ngIf="access.settingsChanged" class="is-warning">{{access.settingsChanged}}</p></ng-container></div><p class="tigo-pm-card-text"><b>{{pmText(''checkedLabel'')}}</b> : {{go.checked}}</p><p *ngIf="go.note" class="tigo-pm-card-text">{{go.note}}</p><div class="tigo-pm-card-actions"><button type="button" class="tigo-pm-button is-primary" [disabled]="local?.PmActing === true" (click)="pmAct({ action: ''go'', publishId: p.id, text: pmText(''goMessage'', { v: p.version }) })"><ion-icon name="globe-outline" aria-hidden="true"></ion-icon><span>{{go.button}}</span></button><button type="button" class="tigo-pm-button" [disabled]="local?.PmActing === true" (click)="pmAct({ action: ''not_now'', publishId: p.id })">{{pmText(''notNowButton'')}}</button></div></ng-container></section></ng-container>'
             ↓NextSteps [ngx.components.UICustom-1797420000001]: 
               comment: 'Under the last answer - the offers of the agent at the end of the turn (MCP next-steps), merged with the suggestions of the state of the No Code application on another target, three at most: a click puts the prompt in the input bar and never sends it, the next message removes them.'
               htmlTemplate: '<div *ngIf="nextStepChips(item).length" class="agent-next-steps" role="group" [attr.aria-label]="agentUiText(''nextStepsTitle'')"><p class="agent-next-steps-title">{{agentUiText(''nextStepsTitle'')}}</p><div class="agent-next-steps-chips"><button *ngFor="let step of nextStepChips(item)" type="button" class="agent-next-step" [class.is-ui-action]="step.kind === ''ui-action''" [attr.title]="step.why || step.prompt" (click)="useNextStep(step, item)"><ion-icon [name]="step.icon" aria-hidden="true"></ion-icon><span class="agent-next-step-label">{{step.label}}</span></button></div><p *ngIf="item.nextStepHint" class="agent-next-steps-hint" role="status"><ion-icon name="information-circle-outline" aria-hidden="true"></ion-icon><span>{{item.nextStepHint}}</span></p></div>'
@@ -25489,6 +25981,7 @@ title: Tigo
             		target.unverified = aiData && aiData.unverified ? aiData.unverified : null;
             		// The offers of the agent at the end of the turn (MCP next-steps): chips under the answer, none after a failed turn.
             		target.nextSteps = !isFailed && aiData && aiData.nextSteps && aiData.nextSteps.length ? aiData.nextSteps : null;
+            		target.projectCalls = !isFailed && aiData && aiData.projectCalls && aiData.projectCalls.length ? aiData.projectCalls : null;
             		target.nextStepHint = "";
             		if (!target.author) {
             			target.author = "Assistant";
@@ -32308,3 +32801,162 @@ title: Tigo
           :host-context(html:not(.force-light)) .tigo-queue-notice { color: #f87171; }
           }
           :host-context(.force-dark) .tigo-queue-notice { color: #f87171; }'
+↓TigoProjectStyle [ngx.components.UIStyle-1797610000102]: 
+  comment: The strip of requests of the No Code project-manager mode, its list and journal (stage 1).
+  styleContent: 
+    - xmlizable: 
+      - ↑classname: com.twinsoft.convertigo.beans.common.FormatedContent
+      - com.twinsoft.convertigo.beans.common.FormatedContent: 
+        →: |
+          '/* No Code project-manager mode (stage 1): the strip of requests under the header, its list, the journal. */
+          .tigo-pm { box-sizing: border-box; grid-column: 1 / -1; position: relative; width: 100%; --pm-warn: #b45309; --pm-blue: #2563eb; --pm-green: #15803d; --pm-red: #b42318; --pm-line: var(--modern-border, rgba(127, 127, 127, 0.28)); --pm-muted: var(--modern-muted, #64748b); --pm-surface: var(--modern-surface, var(--ion-background-color, #ffffff)); --pm-accent: var(--ion-color-primary, #0e7490); }
+          ion-header:has(.tigo-pm.is-open) { z-index: 120; }
+          .tigo-pm-strip { align-items: center; background: color-mix(in srgb, var(--pm-surface) 92%, var(--pm-accent) 8%); border: 0; border-bottom: 1px solid var(--pm-line); color: inherit; cursor: pointer; display: flex; font: inherit; font-size: 13px; gap: 8px; height: 40px; padding: 0 12px 0 16px; text-align: left; width: 100%; }
+          .tigo-pm.is-open .tigo-pm-strip { background: color-mix(in srgb, var(--pm-surface) 84%, var(--pm-accent) 16%); position: relative; z-index: 32; }
+          .tigo-pm-strip:focus-visible { outline: 2px solid var(--pm-accent); outline-offset: -2px; }
+          .tigo-pm-strip-label { flex: 0 0 auto; font-weight: 700; }
+          .tigo-pm-strip-icon { display: none; flex: 0 0 auto; font-size: 16px; }
+          .tigo-pm-strip-counts { display: flex; flex: 1 1 auto; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
+          .tigo-pm-strip-empty { color: var(--pm-muted); overflow: hidden; text-overflow: ellipsis; }
+          .tigo-pm-count { align-items: center; display: inline-flex; font-weight: 600; gap: 5px; }
+          .tigo-pm-count.is-waiting { color: var(--pm-warn); }
+          .tigo-pm-count.is-progress { color: var(--pm-blue); }
+          .tigo-pm-count.is-done { color: var(--pm-green); }
+          .tigo-pm-count.is-notstarted { color: var(--pm-muted); }
+          .tigo-pm-dot { background: currentColor; border-radius: 50%; display: inline-block; height: 7px; width: 7px; }
+          .tigo-pm-sep { color: var(--pm-muted); }
+          .tigo-pm-chevron { color: var(--pm-muted); flex: 0 0 auto; font-size: 16px; }
+          .tigo-pm-backdrop { background: rgba(15, 23, 42, 0.18); height: 100vh; left: 0; position: fixed; right: 0; top: 0; z-index: 30; }
+          .tigo-pm-sheet { background: var(--pm-surface); border-bottom: 1px solid var(--pm-line); box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16); display: flex; flex-direction: column; left: 0; max-height: calc(100vh - 104px); position: absolute; right: 0; top: 40px; z-index: 31; }
+          .tigo-pm-sheet-head { align-items: center; display: flex; gap: 4px; padding: 10px 8px 4px 14px; position: relative; }
+          .tigo-pm-sheet-title { flex: 1 1 auto; font-size: 14px; font-weight: 700; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+          .tigo-pm-icon-button { align-items: center; background: transparent; border: 0; border-radius: 8px; color: inherit; cursor: pointer; display: inline-flex; flex: 0 0 auto; font-size: 18px; height: 32px; justify-content: center; width: 32px; }
+          .tigo-pm-icon-button:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+          .tigo-pm-menu { background: var(--pm-surface); border: 1px solid var(--pm-line); border-radius: 10px; box-shadow: 0 10px 24px rgba(15, 23, 42, 0.18); display: flex; flex-direction: column; max-width: calc(100% - 16px); padding: 4px; position: absolute; right: 8px; top: 42px; z-index: 2; }
+          .tigo-pm-menu button { align-items: center; background: transparent; border: 0; border-radius: 7px; color: inherit; cursor: pointer; display: flex; font: inherit; font-size: 13px; gap: 8px; padding: 8px 10px; text-align: left; }
+          .tigo-pm-menu button:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+          .tigo-pm-menu button ion-icon { flex: 0 0 auto; font-size: 16px; }
+          .tigo-pm-menu button.is-danger { color: var(--pm-red); }
+          .tigo-pm-confirm { border: 1px solid color-mix(in srgb, var(--pm-red) 40%, transparent); border-radius: 10px; margin: 6px 12px 4px; padding: 10px 12px; }
+          .tigo-pm-confirm-title { font-size: 13.5px; font-weight: 700; margin: 0 0 4px; }
+          .tigo-pm-confirm-text { color: var(--pm-muted); font-size: 12.5px; line-height: 1.45; margin: 0 0 10px; }
+          .tigo-pm-confirm-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+          .tigo-pm-notice { color: var(--pm-muted); font-size: 12.5px; margin: 4px 14px; }
+          .tigo-pm-sheet-body { overflow: auto; padding: 0 8px 10px; }
+          .tigo-pm-empty { color: var(--pm-muted); font-size: 13px; margin: 8px 6px; }
+          .tigo-pm-group { color: var(--pm-muted); font-size: 12px; font-weight: 700; letter-spacing: 0.02em; margin: 12px 4px 6px; text-transform: uppercase; }
+          .tigo-pm-group.is-waiting { color: var(--pm-warn); }
+          .tigo-pm-group.is-progress { color: var(--pm-blue); }
+          .tigo-pm-group.is-done { color: var(--pm-green); }
+          .tigo-pm-group-count { color: var(--pm-muted); font-weight: 600; margin-left: 4px; }
+          .tigo-pm-item { border-radius: 10px; padding: 6px 8px 8px; }
+          .tigo-pm-item:hover { background: color-mix(in srgb, currentColor 4%, transparent); }
+          .tigo-pm-pill { border-radius: 999px; display: inline-block; font-size: 11.5px; font-weight: 700; line-height: 20px; padding: 0 8px; }
+          .tigo-pm-pill.is-to_decide, .tigo-pm-pill.is-to_validate { background: color-mix(in srgb, var(--pm-warn) 14%, transparent); color: var(--pm-warn); }
+          .tigo-pm-pill.is-in_progress { background: color-mix(in srgb, var(--pm-blue) 12%, transparent); color: var(--pm-blue); }
+          .tigo-pm-pill.is-not_started { background: color-mix(in srgb, var(--pm-muted) 14%, transparent); color: var(--pm-muted); }
+          .tigo-pm-item-title { font-size: 13.5px; font-weight: 600; line-height: 1.35; margin: 4px 0 1px; }
+          .tigo-pm-item-line { color: var(--pm-muted); font-size: 12.5px; line-height: 1.4; margin: 0; }
+          .tigo-pm-button { align-items: center; background: var(--pm-surface); border: 1px solid var(--pm-line); border-radius: 8px; color: inherit; cursor: pointer; display: inline-flex; font: inherit; font-size: 13px; font-weight: 600; gap: 6px; height: 32px; margin-top: 6px; padding: 0 12px; }
+          .tigo-pm-button.is-small { font-size: 12.5px; height: 28px; }
+          .tigo-pm-button.is-danger { background: var(--pm-red); border-color: var(--pm-red); color: #ffffff; }
+          .tigo-pm-button[disabled] { cursor: default; opacity: 0.6; }
+          .tigo-pm-done { border: 1px solid var(--pm-line); border-radius: 10px; padding: 5px 11px; }
+          .tigo-pm-done-line { align-items: center; color: inherit; display: flex; font-size: 13px; gap: 7px; margin: 3px 0; }
+          .tigo-pm-done-line ion-icon { color: var(--pm-green); flex: 0 0 auto; }
+          .tigo-pm-done-line span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+          .tigo-pm-pub { border: 1px solid var(--pm-line); border-radius: 12px; margin-top: 10px; padding: 10px 12px; }
+          .tigo-pm-pub-title { align-items: center; display: flex; font-size: 13px; font-weight: 700; gap: 8px; margin: 0; }
+          .tigo-pm-pub-title ion-icon { color: var(--pm-green); flex: 0 0 auto; }
+          .tigo-pm-pub-line { color: var(--pm-muted); font-size: 12.5px; line-height: 1.4; margin: 4px 0 0 23px; }
+          .tigo-pm-pub .tigo-pm-button { margin-left: 23px; }
+          .tigo-pm-entry { border-bottom: 1px solid var(--pm-line); padding: 10px 6px; }
+          .tigo-pm-entry:last-child { border-bottom: 0; }
+          .tigo-pm-entry-head { align-items: center; display: flex; gap: 6px; }
+          .tigo-pm-entry-when { color: var(--pm-muted); flex: 1 1 auto; font-size: 12px; }
+          .tigo-pm-link { background: transparent; border: 0; color: var(--pm-accent); cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 600; padding: 0; }
+          .tigo-pm-entry-title { font-size: 13.5px; font-weight: 600; line-height: 1.35; margin: 3px 0 2px; }
+          .tigo-pm-entry-answer { align-items: baseline; display: flex; flex-wrap: wrap; font-size: 13px; gap: 4px; margin: 0; }
+          .tigo-pm-entry-answer ion-icon { align-self: center; color: var(--pm-green); flex: 0 0 auto; }
+          .tigo-pm-rec { color: var(--pm-accent); font-weight: 600; }
+          .tigo-pm-entry-detail { color: var(--pm-muted); font-size: 12.5px; margin: 2px 0 0; }
+          @media (max-width: 429px) {
+          .tigo-pm-strip { font-size: 12.5px; gap: 6px; padding: 0 10px 0 14px; }
+          .tigo-pm-strip-label, .tigo-pm-dot { display: none; }
+          .tigo-pm-strip-icon { display: inline-block; }
+          }
+          @media (prefers-color-scheme: dark) {
+          :host-context(html:not(.force-light)) .tigo-pm { --pm-warn: #fbbf24; --pm-blue: #60a5fa; --pm-green: #4ade80; --pm-red: #f87171; }
+          }
+          :host-context(.force-dark) .tigo-pm { --pm-warn: #fbbf24; --pm-blue: #60a5fa; --pm-green: #4ade80; --pm-red: #f87171; }
+          /* The cards of the project-manager mode under the last answer: a decision, a change to validate, the go. */
+          .tigo-pm-card { --pm-warn: #b45309; --pm-blue: #2563eb; --pm-green: #15803d; --pm-red: #b42318; --pm-line: var(--modern-border, rgba(127, 127, 127, 0.28)); --pm-muted: var(--modern-muted, #64748b); --pm-surface: var(--modern-surface, var(--ion-background-color, #ffffff)); --pm-accent: var(--ion-color-primary, #0e7490); background: var(--pm-surface); border: 1.5px solid var(--pm-line); border-radius: 14px; margin: 10px 0 4px; padding: 12px 14px; }
+          .tigo-pm-card.is-decision { border-color: color-mix(in srgb, var(--pm-warn) 70%, transparent); }
+          .tigo-pm-card.is-validation { border-color: color-mix(in srgb, var(--pm-warn) 70%, transparent); }
+          .tigo-pm-card.is-go { border-color: color-mix(in srgb, var(--pm-accent) 70%, transparent); }
+          .tigo-pm-card.is-undelivered { border-color: color-mix(in srgb, var(--pm-red) 60%, transparent); border-style: dashed; }
+          .tigo-pm-card-head { align-items: center; display: flex; gap: 8px; margin-bottom: 8px; }
+          .tigo-pm-card-icon { align-items: center; background: color-mix(in srgb, var(--pm-warn) 14%, transparent); border-radius: 8px; color: var(--pm-warn); display: inline-flex; font-size: 16px; height: 26px; justify-content: center; width: 26px; }
+          .tigo-pm-card.is-go .tigo-pm-card-icon { background: color-mix(in srgb, var(--pm-accent) 14%, transparent); color: var(--pm-accent); }
+          .tigo-pm-card-kind { color: var(--pm-warn); flex: 1 1 auto; font-size: 12px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; }
+          .tigo-pm-card.is-go .tigo-pm-card-kind { color: var(--pm-accent); }
+          .tigo-pm-card-time { color: var(--pm-muted); font-size: 12px; }
+          .tigo-pm-card-title { font-size: 14.5px; font-weight: 700; line-height: 1.35; margin: 0 0 4px; }
+          .tigo-pm-card-label { font-size: 13px; font-weight: 700; margin: 6px 0 2px; }
+          .tigo-pm-card-text { color: var(--pm-muted); font-size: 13px; line-height: 1.45; margin: 4px 0; }
+          .tigo-pm-card-text b, .tigo-pm-access b { color: inherit; filter: brightness(0.6); }
+          .tigo-pm-options { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 4px; }
+          .tigo-pm-option { align-items: flex-start; background: var(--pm-surface); border: 1px solid var(--pm-line); border-radius: 10px; color: inherit; cursor: pointer; display: flex; font: inherit; gap: 10px; padding: 9px 11px; text-align: left; width: 100%; }
+          .tigo-pm-option:hover { border-color: var(--pm-accent); }
+          .tigo-pm-option.is-recommended { background: color-mix(in srgb, var(--pm-surface) 90%, var(--pm-accent) 10%); border: 1.5px solid var(--pm-accent); }
+          .tigo-pm-option[disabled] { cursor: default; opacity: 0.6; }
+          .tigo-pm-radio { border: 1.5px solid var(--pm-muted); border-radius: 50%; flex: 0 0 auto; height: 14px; margin-top: 2px; width: 14px; }
+          .tigo-pm-option.is-recommended .tigo-pm-radio { border-color: var(--pm-accent); }
+          .tigo-pm-option-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+          .tigo-pm-option-label { font-size: 13.5px; font-weight: 600; line-height: 1.35; }
+          .tigo-pm-option-detail { color: var(--pm-muted); font-size: 12.5px; line-height: 1.4; }
+          .tigo-pm-card-links { align-items: center; display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px; }
+          .tigo-pm-link.is-muted { color: var(--pm-muted); }
+          .tigo-pm-input { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+          .tigo-pm-input textarea { background: var(--pm-surface); border: 1px solid var(--pm-line); border-radius: 10px; color: inherit; font: inherit; font-size: 13.5px; padding: 8px 10px; resize: vertical; }
+          .tigo-pm-input .tigo-pm-button { align-self: flex-end; }
+          .tigo-pm-button.is-primary { background: var(--pm-blue); border-color: var(--pm-blue); color: #ffffff; }
+          .tigo-pm-card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+          .tigo-pm-card-actions .tigo-pm-button { flex: 1 1 auto; justify-content: center; margin-top: 0; }
+          .tigo-pm-frame-tabs { display: none; gap: 0; margin: 8px 0 6px; }
+          .tigo-pm-frame-tabs button { background: var(--pm-surface); border: 1px solid var(--pm-line); color: var(--pm-muted); cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 600; height: 28px; padding: 0 12px; }
+          .tigo-pm-frame-tabs button:first-child { border-radius: 8px 0 0 8px; }
+          .tigo-pm-frame-tabs button:last-child { border-left: 0; border-radius: 0 8px 8px 0; }
+          .tigo-pm-frame-tabs button.is-on { background: color-mix(in srgb, var(--pm-surface) 86%, var(--pm-accent) 14%); color: var(--pm-accent); }
+          .tigo-pm-frames { display: flex; gap: 10px; justify-content: center; margin: 8px 0 4px; }
+          .tigo-pm-frame { align-items: center; display: flex; flex-direction: column; gap: 5px; margin: 0; }
+          .tigo-pm-frame-box { border: 6px solid #0f172a; border-radius: 22px; height: 390px; overflow: hidden; width: 195px; }
+          .tigo-pm-frame-box iframe { border: 0; height: 780px; transform: scale(0.5); transform-origin: 0 0; width: 390px; }
+          .tigo-pm-frame figcaption { color: var(--pm-muted); font-size: 12px; font-weight: 700; }
+          .tigo-pm-frame.is-after figcaption { color: var(--pm-accent); }
+          .tigo-pm-never { color: var(--pm-muted); font-weight: 600; }
+          .tigo-pm-access { border: 1px solid var(--pm-line); border-radius: 10px; font-size: 13px; line-height: 1.5; margin: 8px 0 4px; padding: 7px 10px; }
+          .tigo-pm-access p { margin: 2px 0; }
+          .tigo-pm-access .is-gaining { color: var(--pm-green); }
+          .tigo-pm-access .is-losing { color: var(--pm-red); }
+          .tigo-pm-access .is-warning { color: var(--pm-warn); }
+          .tigo-pm-folded { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 2px; }
+          .tigo-pm-folded-line { align-items: center; border-left: 2px solid var(--modern-border, rgba(127, 127, 127, 0.28)); color: var(--modern-muted, #64748b); display: flex; flex-wrap: wrap; font-size: 13px; gap: 6px; margin: 0; padding: 2px 0 2px 10px; }
+          .tigo-pm-folded-line ion-icon { color: #15803d; flex: 0 0 auto; font-size: 15px; }
+          .tigo-pm-folded-line.is-put_off ion-icon, .tigo-pm-folded-line.is-not_now ion-icon, .tigo-pm-folded-line.is-retouch ion-icon, .tigo-pm-folded-line.is-refused ion-icon { color: #b45309; }
+          /* nothing was published after the go: why, at the top of the up-to-date card (contract 3.7) */
+          .tigo-pm-card-notice { align-items: flex-start; background: color-mix(in srgb, var(--pm-warn) 9%, transparent); border-radius: 8px; color: inherit; display: flex; font-size: 13px; gap: 7px; line-height: 1.45; margin: 0 0 8px; padding: 8px 10px; }
+          .tigo-pm-card-notice ion-icon { color: var(--pm-warn); flex: 0 0 auto; font-size: 16px; margin-top: 1px; }
+          .tigo-pm-folded-text { min-width: 0; }
+          @media (max-width: 429px) {
+          .tigo-pm-frame-tabs { display: flex; }
+          .tigo-pm-frames .tigo-pm-frame.is-before { display: none; }
+          .tigo-pm-frames.show-before .tigo-pm-frame.is-before { display: flex; }
+          .tigo-pm-frames.show-before .tigo-pm-frame.is-after { display: none; }
+          .tigo-pm-frame-box { height: 468px; width: 234px; }
+          .tigo-pm-frame-box iframe { transform: scale(0.6); }
+          }
+          @media (prefers-color-scheme: dark) {
+          :host-context(html:not(.force-light)) .tigo-pm-card { --pm-warn: #fbbf24; --pm-blue: #60a5fa; --pm-green: #4ade80; --pm-red: #f87171; }
+          }
+          :host-context(.force-dark) .tigo-pm-card { --pm-warn: #fbbf24; --pm-blue: #60a5fa; --pm-green: #4ade80; --pm-red: #f87171; }'

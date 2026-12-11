@@ -28,6 +28,8 @@
   ↓AgentListConversations [sequences.GenericSequence]: 🗏 sequences/AgentListConversations.yaml
   ↓AgentMarkConversation [sequences.GenericSequence]: 🗏 sequences/AgentMarkConversation.yaml
   ↓AgentNoCodeContextCatalog [sequences.GenericSequence]: 🗏 sequences/AgentNoCodeContextCatalog.yaml
+  ↓AgentProjectAction [sequences.GenericSequence]: 🗏 sequences/AgentProjectAction.yaml
+  ↓AgentProjectState [sequences.GenericSequence]: 🗏 sequences/AgentProjectState.yaml
   ↓AgentQueueMessage [sequences.GenericSequence]: 🗏 sequences/AgentQueueMessage.yaml
   ↓AgentQuota [sequences.GenericSequence]: 🗏 sequences/AgentQuota.yaml
   ↓AgentReadResponse [sequences.GenericSequence]: 🗏 sequences/AgentReadResponse.yaml

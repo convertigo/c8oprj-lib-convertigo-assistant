@@ -44,7 +44,7 @@ function fixture(state, bridge, lock) {
     bridgeCall: (_state, sequence, params) => { calls.push(sequence); return bridge[sequence] ? bridge[sequence](params) : { ok: true }; },
     lockConversationSend: () => lock.take(), unlockConversationRead: held => lock.release(held), latestSavedState: s => lock.latest ? lock.latest(s) : s,
     CONVERSATION_SEND_BUSY: 'busy',
-    bridgeCallerRefusal: () => null, noCodeAgentRefusal: () => null, withNoCodeServerSettings: options => options, noCodeAgentChanged: () => null, convertigoTurnRefusal: () => null, editProfileApplies: () => false, normalizeEditProfile: () => '', withCallerUserId: options => options || {}, sendMark() {}, takePrewarmedConversation: () => ''
+    bridgeCallerRefusal: () => null, noCodeAgentRefusal: () => null, withNoCodeServerSettings: options => options, declareNoCodeProjectMode: () => {}, confirmNoCodeProjectLines: () => {}, noCodeAgentChanged: () => null, convertigoTurnRefusal: () => null, editProfileApplies: () => false, normalizeEditProfile: () => '', withCallerUserId: options => options || {}, sendMark() {}, takePrewarmedConversation: () => ''
   };
   vm.runInNewContext(backendParts(['runningTurnOf', 'turnRunningResponse', 'acceptedBridgeAnswer']) + '\nvar sendMessage = ' + send + ';', sandbox);
   const response = sandbox.sendMessage({ threadid: state.threadid, Question: 'Ajoute aussi le nombre d\'étapes', provider: 'convertigo', model: 'mistral-large-4' });
