@@ -7788,15 +7788,21 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         tool = trim(names[i]);
       }
     }
-    if (!tool.length || !callId.length || !isSuccessfulToolStatus(trim(eventToolStatus(data)).toLowerCase())) {
+    if (!tool.length || !callId.length) {
+      return;
+    }
+    var kind = pm.toolKind(tool);
+    var succeeded = isSuccessfulToolStatus(trim(eventToolStatus(data)).toLowerCase());
+    if (!succeeded && kind !== "published") {
       return;
     }
     var answer = projectAnswer(data.result, 0) || projectAnswer(data.item && data.item.result, 0) || projectAnswer(data.update, 0) ||
       projectAnswer(data.detail, 0) || projectAnswer(preview, 0);
-    var kind = pm.toolKind(tool);
-    // a publication refused (the lock of the go: go_required, access_moved...) is read too: its go card must not stay at
-    // "Go given", and the card it answers with is posted at once
-    if (!answer || (answer.status !== "ok" && !(kind === "published" && pm.publishRefusal(answer)))) {
+    // A publication refused (the lock of the go: go_required, access_moved...) is read too: its go card must not stay at
+    // "Go given", and the card it answers with is posted at once. The runtime marks such a call failed, its answer
+    // carrying an error (Vibe, bench pmgo 11/12): only a refusal is read from a failed call.
+    var refused = kind === "published" && answer ? pm.publishRefusal(answer) : null;
+    if (!answer || (succeeded ? answer.status !== "ok" && !refused : !refused)) {
       return;
     }
     var runid = String(state.runid || "");

@@ -147,8 +147,48 @@ test('the go writes its pass in the server store the MCP reads, under the sessio
   // the turn: a new go card or the card of a refusal takes the pass away; a refused publication is read
   const remember = client.slice(client.indexOf('function rememberProjectCalls('), client.indexOf('function turnProjectCalls('));
   assert.ok(remember.includes('if (applied && applied.applied && (applied.kind === "publish" || trim(applied.card).length)) {\n        host.dropPublishPass(formId);'));
-  assert.ok(remember.includes('(answer.status !== "ok" && !(kind === "published" && pm.publishRefusal(answer)))'));
+  assert.ok(remember.includes('var refused = kind === "published" && answer ? pm.publishRefusal(answer) : null;'));
   assert.ok(client.includes('value.status === "ok" || value.status === "error" || value.status === "refused"'));
   const refused = { status: 'refused', published: false, error: { code: 'go_required', reason: 'expired', message: 'go_required: ...' }, card: { status: 'ok', id: 'p5f2a9' } };
   assert.deepEqual(plain(answerReader()({ rawOutput: { content: [{ type: 'text', text: JSON.stringify(refused) }] } }, 0)), refused);
+});
+
+test('a publication refused by the lock of the go is read even when the runtime marks its call failed (Vibe, bench pmgo 11/12)', () => {
+  const pmBox = {};
+  vm.runInNewContext(read('js/nocode_project.js'), pmBox);
+  const real = pmBox.C8O.nocodeProject;
+  const project = real.empty('4521', Date.now());
+  const dropped = [];
+  const box = {
+    C8O: { assistantAgentBridge: { noCodeProjectHost: () => ({ dropPublishPass: id => dropped.push(id) }) } },
+    log: { warn() {} }, JSON,
+    normalizeSkillProfile: () => 'nocode', isLocalStudio: () => false, projectFormId: () => '4521',
+    toolNameFromData: d => String(d.toolName || ''), eventToolTitle: () => '',
+    projectModule: () => ({
+      toolKind: n => real.toolKind(n), publishRefusal: a => real.publishRefusal(a),
+      engine: () => ({ update: (id, fn) => fn(project) }),
+      applyCall: (p, call) => real.applyCall(p, call)
+    })
+  };
+  vm.runInNewContext(backendParts(['trim', 'projectAnswer', 'toolCallId', 'isSuccessfulToolStatus', 'eventToolStatus', 'rememberProjectCalls', 'turnProjectCalls']) +
+    '\nthis.remember = rememberProjectCalls; this.turnCalls = turnProjectCalls;', box);
+  const state = { runid: 'run-7', threadid: 'agent-1', skillProfile: 'nocode', toolCalls: {} };
+  const refusal = { status: 'refused', published: false, error: { code: 'go_required', reason: 'no_pass', message: 'go_required: no go.' },
+    card: { status: 'ok', id: 'pzjuyc', rev: '1-a248', version: '1', access: { status: 'computed', firstPublication: true, losingCount: 0, reach: { users: 0, groups: 0 } },
+      validation: { errorCount: 0, warningCount: 0 }, next: 'Go card shown by the panel.' } };
+  // what Vibe writes: the call failed, its detail the MCP result whose text is the refusal (keys in any order)
+  const sorted = JSON.stringify(Object.fromEntries(Object.entries(refusal).sort()));
+  box.remember(state, {}, { toolCallId: 'call-1', toolName: 'mcp_Convertigo.nocode_form_publish', status: 'failed',
+    detail: { type: 'success', content: [{ type: 'text', text: sorted }] } }, 'tool/update', '');
+  const view = real.view(project);
+  assert.equal(view.open.publish && view.open.publish.id, 'pzjuyc', 'the card of the refusal is open');
+  assert.deepEqual(plain(view.open.publish.notice), { code: 'go_required', reason: 'no_pass' });
+  assert.deepEqual(dropped, ['4521'], 'a new card takes away any pass');
+  assert.equal(box.turnCalls(state).length, 1, 'the page gets the call, for the accounts of the card');
+  // a failed call of another kind, or a failed publication without a refusal, changes nothing
+  box.remember(state, {}, { toolCallId: 'call-2', toolName: 'mcp_Convertigo.nocode_decision_ask', status: 'failed',
+    detail: { type: 'success', content: [{ type: 'text', text: JSON.stringify({ status: 'ok', id: 'd1aaaa', question: 'Q ?', options: [{ label: 'A' }, { label: 'B' }] }) }] } }, 'tool/update', '');
+  box.remember(state, {}, { toolCallId: 'call-3', toolName: 'mcp_Convertigo.nocode_form_publish', status: 'failed', detail: 'Tool failed: timeout' }, 'tool/update', '');
+  assert.equal(real.view(project).open.decisions.length, 0);
+  assert.equal(box.turnCalls(state).length, 1);
 });
