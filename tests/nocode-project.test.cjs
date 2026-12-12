@@ -732,3 +732,76 @@ test('an answered card folds into one line under the answer of its turn, redrawn
   const reread = api.normalize(JSON.parse(JSON.stringify(project)), '4521');
   assert.equal(api.view(reread).folded.length, 3, 'it survives a reload');
 });
+
+// The request that created the application (test-nocode 12/12): the panel notes it, first and done, once.
+test('the creation: noted first and done in the user’s words, once; the file keeps that it is settled', () => {
+  const project = withRequests();
+  const added = api.noteCreation(project, { text: '  Crée une application de congés\n avec motif et solde pour toute l’équipe et un tableau de bord  ', conversationId: 'conv0', at: T0 }, at(9));
+  assert.equal(added.added, true);
+  const first = project.requests[0];
+  assert.equal(first.id, added.id);
+  assert.ok(api.validId('request', first.id), first.id);
+  assert.equal(first.status, 'done');
+  assert.equal(first.createdAt, new Date(T0).toISOString());
+  assert.ok(first.title.length <= 70 && first.title.startsWith('Crée une application de congés avec motif'), first.title);
+  assert.equal(project.creation, first.id);
+  deq(api.noteCreation(project, { text: 'encore' }, at(10)), { added: false, reason: 'settled' });
+  assert.equal(api.settleCreation(project, 'none'), false, 'settled once');
+  const again = api.normalize(JSON.parse(JSON.stringify(project)), '4521', at(11));
+  assert.equal(again.creation, first.id, 'kept by the file');
+  assert.equal(again.requests[0].id, first.id);
+  // the view lists it first among the done requests
+  api.applyCall(again, { tool: 'nocode-requests-update', callId: 'c9', runId: 'run9', answer: { status: 'ok', requests: [{ id: 'r7k2p', status: 'done' }] } }, at(12));
+  deq(api.view(again).groups.done.map(r => r.id), [first.id, 'r7k2p']);
+  // a mark settles without a request; nothing else is a mark; an empty message notes nothing
+  const other = api.empty('77', T0);
+  deq(api.noteCreation(other, { text: '   ' }, T0), { added: false, reason: 'no_text' });
+  assert.equal(api.settleCreation(other, 'whatever'), false);
+  assert.equal(api.settleCreation(other, 'agent'), true);
+  assert.equal(api.normalize(JSON.parse(JSON.stringify(other)), '77', T0).creation, 'agent');
+  assert.equal(api.normalize(Object.assign(JSON.parse(JSON.stringify(other)), { creation: '../x' }), '77', T0).creation, undefined);
+  // two creations of the same words in one list get two ids
+  const twice = api.empty('78', T0);
+  api.noteCreation(twice, { text: 'Même texte' }, T0);
+  delete twice.creation;
+  api.noteCreation(twice, { text: 'Même texte' }, T0);
+  assert.notEqual(twice.requests[0].id, twice.requests[1].id);
+});
+
+test('an application made before 12/12: its list reads the creation from the history once; nothing found settles it too', () => {
+  const b = goBench();
+  let asked = 0;
+  let source = { text: 'Crée une application de suivi des macros.', conversationId: 'agent-made', at: at(-60) };
+  const alice = b.hostOf('alice', { creationSource: () => { asked++; return source; } });
+  // a list with two requests done and a v1 online: the creation came first, so it is online since v1
+  b.pm.engine(alice).update('4521', project => {
+    api.applyCall(project, { tool: 'nocode-requests-update', callId: 'c1', runId: 'run1', answer: { status: 'ok',
+      requests: [{ id: 'r1aaaa', title: 'Mettre des données dans la base', status: 'done' }] } }, at(1));
+  });
+  const first = b.pm.handleState(alice, { formId: '4521' }).project;
+  deq(first.groups.done.map(r => r.title), ['Crée une application de suivi des macros.', 'Mettre des données dans la base']);
+  assert.equal(first.counts.done, 2);
+  b.pm.handleState(alice, { formId: '4521' });
+  assert.equal(asked, 1, 'read once');
+  // nothing found: settled as none, never asked again, nothing shown
+  source = null;
+  const bob = b.hostOf('bob', { creationSource: () => { asked++; return source; } });
+  assert.equal(b.pm.handleState(bob, { formId: '4521' }).project.empty, true);
+  b.pm.handleState(bob, { formId: '4521' });
+  assert.equal(asked, 2);
+  // a history that cannot be read settles nothing: asked again next time
+  const carol = b.hostOf('carol', { creationSource: () => { asked++; throw new Error('io'); } });
+  assert.equal(b.pm.handleState(carol, { formId: '4521' }).ok, true);
+  b.pm.handleState(carol, { formId: '4521' });
+  assert.equal(asked, 4);
+  // online already: the oldest version the list knows
+  const dave = b.hostOf('dave', { creationSource: () => ({ text: 'Crée une appli', at: at(-1) }) });
+  b.pm.engine(dave).update('4521', project => {
+    api.applyCall(project, { tool: 'nocode-requests-update', callId: 'c1', runId: 'run1', answer: { status: 'ok', requests: [{ id: 'r1aaaa', title: 'Une', status: 'done' }] } }, at(1));
+    api.applyCall(project, { tool: 'nocode-form-publish', callId: 'c2', runId: 'run1', answer: { status: 'ok', published: true, version: '1' } }, at(2));
+  });
+  const online = b.pm.handleState(dave, { formId: '4521' }).project;
+  assert.equal(online.counts.done, 0, 'nothing waits to go online');
+  assert.equal(online.counts.online, 2);
+  b.done();
+});

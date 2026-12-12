@@ -2224,6 +2224,11 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       appendTranscript(state, "user", request, "flash");
       // the facts too: a reopened conversation says them in the language of its panel, not the one of the creation
       appendTranscript(state, "assistant", summary, "flash", flashSummaryFacts(answer));
+      // the request Flash answered is the first of the list of the application it made (no agent turn notes it); the
+      // conversation is recorded whatever the list does
+      try {
+        noteNoCodeCreation(state, answer.formId, request);
+      } catch (_listNotNoted) {}
       saveState(state);
       if (prewarmed.length) {
         claimFlashPrewarm(state, stateOptions);
@@ -7904,20 +7909,174 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     state.projectCalls = turn;
     var formId = projectFormId(state);
     if (!formId.length) {
+      // No application yet: a turn that creates one starts on the list of applications. Its calls wait in the turn for
+      // the application it creates (noteNoCodeCreation), the first requests of its list (test-nocode 12/12).
+      turn.pending = (Array.isArray(turn.pending) ? turn.pending : []).concat([{ tool: tool, callId: callId, answer: answer }]).slice(-8);
       return;
     }
+    applyProjectCalls(state, formId, [{ tool: tool, callId: callId, answer: answer }]);
+  }
+
+  // The calls of this turn that waited for an application, then calls, applied in their order to the list of formId,
+  // under its lock. Answers how many request notes were applied (-1 when the list could not be saved).
+  function applyProjectCalls(state, formId, calls) {
+    var runid = String(state.runid || "");
+    var turn = state.projectCalls && String(state.projectCalls.runid || "") === runid ? state.projectCalls : null;
+    var all = (turn && Array.isArray(turn.pending) ? turn.pending : []).concat(calls || []);
+    if (turn) {
+      turn.pending = [];
+    }
+    if (!all.length) {
+      return 0;
+    }
+    var pm = projectModule();
+    var noted = 0;
     try {
       var host = C8O.assistantAgentBridge.noCodeProjectHost();
-      var applied = pm.engine(host).update(formId, function (project) {
-        return pm.applyCall(project, { tool: tool, callId: callId, runId: runid, conversationId: trim(state.threadid), answer: answer });
+      var dropPass = false;
+      pm.engine(host).update(formId, function (project) {
+        all.forEach(function (call) {
+          var applied = pm.applyCall(project, { tool: call.tool, callId: call.callId, runId: runid, conversationId: trim(state.threadid), answer: call.answer });
+          // a new go card takes away the pass of an earlier go (contract 3.7)
+          if (applied && applied.applied && (applied.kind === "publish" || trim(applied.card).length)) {
+            dropPass = true;
+          }
+          if (applied && applied.applied && applied.kind === "requests") {
+            noted++;
+          }
+        });
       });
-      // a new go card takes away the pass of an earlier go (contract 3.7)
-      if (applied && applied.applied && (applied.kind === "publish" || trim(applied.card).length)) {
+      if (dropPass) {
         host.dropPublishPass(formId);
       }
     } catch (listNotSaved) {
       try { log.warn("(lib_ConvertigoAssistant) the list of requests was not saved: " + listNotSaved); } catch (_noLog) {}
+      return -1;
     }
+    return noted;
+  }
+
+  // A turn (or Flash) created the application formId from the user's message: the requests the agent noted before it
+  // existed join its list; without any, the panel notes the user's message as the first request, done. Once per
+  // application (its list says it is settled), never in the Studio.
+  function noteNoCodeCreation(state, formId, message, at) {
+    var id = trim(formId);
+    if (!state || !/^[0-9]{1,20}$/.test(id) || isLocalStudio() || normalizeSkillProfile(state) !== "nocode") {
+      return;
+    }
+    var noted = applyProjectCalls(state, id, []);
+    if (noted < 0) {
+      return;
+    }
+    try {
+      var pm = projectModule();
+      pm.engine(C8O.assistantAgentBridge.noCodeProjectHost()).update(id, function (project) {
+        var notedHere = noted > 0 || project.requests.some(function (r) { return r.conversationId === trim(state.threadid) && r.status !== "dropped"; });
+        if (notedHere) {
+          pm.settleCreation(project, "agent");
+        } else {
+          pm.noteCreation(project, { text: message, conversationId: trim(state.threadid), at: at });
+        }
+      });
+    } catch (creationNotSaved) {
+      try { log.warn("(lib_ConvertigoAssistant) the request that created the application was not saved: " + creationNotSaved); } catch (_noLog) {}
+    }
+  }
+
+  // An application made before its list noted its creation (until 12/12): the message of this user that made it, read
+  // once from their own No Code conversations, {text, conversationId, at}, or null when none says it for sure. Only two
+  // proofs count: a Flash conversation whose record names the application, or a run with a completed nocode-form-create
+  // or nocode-app-create call whose saved detail holds the id of the application; the message is then the user's message
+  // of that run in the transcript. The earliest proof wins. Bounded: CREATION_SCAN_CONVERSATIONS conversations of the
+  // application, CREATION_SCAN_RUNS runs of each, read from their oldest.
+  var CREATION_SCAN_CONVERSATIONS = 200;
+  var CREATION_SCAN_RUNS = 40;
+
+  function transcriptEntries(dir) {
+    var file = conversationTranscriptFile(dir);
+    if (!file.isFile()) {
+      return [];
+    }
+    var entries = [];
+    readTextFile(file).split(/\r?\n/).forEach(function (text) {
+      if (trim(text).length) {
+        try { entries.push(JSON.parse(text)); } catch (_brokenLine) {}
+      }
+    });
+    return entries;
+  }
+
+  function runCreatedForm(file, formId) {
+    var lines = readTextFile(file).split(/\r?\n/);
+    for (var i = 0; i < lines.length; i++) {
+      // the saved detail of a call writes the id as text, escaped or not
+      if (lines[i].indexOf(formId) < 0) {
+        continue;
+      }
+      try {
+        var event = JSON.parse(lines[i]);
+        if (event && event.type === "tool" && isSuccessfulToolStatus(event.status) &&
+          (isNoCodeCreationTool(event.toolName) || isNoCodeCreationTool(event.title)) &&
+          new RegExp("(^|[^0-9])" + formId + "([^0-9]|$)").test(String(event.detail || "") + " " + JSON.stringify(event.view || ""))) {
+          return true;
+        }
+      } catch (_brokenEvent) {}
+    }
+    return false;
+  }
+
+  function noCodeCreationFromHistory(userKey, formId) {
+    var id = trim(formId);
+    if (!trim(userKey).length || !/^[0-9]{1,20}$/.test(id)) {
+      return null;
+    }
+    var candidates = [];
+    var providers = agentsDirectory(resolveWorkspaceRoot({})).listFiles();
+    for (var p = 0; providers !== null && p < providers.length; p++) {
+      var root = new File(new File(new File(providers[p], "users"), safePathPart(userKey)), "conversations");
+      var dirs = root.isDirectory() ? root.listFiles() : null;
+      for (var d = 0; dirs !== null && d < dirs.length; d++) {
+        var record = dirs[d].isDirectory() ? readJsonFile(conversationRecordFile(dirs[d])) : null;
+        if (!record || normalizeSkillProfile(record) !== "nocode") {
+          continue;
+        }
+        var flash = record.flash && trim(record.flash.formId) === id;
+        var context = savedNoCodeContext(record);
+        if (flash || (context && trim(context.formId) === id)) {
+          candidates.push({ dir: dirs[d], record: record, flash: flash });
+        }
+      }
+    }
+    candidates.sort(function (a, b) { return Number(a.record.createdAt || 0) - Number(b.record.createdAt || 0); });
+    var best = null;
+    candidates.slice(0, CREATION_SCAN_CONVERSATIONS).forEach(function (candidate) {
+      var entries = transcriptEntries(candidate.dir);
+      var userEntry = null;
+      if (candidate.flash) {
+        userEntry = entries.filter(function (e) { return e && e.role === "user" && e.source === "flash"; })[0] || null;
+      } else {
+        var runs = new File(candidate.dir, "runs").listFiles();
+        var files = [];
+        for (var r = 0; runs !== null && r < runs.length; r++) {
+          if (/^[A-Za-z0-9._-]{1,120}\.ndjson$/.test(String(runs[r].getName()))) {
+            files.push(runs[r]);
+          }
+        }
+        // a run id starts with its time
+        files.sort(function (a, b) { return parseInt(String(a.getName()), 10) - parseInt(String(b.getName()), 10); });
+        for (var f = 0; f < files.length && f < CREATION_SCAN_RUNS && !userEntry; f++) {
+          if (runCreatedForm(files[f], id)) {
+            var runid = String(files[f].getName()).replace(/\.ndjson$/, "");
+            userEntry = entries.filter(function (e) { return e && e.role === "user" && String(e.runid || "") === runid; })[0] || null;
+          }
+        }
+      }
+      if (userEntry && trim(userEntry.content).length && (!best || Number(userEntry.time || 0) < best.at)) {
+        best = { text: trim(userEntry.content), at: Number(userEntry.time || 0) || undefined,
+          conversationId: trim(candidate.record.conversationId || candidate.record.threadid || candidate.dir.getName()) };
+      }
+    });
+    return best;
   }
 
   // The project calls of the run the state holds now, for the page: null for another run or none.
@@ -8088,6 +8247,18 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       completedAt: now()
     };
     state.nocodeContext = noCodeConversationContext(state.formMutation);
+    // the application made goes to the editor whatever its list does
+    try {
+      if (!isRead && isNoCodeCreationTool(matchedTool)) {
+        noteNoCodeCreation(state, formId, state.userQuestion || state.lastUserMessage);
+      }
+    } catch (_listNotNoted) {}
+  }
+
+  // nocode-form-create and nocode-app-create make a new application: the request of the user that made it is the first
+  // of its list (noteNoCodeCreation).
+  function isNoCodeCreationTool(value) {
+    return /(?:^|_)nocode_(?:form|app)_create$/.test(trim(value).toLowerCase().replace(/[^a-z0-9]+/g, "_"));
   }
 
   // Vibe plan (from the agent's todo tool), usage and slash commands are kept in the state, so
@@ -15477,6 +15648,11 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         return false;
       },
       userKey: userKey,
+      // the message that created an application made before its list noted it (noCodeCreationFromHistory), or null
+      creationSource: function (formId) {
+        var key = userKey();
+        return key.length ? noCodeCreationFromHistory(key, formId) : null;
+      },
       // the pass of the go (contract 3.7): one per user and application, a JSON text in the server store the MCP reads
       writePublishPass: function (pass) {
         var key = userKey();

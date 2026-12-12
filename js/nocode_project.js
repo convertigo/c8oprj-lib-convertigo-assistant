@@ -370,6 +370,9 @@ C8O.nocodeProject = C8O.nocodeProject || {};
       if (trim(online.at).length) { project.online.at = line(online.at, 40); }
     }
     project.archivedDone = asNumber(source.archivedDone);
+    if (validId("request", source.creation) || CREATION_MARKS.indexOf(str(source.creation)) >= 0) {
+      project.creation = str(source.creation);
+    }
     var seen = {};
     var keep = function (clean, list) {
       return function (entry) {
@@ -562,6 +565,81 @@ C8O.nocodeProject = C8O.nocodeProject || {};
       }
     });
   }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // The request that created the application (test-nocode 12/12: the list began with the second request). The agent
+  // notes the requests of the open application, and none is open while it is being made: a turn that creates it starts
+  // on the list of applications (its calls wait for the application, see the Bridge client), and Flash creates it with
+  // no agent turn. So the panel notes that request itself, once per application, in the user's words, done.
+  // project.creation says it was settled: the id of that request, "agent" (the agent noted the requests of the
+  // creation), or "none" (looked for in the history of an application made before 12/12, and not found).
+  var CREATION_MARKS = ["agent", "none"];
+  api.CREATION_MARKS = CREATION_MARKS.slice(0);
+
+  // a request id of the MCP's shape (r and five base-36 characters), made from the text and free in the list
+  function newRequestId(project, seed) {
+    var text = str(seed);
+    for (var attempt = 0; attempt < 50; attempt++) {
+      var hash = 5381 + attempt * 7919;
+      for (var i = 0; i < text.length; i++) {
+        hash = ((hash * 33) ^ text.charCodeAt(i)) % 60466176; // 36^5
+      }
+      var id = "r" + ("00000" + Math.abs(hash).toString(36)).slice(-5);
+      if (!findById(project.requests, id)) {
+        return id;
+      }
+    }
+    return "";
+  }
+
+  // input: {text, conversationId, at (ISO or ms), publishedIn}. The request goes first: it came first.
+  api.noteCreation = function (project, input, now) {
+    input = input || {};
+    if (project.creation) {
+      return { added: false, reason: "settled" };
+    }
+    var title = line(input.text, MAX.title);
+    if (!title.length) {
+      return { added: false, reason: "no_text" };
+    }
+    var id = newRequestId(project, project.formId + "|" + str(input.conversationId) + "|" + title);
+    if (!id.length) {
+      return { added: false, reason: "no_id" };
+    }
+    var at = typeof input.at === "number" && isFinite(input.at) ? nowIso(input.at)
+      : (trim(input.at).length && isFinite(Date.parse(str(input.at))) ? line(input.at, 40) : nowIso(now));
+    var request = { id: id, title: title, status: "done", createdAt: at, updatedAt: at, doneAt: at };
+    if (trim(input.conversationId).length) { request.conversationId = line(input.conversationId, 120); }
+    if (trim(input.publishedIn).length) { request.publishedIn = line(input.publishedIn, 20); }
+    if (project.requests.length >= api.LIMITS.requests) {
+      return { added: false, reason: "full" };
+    }
+    project.requests.unshift(request);
+    project.creation = id;
+    project.updatedAt = nowIso(now);
+    return { added: true, id: id };
+  };
+
+  // the first version that went online, as the list knows it ("" when it knows none): the version of the oldest request
+  // online, else the version online
+  api.firstPublished = function (project) {
+    var first = "";
+    project.requests.forEach(function (r) {
+      if (r.publishedIn && r.publishedIn !== "?" && (!first.length || Number(r.publishedIn) < Number(first))) {
+        first = r.publishedIn;
+      }
+    });
+    return first.length ? first : (project.online && project.online.version ? str(project.online.version) : "");
+  };
+
+  // the creation settled without a request of the panel: "agent" or "none"
+  api.settleCreation = function (project, mark) {
+    if (project.creation || CREATION_MARKS.indexOf(str(mark)) < 0) {
+      return false;
+    }
+    project.creation = str(mark);
+    return true;
+  };
 
   api.applyCall = function (project, call, now) {
     var at = nowIso(now);
@@ -1348,6 +1426,30 @@ C8O.nocodeProject = C8O.nocodeProject || {};
     });
   }
 
+  // An application whose list has not settled its creation (made before 12/12): the message that made it, read once from
+  // the user's history (host.creationSource), goes first in its list, done; online already when the list knows a version
+  // that came after it. Nothing found settles it too ("none"): the history is read once per application. A history that
+  // cannot be read settles nothing.
+  function settleCreationFromHistory(engineApi, host, formId) {
+    var source;
+    try {
+      source = host.creationSource(formId);
+    } catch (_noHistory) {
+      return null;
+    }
+    return engineApi.update(formId, function (project) {
+      if (!project.creation) {
+        if (source && trim(source.text).length) {
+          api.noteCreation(project, { text: source.text, conversationId: source.conversationId, at: source.at,
+            publishedIn: api.firstPublished(project) }, host.now ? host.now() : Date.now());
+        } else {
+          api.settleCreation(project, "none");
+        }
+      }
+      return project;
+    });
+  }
+
   // options: {formId}
   api.handleState = function (host, options) {
     var refusal = host.callerRefusal();
@@ -1360,7 +1462,12 @@ C8O.nocodeProject = C8O.nocodeProject || {};
       if (!api.validFormId(options.formId)) {
         return refused("invalid_form_id", "The application id is not valid.");
       }
-      return { ok: true, status: "ok", project: viewOf(engineApi, host, engineApi.read(str(options.formId))) };
+      var formId = str(options.formId);
+      var project = engineApi.read(formId);
+      if (!project.creation && typeof host.creationSource === "function") {
+        project = settleCreationFromHistory(engineApi, host, formId) || project;
+      }
+      return { ok: true, status: "ok", project: viewOf(engineApi, host, project) };
     } catch (e) {
       return failure(e);
     }
