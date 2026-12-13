@@ -1045,7 +1045,13 @@ rediscovering the same context.
   the missing one. On a server or in No Code Studio (`isServerAgentSurface`) the
   `_Server` texts tell the user to ask their administrator, who sets the global symbol
   `agentbridge.gateway.apikey.secret` (Convertigo console, Symbols page) or the key file;
-  the Studio keeps its wording. Never show a key or the Bridge's message. Run
+  the Studio keeps its wording. Never show a key or the Bridge's message. A gateway the
+  network blocks (`authentication.status === "blocked"` from Bridge 0.5.0 with the
+  gateway-blocked fix: a proxy's or firewall's 403, a 407, a refused CONNECT) shows the
+  `Agent_Auth_Convertigo_Blocked*` texts instead (`_Proxy_Auth` for a 407, `_Server` on a
+  server), filled with `httpStatus` (digits only) and `gatewayHost` (host characters only).
+  The button (`Agent_Auth_Convertigo_Check`) re-reads the settings: "Check again", for a key
+  and a network alike. Run
   `node --test tests/convertigo_key_text.test.cjs`.
 
 

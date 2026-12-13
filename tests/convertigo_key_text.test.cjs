@@ -148,3 +148,90 @@ test('path 3, the answer of a runtime install, run as the panel runs it', async 
     assert.match(p.local.AgentRuntimeStatusText, text, status);
   }
 });
+
+// The gateway blocked by the network (authentication.status "blocked" from the Bridge 13/12: a proxy's or a firewall's
+// 403, a 407, a refused CONNECT): the key is not in question, the user (or the administrator) checks the proxy. Only
+// the HTTP status and the gateway's host reach the text, cleaned.
+const BLOCKED_KEYS = ['Agent_Auth_Convertigo_Blocked', 'Agent_Auth_Convertigo_Blocked_Server', 'Agent_Auth_Convertigo_Blocked_Proxy_Auth', 'Agent_Auth_Convertigo_Blocked_Proxy_Auth_Server'];
+const blockedProvider = (httpStatus, gatewayHost = 'llm.convertigo.com') => ({ id: 'convertigo', runtime: { installed: true, installedVersion: '3.2.2' },
+  authentication: { configured: false, status: 'blocked', action: 'convertigo_network', httpStatus, gatewayHost,
+    message: 'The Convertigo gateway could not be reached through the network (HTTP ' + httpStatus + ' from a proxy or firewall). Check that the proxy allows ' + gatewayHost + '.' } });
+
+test('the blocked texts: four languages, the status and the host as placeholders, the server ones send the user to the administrator', () => {
+  for (const key of BLOCKED_KEYS) { assert.equal(texts(key).length, LANGUAGES.length, key + ' in ' + LANGUAGES.join(', ')); }
+  for (const text of texts('Agent_Auth_Convertigo_Blocked').concat(texts('Agent_Auth_Convertigo_Blocked_Server'))) {
+    assert.ok(text.includes('HTTP {status}') && text.includes('{host}'), text);
+    assert.doesNotMatch(text, /refus|rifiutato|rechaz|refused/i, 'never a refused key');
+  }
+  for (const text of texts('Agent_Auth_Convertigo_Blocked_Proxy_Auth').concat(texts('Agent_Auth_Convertigo_Blocked_Proxy_Auth_Server'))) {
+    assert.ok(text.includes('HTTP 407') && text.includes('{host}'), text);
+  }
+  for (const text of texts('Agent_Auth_Convertigo_Blocked_Server').concat(texts('Agent_Auth_Convertigo_Blocked_Proxy_Auth_Server'))) { assert.match(text, /administra|amministra/i, text); }
+  for (const text of texts('Agent_Auth_Convertigo_Blocked').concat(texts('Agent_Auth_Convertigo_Blocked_Proxy_Auth'))) { assert.doesNotMatch(text, /administra|amministra/i, text); }
+});
+
+test('getConvertigoKeyText: a blocked gateway in each language, Studio or server, 403 or 407, never the key, a body or a url', () => {
+  const expected = {
+    fr: [/^La passerelle Convertigo est inaccessible par le réseau \(HTTP 403 renvoyé par un proxy ou un pare-feu\)\. Vérifiez que le proxy autorise llm\.convertigo\.com ; la clé d’agent n’est pas en cause\.$/,
+      /^La passerelle Convertigo est inaccessible depuis le réseau de ce serveur \(HTTP 403 renvoyé par un proxy ou un pare-feu\)\. Demandez à votre administrateur de vérifier que le proxy autorise llm\.convertigo\.com/],
+    en: [/^The Convertigo gateway could not be reached through the network \(HTTP 403 from a proxy or firewall\)\. Check that the proxy allows llm\.convertigo\.com; the agent key is not in question\.$/,
+      /^The Convertigo gateway could not be reached through the network of this server \(HTTP 403 from a proxy or firewall\)\. Ask your administrator to check that the proxy allows llm\.convertigo\.com/],
+    it: [/^Il gateway Convertigo non è raggiungibile dalla rete \(HTTP 403 restituito da un proxy o da un firewall\)\. Verifica che il proxy consenta llm\.convertigo\.com/,
+      /^Il gateway Convertigo non è raggiungibile dalla rete di questo server \(HTTP 403 .*\)\. Chiedi al tuo amministratore/],
+    es: [/^No se puede acceder a la pasarela Convertigo a través de la red \(HTTP 403 devuelto por un proxy o un cortafuegos\)\. Comprueba que el proxy permite llm\.convertigo\.com/,
+      /^No se puede acceder a la pasarela Convertigo desde la red de este servidor \(HTTP 403 .*\)\. Pide a tu administrador/]
+  };
+  for (const language of LANGUAGES) {
+    assert.match(newPage({ server: false, language }).getConvertigoKeyText(blockedProvider(403).authentication), expected[language][0], language);
+    assert.match(newPage({ server: true, language }).getConvertigoKeyText(blockedProvider(403).authentication), expected[language][1], language + ' on a server');
+    for (const server of [false, true]) {
+      const text = newPage({ server, language }).getConvertigoKeyText(blockedProvider(407).authentication);
+      assert.match(text, /HTTP 407/, language);
+      assert.match(text, /llm\.convertigo\.com/, language);
+      assert.doesNotMatch(text, /\{status\}|\{host\}/, language);
+    }
+  }
+  const fr = newPage({ server: false, language: 'fr' });
+  assert.match(fr.getConvertigoKeyText(blockedProvider(407).authentication), /^Le proxy demande une authentification avant la passerelle Convertigo \(HTTP 407\)\. Vérifiez les réglages du proxy du moteur Convertigo/);
+  // only digits for the status and host characters for the host: a crafted value shows nothing else
+  const crafted = fr.getConvertigoKeyText({ status: 'blocked', httpStatus: '403<img src=x>', gatewayHost: 'evil.example/<script>?k=sk-should-never-show', message: 'sk-should-never-show <html>' });
+  assert.doesNotMatch(crafted, /<|>|\/|\?|=|sk-should/);
+  assert.match(crafted, /HTTP 403 .* autorise evil\.example ;/);
+  assert.match(newPage({ language: 'fr' }).getConvertigoKeyText({ status: 'blocked' }), /HTTP 403 .* autorise llm\.convertigo\.com/, 'defaults without a status or a host');
+  // the button re-reads the settings: its label suits a key and a network alike
+  assert.deepEqual(texts('Agent_Auth_Convertigo_Check'), ['Check again', 'Vérifier à nouveau', 'Verifica di nuovo', 'Comprobar de nuevo']);
+});
+
+test('the three places show the blocked text, and the button reads check again', async () => {
+  // path 1
+  const lines = page.split('\n');
+  const statusLine = lines.find(line => line.includes('this.local.AgentRuntimeStatusText = accessRefusalText ? accessRefusalText : authenticationRequired ?'));
+  const p1 = newPage({ server: true });
+  vm.runInNewContext('(function () { ' + statusLine.trim().replace(/''/g, "'") + ' }).call(self);',
+    { self: p1, accessRefusalText: '', authenticationRequired: true, provider: 'convertigo', authentication: blockedProvider(403).authentication, runtime: {},
+      authenticationKey: 'Agent_Auth_Convertigo_Required', authenticationFallback: 'fallback', tr: (key, fallback) => p1.t(key, fallback) });
+  assert.match(p1.local.AgentRuntimeStatusText, /^La passerelle Convertigo est inaccessible depuis le réseau de ce serveur \(HTTP 403/);
+  // path 2
+  const check = action('// a Convertigo agent refused by TigoAccess: its reason and what to do');
+  for (const [server, text] of [[false, /^La passerelle Convertigo est inaccessible par le réseau \(HTTP 403/], [true, /Demandez à votre administrateur de vérifier que le proxy autorise llm\.convertigo\.com/]]) {
+    const p = newPage({ server });
+    p.local.AgentSettings = { providers: [blockedProvider(403)] };
+    await run(check, p);
+    assert.equal(p.local.AgentAuthenticationRequired, true);
+    assert.match(p.local.AgentRuntimeStatusText, text);
+    assert.equal(p.local.AgentRuntimeActionText, 'Vérifier à nouveau');
+  }
+  const rejected = newPage({ server: false });
+  rejected.local.AgentSettings = { providers: [provider('rejected')] };
+  await run(check, rejected);
+  assert.equal(rejected.local.AgentRuntimeActionText, 'Vérifier à nouveau', 'the same button for a refused key');
+  // path 3
+  const install = action("if (selected && installedRuntime.installed === true && installedAuthentication.configured === false) {");
+  const p3 = newPage({ server: true });
+  p3.local.AgentRuntimeProvider = 'convertigo';
+  p3.local.AgentSettings = { providers: [] };
+  p3.c8o = { callJsonObject: () => ({ async: () => Promise.resolve({ result: { ok: true, status: 'ready', settings: { providers: [blockedProvider(407)] } } }) }) };
+  await run(install, p3, { window: { setTimeout: () => {} }, setTimeout: () => {} });
+  assert.match(p3.local.AgentRuntimeStatusText, /^Le proxy de ce serveur demande une authentification avant la passerelle Convertigo \(HTTP 407\)/);
+  assert.equal(p3.local.AgentRuntimeActionText, 'Vérifier à nouveau');
+});

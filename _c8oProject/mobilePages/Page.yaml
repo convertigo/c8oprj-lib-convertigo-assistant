@@ -551,7 +551,11 @@ scriptContent:
         				Agent_Auth_Convertigo_Rejected: "The Convertigo gateway refused the agent key. Replace it in the agents/convertigo/llm-api-key file of the workspace or in the global symbol agentbridge.gateway.apikey.secret (Convertigo console, Symbols page).",
         				Agent_Auth_Convertigo_Required_Server: "No Convertigo agent key on this server. Ask your administrator to set it in the global symbol agentbridge.gateway.apikey.secret (Convertigo console, Symbols page) or in the agents/convertigo/llm-api-key file.",
         				Agent_Auth_Convertigo_Rejected_Server: "The Convertigo gateway refused the agent key of this server. Ask your administrator to replace it in the global symbol agentbridge.gateway.apikey.secret (Convertigo console, Symbols page) or in the agents/convertigo/llm-api-key file.",
-        				Agent_Auth_Convertigo_Check: "Check the key",
+        				Agent_Auth_Convertigo_Check: "Check again",
+        				Agent_Auth_Convertigo_Blocked: "The Convertigo gateway could not be reached through the network (HTTP {status} from a proxy or firewall). Check that the proxy allows {host}; the agent key is not in question.",
+        				Agent_Auth_Convertigo_Blocked_Server: "The Convertigo gateway could not be reached through the network of this server (HTTP {status} from a proxy or firewall). Ask your administrator to check that the proxy allows {host}; the agent key is not in question.",
+        				Agent_Auth_Convertigo_Blocked_Proxy_Auth: "The proxy asks for authentication before the Convertigo gateway (HTTP 407). Check the proxy settings of the Convertigo engine (user and password) and that the proxy allows {host}.",
+        				Agent_Auth_Convertigo_Blocked_Proxy_Auth_Server: "The proxy of this server asks for authentication before the Convertigo gateway (HTTP 407). Ask your administrator to check the proxy settings of the Convertigo engine and that the proxy allows {host}.",
         				Agent_Runtime_Updating_Convertigo: "Preparing the Convertigo agent...",
         				Agent_Auth_Claude_Required: "Claude authentication is required. Use the sign-in button to authenticate in your browser.",
         				Agent_Runtime_Updating_Claude: "Updating Claude Code...",
@@ -706,7 +710,11 @@ scriptContent:
         				Agent_Auth_Convertigo_Rejected: "La passerelle Convertigo a refusé la clé d’agent. Remplacez-la dans le fichier agents/convertigo/llm-api-key du workspace ou dans le symbole global agentbridge.gateway.apikey.secret (console Convertigo, page Symbols).",
         				Agent_Auth_Convertigo_Required_Server: "Aucune clé d’agent Convertigo sur ce serveur. Demandez à votre administrateur de la définir dans le symbole global agentbridge.gateway.apikey.secret (console Convertigo, page Symbols) ou dans le fichier agents/convertigo/llm-api-key.",
         				Agent_Auth_Convertigo_Rejected_Server: "La passerelle Convertigo a refusé la clé d’agent de ce serveur. Demandez à votre administrateur de la remplacer dans le symbole global agentbridge.gateway.apikey.secret (console Convertigo, page Symbols) ou dans le fichier agents/convertigo/llm-api-key.",
-        				Agent_Auth_Convertigo_Check: "Vérifier la clé",
+        				Agent_Auth_Convertigo_Check: "Vérifier à nouveau",
+        				Agent_Auth_Convertigo_Blocked: "La passerelle Convertigo est inaccessible par le réseau (HTTP {status} renvoyé par un proxy ou un pare-feu). Vérifiez que le proxy autorise {host} ; la clé d’agent n’est pas en cause.",
+        				Agent_Auth_Convertigo_Blocked_Server: "La passerelle Convertigo est inaccessible depuis le réseau de ce serveur (HTTP {status} renvoyé par un proxy ou un pare-feu). Demandez à votre administrateur de vérifier que le proxy autorise {host} ; la clé d’agent n’est pas en cause.",
+        				Agent_Auth_Convertigo_Blocked_Proxy_Auth: "Le proxy demande une authentification avant la passerelle Convertigo (HTTP 407). Vérifiez les réglages du proxy du moteur Convertigo (utilisateur et mot de passe) et que le proxy autorise {host}.",
+        				Agent_Auth_Convertigo_Blocked_Proxy_Auth_Server: "Le proxy de ce serveur demande une authentification avant la passerelle Convertigo (HTTP 407). Demandez à votre administrateur de vérifier les réglages du proxy du moteur Convertigo et que le proxy autorise {host}.",
         				Agent_Runtime_Updating_Convertigo: "Préparation de l''agent Convertigo...",
         				Agent_Auth_Claude_Required: "Authentification Claude requise. Utilisez le bouton de connexion pour vous authentifier dans votre navigateur.",
         				Agent_Runtime_Updating_Claude: "Mise à jour de Claude Code en cours...",
@@ -870,7 +878,11 @@ scriptContent:
         				Agent_Auth_Convertigo_Rejected: "Il gateway Convertigo ha rifiutato la chiave dell’agente. Sostituiscila nel file agents/convertigo/llm-api-key del workspace o nel simbolo globale agentbridge.gateway.apikey.secret (console Convertigo, pagina Symbols).",
         				Agent_Auth_Convertigo_Required_Server: "Nessuna chiave agente Convertigo su questo server. Chiedi al tuo amministratore di impostarla nel simbolo globale agentbridge.gateway.apikey.secret (console Convertigo, pagina Symbols) o nel file agents/convertigo/llm-api-key.",
         				Agent_Auth_Convertigo_Rejected_Server: "Il gateway Convertigo ha rifiutato la chiave dell’agente di questo server. Chiedi al tuo amministratore di sostituirla nel simbolo globale agentbridge.gateway.apikey.secret (console Convertigo, pagina Symbols) o nel file agents/convertigo/llm-api-key.",
-        				Agent_Auth_Convertigo_Check: "Verifica la chiave",
+        				Agent_Auth_Convertigo_Check: "Verifica di nuovo",
+        				Agent_Auth_Convertigo_Blocked: "Il gateway Convertigo non è raggiungibile dalla rete (HTTP {status} restituito da un proxy o da un firewall). Verifica che il proxy consenta {host}; la chiave dell’agente non è in causa.",
+        				Agent_Auth_Convertigo_Blocked_Server: "Il gateway Convertigo non è raggiungibile dalla rete di questo server (HTTP {status} restituito da un proxy o da un firewall). Chiedi al tuo amministratore di verificare che il proxy consenta {host}; la chiave dell’agente non è in causa.",
+        				Agent_Auth_Convertigo_Blocked_Proxy_Auth: "Il proxy chiede un’autenticazione prima del gateway Convertigo (HTTP 407). Verifica le impostazioni del proxy del motore Convertigo (utente e password) e che il proxy consenta {host}.",
+        				Agent_Auth_Convertigo_Blocked_Proxy_Auth_Server: "Il proxy di questo server chiede un’autenticazione prima del gateway Convertigo (HTTP 407). Chiedi al tuo amministratore di verificare le impostazioni del proxy del motore Convertigo e che il proxy consenta {host}.",
         				Agent_Runtime_Updating_Convertigo: "Preparazione dell''agente Convertigo...",
         				Agent_Auth_Claude_Required: "Autenticazione Claude richiesta. Usa il pulsante di accesso per autenticarti nel browser.",
         				Agent_Runtime_Updating_Claude: "Aggiornamento di Claude Code...",
@@ -1034,7 +1046,11 @@ scriptContent:
         				Agent_Auth_Convertigo_Rejected: "La pasarela Convertigo rechazó la clave del agente. Reemplázala en el archivo agents/convertigo/llm-api-key del workspace o en el símbolo global agentbridge.gateway.apikey.secret (consola de Convertigo, página Symbols).",
         				Agent_Auth_Convertigo_Required_Server: "No hay clave del agente Convertigo en este servidor. Pide a tu administrador que la defina en el símbolo global agentbridge.gateway.apikey.secret (consola de Convertigo, página Symbols) o en el archivo agents/convertigo/llm-api-key.",
         				Agent_Auth_Convertigo_Rejected_Server: "La pasarela Convertigo rechazó la clave del agente de este servidor. Pide a tu administrador que la reemplace en el símbolo global agentbridge.gateway.apikey.secret (consola de Convertigo, página Symbols) o en el archivo agents/convertigo/llm-api-key.",
-        				Agent_Auth_Convertigo_Check: "Comprobar la clave",
+        				Agent_Auth_Convertigo_Check: "Comprobar de nuevo",
+        				Agent_Auth_Convertigo_Blocked: "No se puede acceder a la pasarela Convertigo a través de la red (HTTP {status} devuelto por un proxy o un cortafuegos). Comprueba que el proxy permite {host}; la clave del agente no está en cuestión.",
+        				Agent_Auth_Convertigo_Blocked_Server: "No se puede acceder a la pasarela Convertigo desde la red de este servidor (HTTP {status} devuelto por un proxy o un cortafuegos). Pide a tu administrador que compruebe que el proxy permite {host}; la clave del agente no está en cuestión.",
+        				Agent_Auth_Convertigo_Blocked_Proxy_Auth: "El proxy pide una autenticación antes de la pasarela Convertigo (HTTP 407). Comprueba los ajustes del proxy del motor Convertigo (usuario y contraseña) y que el proxy permite {host}.",
+        				Agent_Auth_Convertigo_Blocked_Proxy_Auth_Server: "El proxy de este servidor pide una autenticación antes de la pasarela Convertigo (HTTP 407). Pide a tu administrador que compruebe los ajustes del proxy del motor Convertigo y que el proxy permite {host}.",
         				Agent_Runtime_Updating_Convertigo: "Preparando el agente Convertigo...",
         				Agent_Auth_Claude_Required: "Se requiere autenticación de Claude. Use el botón de inicio de sesión para autenticarse en el navegador.",
         				Agent_Runtime_Updating_Claude: "Actualizando Claude Code...",
@@ -6240,6 +6256,21 @@ scriptContent:
         	public getConvertigoKeyText(authentication: any) {
         		var rejected = !!(authentication && authentication.status === "rejected");
         		var server = !!(this.isServerAgentSurface && this.isServerAgentSurface());
+        		// The network in front of the gateway answered (authentication.status "blocked" from the Bridge: a proxy or a
+        		// firewall, HTTP 403 or 407): the key was not checked, the user checks the proxy. Only the HTTP status and the
+        		// gateway's host, cleaned, go into the text.
+        		if (authentication && authentication.status === "blocked") {
+        			var code = ("" + (authentication.httpStatus || "")).replace(/[^0-9]/g, "").substring(0, 3) || "403";
+        			var host = (/^[a-z0-9.-]{1,253}/.exec(("" + (authentication.gatewayHost || "")).toLowerCase()) || ["llm.convertigo.com"])[0];
+        			var proxyAuth = code === "407";
+        			var blockedKey = "Agent_Auth_Convertigo_Blocked" + (proxyAuth ? "_Proxy_Auth" : "") + (server ? "_Server" : "");
+        			var blockedFallback = proxyAuth
+        				? (server ? "Le proxy de ce serveur demande une authentification avant la passerelle Convertigo (HTTP 407). Demandez à votre administrateur de vérifier les réglages du proxy du moteur Convertigo et que le proxy autorise {host}."
+        					: "Le proxy demande une authentification avant la passerelle Convertigo (HTTP 407). Vérifiez les réglages du proxy du moteur Convertigo (utilisateur et mot de passe) et que le proxy autorise {host}.")
+        				: (server ? "La passerelle Convertigo est inaccessible depuis le réseau de ce serveur (HTTP {status} renvoyé par un proxy ou un pare-feu). Demandez à votre administrateur de vérifier que le proxy autorise {host} ; la clé d’agent n’est pas en cause."
+        					: "La passerelle Convertigo est inaccessible par le réseau (HTTP {status} renvoyé par un proxy ou un pare-feu). Vérifiez que le proxy autorise {host} ; la clé d’agent n’est pas en cause.");
+        			return ("" + this.t(blockedKey, blockedFallback)).split("{status}").join(code).split("{host}").join(host);
+        		}
         		var key = "Agent_Auth_Convertigo_" + (rejected ? "Rejected" : "Required") + (server ? "_Server" : "");
         		var fallback = rejected
         			? (server ? "La passerelle Convertigo a refusé la clé d’agent de ce serveur. Demandez à votre administrateur de la remplacer dans le symbole global agentbridge.gateway.apikey.secret."
