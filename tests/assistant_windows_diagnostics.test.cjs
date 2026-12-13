@@ -17,7 +17,7 @@ function diagnosticPage(diagnostics,language='fr') {
 test('Windows warning distinguishes disabled settings, failed probes and permissions with recovery instructions',()=>{
   const page=diagnosticPage({platform:'windows',longPaths:{registryEnabled:false,fileSystemProbe:'failed'}});
   let text=page.getAgentWindowsDiagnosticText();
-  assert.match(text,/désactivés/);assert.match(text,/260 caractères/);assert.match(text,/redémarrez Windows/);assert.match(text,/runtime/);
+  assert.match(text,/désactivés/);assert.match(text,/260 caractères/);assert.match(text,/redémarrez Windows/);assert.match(text,/installation du harnais/);
   page.getAgentSettingsRoot=()=>({diagnostics:{platform:'windows',longPaths:{registryEnabled:true,fileSystemProbe:'unknown'}}});
   text=page.getAgentWindowsDiagnosticText();assert.match(text,/droits d’écriture/);assert.doesNotMatch(text,/désactivés/);
 });

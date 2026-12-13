@@ -138,6 +138,12 @@ rediscovering the same context.
   `<workspaceRoot>/agents`; normal prompts must not query the package registry
   or silently update the runtime. Startup uses the Bridge presence-only check
   and must not invoke either CLI.
+- In the texts the panel shows, the program installed for the chosen agent is
+  its harness: "harnais" in French, "harness" in English, Italian and Spanish,
+  with the program's display name beside the section title
+  (`getAgentHarnessLabel`). Keys, variables and classes keep `Runtime`.
+  "Runtime" stays only for other things (Python, Node, the Tigo stack). Cover
+  with `node --test tests/assistant_panel_glossary.test.cjs`.
 - Refresh provider settings after a successful runtime update so model and
   reasoning choices come from the newly installed CLI. Existing agent processes
   may require a restart or a new conversation before using the new runtime.
@@ -152,7 +158,7 @@ rediscovering the same context.
   check (`startAgentProviderCheck`), never shows a runtime to install. Cover with
   `node --test tests/nocode-agent-not-ready.test.cjs`.
 - The settings page shows one section at a time. `SettingsTabs` (a UICustom at the
-  top of `CreateSettings`) lists Agent and model, Preferences, Runtime and stack and
+  top of `CreateSettings`) lists Agent and model, Preferences, Account, Advanced and
   the Library (Prompts, Skills, MCP connections), each with its state; a tab only
   calls `onTigoResourcesAccordionChange`, so the active tab is the open accordion
   (`local.ResourceAccordion`) and code that opens a section keeps working.
