@@ -37,7 +37,7 @@ test('the calls are read after next-steps, applied once to the list of the open 
   const remember = client.slice(client.indexOf('function rememberProjectCalls('), client.indexOf('function turnProjectCalls('));
   assert.ok(remember.includes('normalizeSkillProfile(state) !== "nocode" || isLocalStudio()'), 'No Code only');
   assert.ok(remember.includes('isSuccessfulToolStatus('), 'a failed call shows nothing');
-  assert.ok(remember.includes('pm.applyCall(project, { tool: tool, callId: callId, runId: runid, conversationId: trim(state.threadid), answer: answer })'));
+  assert.ok(remember.includes('pm.applyCall(project, { tool: call.tool, callId: call.callId, runId: runid, conversationId: trim(state.threadid), answer: call.answer })'));
   assert.ok(remember.includes('.update(formId, function (project) {'), 'under the lock of the list');
   assert.match(client, /function projectFormId\(state\) \{[\s\S]*?return \/\^\[0-9\]\{1,20\}\$\/\.test\(id\) \? id : "";/, 'a digits-only application id');
 });
@@ -166,7 +166,8 @@ test('the go writes its pass in the server store the MCP reads, under the sessio
   assert.throws(() => hostFor('pm-alice@test.local', null).writePublishPass(pass), /go_not_saved/);
   // the turn: a new go card or the card of a refusal takes the pass away; a refused publication is read
   const remember = client.slice(client.indexOf('function rememberProjectCalls('), client.indexOf('function turnProjectCalls('));
-  assert.ok(remember.includes('if (applied && applied.applied && (applied.kind === "publish" || trim(applied.card).length)) {\n        host.dropPublishPass(formId);'));
+  assert.ok(remember.includes('if (applied && applied.applied && (applied.kind === "publish" || trim(applied.card).length)) {\n            dropPass = true;'));
+  assert.ok(remember.includes('if (dropPass) {\n        host.dropPublishPass(formId);'));
   assert.ok(remember.includes('var refused = kind === "published" && answer ? pm.publishRefusal(answer) : null;'));
   assert.ok(client.includes('value.status === "ok" || value.status === "error" || value.status === "refused"'));
   const refused = { status: 'refused', published: false, error: { code: 'go_required', reason: 'expired', message: 'go_required: ...' }, card: { status: 'ok', id: 'p5f2a9' } };
@@ -190,7 +191,7 @@ test('a publication refused by the lock of the go is read even when the runtime 
       applyCall: (p, call) => real.applyCall(p, call)
     })
   };
-  vm.runInNewContext(backendParts(['trim', 'projectAnswer', 'toolCallId', 'isSuccessfulToolStatus', 'eventToolStatus', 'rememberProjectCalls', 'turnProjectCalls']) +
+  vm.runInNewContext(backendParts(['trim', 'projectAnswer', 'toolCallId', 'isSuccessfulToolStatus', 'eventToolStatus', 'rememberProjectCalls', 'applyProjectCalls', 'turnProjectCalls']) +
     '\nthis.remember = rememberProjectCalls; this.turnCalls = turnProjectCalls;', box);
   const state = { runid: 'run-7', threadid: 'agent-1', skillProfile: 'nocode', toolCalls: {} };
   const refusal = { status: 'refused', published: false, error: { code: 'go_required', reason: 'no_pass', message: 'go_required: no go.' },
@@ -242,4 +243,144 @@ test('the click sequence answers only an authenticated session of the user: a be
   assert.equal(hostWith('pm-alice@test.local').callerRefusal(), null);
   assert.equal(hostWith('pm-alice@test.local').userKey(), 'pm-alice_test.local', 'the key comes from the session, never from the page');
   assert.match(read('_c8oProject/sequences/AgentProjectAction.yaml'), /authenticatedContextRequired: true/);
+});
+
+// The request that created the application (test-nocode 12/12: « Suivi des macros » listed « FAITES 2 », not the
+// message that made it). A turn that creates an application starts on the list of applications, with no application
+// for its calls; Flash creates one with no agent turn.
+function creationBench() {
+  const pmBox = {};
+  vm.runInNewContext(read('js/nocode_project.js'), pmBox);
+  const real = pmBox.C8O.nocodeProject;
+  const lists = {};
+  const listOf = id => lists[id] || (lists[id] = real.empty(id, Date.parse('2026-12-12T10:00:00Z')));
+  let writes = 0;
+  const box = {
+    Engine: { isStudioMode: () => false, isDesktopStudio: () => false },
+    C8O: { assistantAgentBridge: { noCodeProjectHost: () => ({ dropPublishPass() {} }) } },
+    log: { warn(message) { throw new Error('unexpected warning: ' + message); } }, JSON,
+    projectModule: () => real,
+    normalizeSkillProfile: s => (s && s.skillProfile === 'nocode' ? 'nocode' : 'generalist'),
+    toolNameFromData: d => String(d.toolName || ''), eventToolTitle: (e, d) => String(d.title || ''),
+    normalizedToolTitle: (s, d, t) => t, eventToolStatus: d => String(d.status || ''), toolCallId: d => String(d.toolCallId || ''),
+    now: () => 1797000000000
+  };
+  real.engine = () => ({ update: (id, fn) => { writes++; return fn(listOf(id)); }, read: id => listOf(id) });
+  vm.runInNewContext(backendParts(['trim', 'projectAnswer', 'isSuccessfulToolStatus', 'isNoCodeFormMutationTool', 'noCodeFormToolResult',
+    'noCodeConversationContext', 'flashConversationContext', 'savedNoCodeContext', 'projectFormId', 'markSuccessfulNoCodeFormMutation',
+    'isNoCodeCreationTool', 'rememberProjectCalls', 'applyProjectCalls', 'noteNoCodeCreation', 'turnProjectCalls'], ['FLASH_NOTE_CREATED']) +
+    '\nthis.remember = rememberProjectCalls; this.mutation = markSuccessfulNoCodeFormMutation; this.note = noteNoCodeCreation;', box);
+  // one event of the turn, as the Bridge client reads it (both hooks, in their order)
+  const event = (state, data) => { box.mutation(state, {}, data, 'tool/update'); box.remember(state, {}, data, 'tool/update', ''); };
+  const created = (state, callId, formId, tool = 'mcp_Convertigo.nocode_form_create') => event(state, { toolCallId: callId, toolName: tool, status: 'completed',
+    result: { structuredContent: { status: 'ok', saved: true, id: formId, form: { _id: formId, _rev: '1-a', name: 'Suivi des macros' } } } });
+  const noted = (state, callId, requests) => event(state, { toolCallId: callId, toolName: 'mcp_Convertigo.nocode_requests_update', status: 'completed',
+    result: { structuredContent: { status: 'ok', requests, created: requests.map(r => r.id) } } });
+  const turn = (message, runid = 'run-1') => ({ runid, threadid: 'agent-c1', skillProfile: 'nocode', toolCalls: {}, userQuestion: message, hostFormContext: {} });
+  return { real, lists, listOf, event, created, noted, turn, box, writes: () => writes };
+}
+
+test('a turn from the list of applications: the requests noted before the application existed join it first', () => {
+  const b = creationBench();
+  const state = turn => turn;
+  const s = b.turn('Crée une application de suivi des macros : aliments et calories.');
+  b.noted(s, 'call-1', [{ id: 'r4abcd', title: 'Suivi des macros : aliments et calories', status: 'in_progress' }]);
+  assert.deepEqual(Object.keys(b.lists), [], 'no application yet: the call waits in the turn');
+  b.created(s, 'call-2', '1797085072677');
+  b.noted(s, 'call-3', [{ id: 'r4abcd', status: 'done' }]);
+  const list = b.listOf('1797085072677');
+  assert.deepEqual(plain(list.requests.map(r => [r.id, r.status])), [['r4abcd', 'done']], 'the agent’s request, then its update');
+  assert.equal(list.creation, 'agent', 'the creation is settled: the panel notes nothing of its own');
+  assert.equal(state(s).projectCalls.pending.length, 0);
+});
+
+test('a turn that creates an application without noting a request: the user’s message is its first request, done, once', () => {
+  const b = creationBench();
+  const s = b.turn('Crée une application de suivi des macros : aliments et calories.');
+  b.created(s, 'call-1', '1797085072677', 'mcp_Convertigo.nocode_app_create');
+  b.created(s, 'call-1', '1797085072677', 'mcp_Convertigo.nocode_app_create');
+  const list = b.listOf('1797085072677');
+  assert.equal(list.requests.length, 1, 'a second update of the same call adds nothing');
+  const first = list.requests[0];
+  assert.equal(first.title, 'Crée une application de suivi des macros : aliments et calories.');
+  assert.equal(first.status, 'done');
+  assert.equal(first.conversationId, 'agent-c1');
+  assert.ok(b.real.validId('request', first.id), first.id);
+  assert.equal(list.creation, first.id);
+  // the next turns note theirs after it: « FAITES 3 », the creation first
+  const next = Object.assign(b.turn('Mets des données dans la base.', 'run-2'), { hostFormContext: { formId: '1797085072677' } });
+  b.noted(next, 'call-9', [{ id: 'r9zzzz', title: 'Mettre des données dans la base', status: 'done' }]);
+  const view = b.real.view(list);
+  assert.deepEqual(plain(view.groups.done.map(r => r.title)), ['Crée une application de suivi des macros : aliments et calories.', 'Mettre des données dans la base']);
+  // an edit is no creation, and a read changes nothing
+  const edit = b.turn('Change le titre.', 'run-3');
+  edit.hostFormContext = { formId: '42' };
+  b.event(edit, { toolCallId: 'call-e', toolName: 'mcp_Convertigo.nocode_form_edit', status: 'completed',
+    result: { structuredContent: { status: 'ok', saved: true, form: { _id: '42', _rev: '2-b', name: 'Autre' } } } });
+  assert.equal(b.lists['42'], undefined);
+});
+
+test('Flash notes the request it answered in the list of the application it made, and records its conversation whatever the list does', () => {
+  const flash = client.slice(client.indexOf('function recordFlashConversation('), client.indexOf('function claimFlashPrewarm('));
+  assert.match(flash, /try \{\n\s+noteNoCodeCreation\(state, answer\.formId, request\);\n\s+\} catch \(_listNotNoted\) \{\}\n\s+saveState\(state\);/);
+  const b = creationBench();
+  const s = { runid: '', threadid: 'agent-flash', skillProfile: 'nocode', flash: { formId: '1797000000001' } };
+  b.box.note(s, '1797000000001', 'Une appli pour suivre mes visites de chantier');
+  const list = b.listOf('1797000000001');
+  assert.deepEqual(plain(list.requests.map(r => [r.title, r.status, r.conversationId])), [['Une appli pour suivre mes visites de chantier', 'done', 'agent-flash']]);
+  // never in the Studio, never for another profile
+  b.box.note({ runid: 'r', threadid: 't', skillProfile: 'generalist' }, '7', 'x');
+  assert.equal(b.lists['7'], undefined);
+});
+
+test('an application made before 12/12: its creation is read from the user’s own history, on proof only', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-history-'));
+  class JFile {
+    constructor(parent, child) { this.p = child === undefined ? String(parent) : path.join(parent instanceof JFile ? parent.p : String(parent), String(child)); }
+    isDirectory() { try { return fs.statSync(this.p).isDirectory(); } catch (e) { return false; } }
+    isFile() { try { return fs.statSync(this.p).isFile(); } catch (e) { return false; } }
+    listFiles() { return this.isDirectory() ? fs.readdirSync(this.p).map(n => new JFile(this.p, n)) : null; }
+    getName() { return path.basename(this.p); }
+  }
+  const user = 'alice_test.local--0011';
+  const conversation = (provider, id, record, transcript, runs = {}) => {
+    const d = path.join(dir, provider, 'users', user, 'conversations', id);
+    fs.mkdirSync(path.join(d, 'runs'), { recursive: true });
+    fs.writeFileSync(path.join(d, 'conversation.json'), JSON.stringify(Object.assign({ conversationId: id, skillProfile: 'nocode' }, record)));
+    fs.writeFileSync(path.join(d, 'transcript.ndjson'), transcript.map(e => JSON.stringify(e)).join('\n') + '\n');
+    for (const [runid, events] of Object.entries(runs)) {
+      fs.writeFileSync(path.join(d, 'runs', runid + '.ndjson'), events.map(e => JSON.stringify(e)).join('\n') + '\n');
+    }
+  };
+  const createdEvent = id => ({ type: 'tool', status: 'completed', title: 'mcp_Convertigo.nocode_app_create', toolName: 'mcp_Convertigo.nocode_app_create',
+    detail: JSON.stringify({ type: 'success', content: [{ type: 'text', text: JSON.stringify({ id, rev: '1-x', status: 'ok' }) }] }) });
+  // the conversation that made it, from the list of applications (its context names the application afterwards)
+  conversation('convertigo', 'agent-made', { createdAt: 100, nocodeContext: { formId: '1797085072677' } },
+    [{ time: 100, role: 'user', runid: '100-1', content: 'Crée une application de suivi des macros.' }, { time: 101, role: 'assistant', runid: '100-1', content: 'Fait.' },
+      { time: 200, role: 'user', runid: '200-2', content: 'Mets des données dans la base.' }],
+    { '100-1': [{ type: 'activity', status: 'running' }, createdEvent('1797085072677')], '200-2': [{ type: 'tool', status: 'completed', toolName: 'mcp_Convertigo.nocode_form_edit', detail: '1797085072677' }] });
+  // a later conversation on the same application, and one that made an application whose id contains it
+  conversation('convertigo', 'agent-later', { createdAt: 300, nocodeContext: { formId: '1797085072677' } },
+    [{ time: 300, role: 'user', runid: '300-1', content: 'Accueil plus accueillant.' }], { '300-1': [createdEvent('11797085072677')] });
+  // a Flash conversation of another application
+  conversation('convertigo', 'agent-flash', { createdAt: 50, flash: { formId: '555' } },
+    [{ time: 50, role: 'user', runid: '', source: 'flash', content: 'Une appli de visites' }]);
+  const box = {
+    Engine: { isStudioMode: () => false, isDesktopStudio: () => false }, JSON, File: JFile,
+    agentsDirectory: () => new JFile(dir), resolveWorkspaceRoot: () => '',
+    readTextFile: f => fs.readFileSync(f.p, 'utf8'), readJsonFile: f => { try { return JSON.parse(fs.readFileSync(f.p, 'utf8')); } catch (e) { return null; } },
+    safePathPart: v => String(v), normalizeSkillProfile: r => (r && r.skillProfile === 'nocode' ? 'nocode' : 'generalist'),
+    conversationRecordFile: d => new JFile(d, 'conversation.json'), conversationTranscriptFile: d => new JFile(d, 'transcript.ndjson')
+  };
+  vm.runInNewContext(backendParts(['trim', 'isSuccessfulToolStatus', 'isNoCodeCreationTool', 'noCodeConversationContext', 'flashConversationContext',
+    'savedNoCodeContext', 'transcriptEntries', 'runCreatedForm', 'noCodeCreationFromHistory'], ['FLASH_NOTE_CREATED', 'CREATION_SCAN_CONVERSATIONS', 'CREATION_SCAN_RUNS']) +
+    '\nthis.history = noCodeCreationFromHistory;', box);
+  assert.deepEqual(plain(box.history(user, '1797085072677')), { text: 'Crée une application de suivi des macros.', at: 100, conversationId: 'agent-made' });
+  assert.deepEqual(plain(box.history(user, '555')), { text: 'Une appli de visites', at: 50, conversationId: 'agent-flash' });
+  assert.equal(box.history(user, '999'), null, 'no conversation of it');
+  assert.equal(box.history('bob_x', '1797085072677'), null, 'only the user’s own conversations');
+  fs.rmSync(dir, { recursive: true, force: true });
 });

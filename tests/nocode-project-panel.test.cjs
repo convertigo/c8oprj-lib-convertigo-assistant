@@ -11,7 +11,7 @@ const ts = require(path.join(root, '_private/ionic/node_modules/typescript'));
 const { read, pageClass } = require('./helpers/assistant-source.cjs');
 
 const plain = value => JSON.parse(JSON.stringify(value));
-const PM = ['pmActive', 'pmFormId', 'pmView', 'pmLoad', 'pmShape', 'pmText', 'pmLanguage', 'pmAppName', 'pmTitle', 'pmOnlineVersion', 'pmPageText',
+const PM = ['pmActive', 'pmFormId', 'pmView', 'pmLoad', 'pmKeep', 'pmTrackKind', 'pmTrackId', 'pmTrackEntry', 'pmTrackFolded', 'pmShape', 'pmText', 'pmLanguage', 'pmAppName', 'pmTitle', 'pmOnlineVersion', 'pmPageText',
   'pmStrip', 'pmGroups', 'pmItemLine', 'pmPublication', 'pmPrepare', 'pmWhen', 'pmEntryTitle', 'pmEntryAnswer', 'pmEntryDetail',
   'pmToggle', 'pmToggleMenu', 'pmShowJournal', 'pmOpen', 'pmAskClear', 'pmCancelClear', 'pmClear',
   'pmCardsFor', 'pmFoldedFor', 'pmFoldedText', 'pmRefusalText', 'pmTime', 'pmRequestTitle', 'pmFrameSrc', 'pmAccessView', 'pmGoView', 'pmCardInput', 'pmOpenInput', 'pmAct'];
@@ -402,4 +402,51 @@ test('nothing published after a go (contract 3.7): each refusal says why on the 
   assert.ok(template.includes('<p *ngIf="p.notice" class="tigo-pm-card-notice" role="status"><ion-icon name="alert-circle-outline" aria-hidden="true"></ion-icon><span>{{pmRefusalText(p.notice, true)}}</span></p>'));
   assert.ok(template.includes("(f.kind === ''refused'' ? ''alert-circle-outline'' : ''checkmark-circle-outline'')"), 'the template is a quoted YAML string');
   assert.ok(template.includes('.tigo-pm-card-notice {'));
+});
+
+// test-nocode 12/12: the list blinked while the agent wrote with the sheet open. The template asked pmGroups for new
+// groups at each check of the page (many a second during a turn), and ngFor without a key drew the list again each time.
+test('the list stays drawn while a turn runs: same groups, same list on an identical reading, keys on every repeated line', async () => {
+  const p = panel({ answers: { 'AgentProjectState:read': { ok: true, project: VIEW } } });
+  p.pmView();
+  await settle();
+  const pm = p.pmView();
+  const groups = p.pmGroups(pm);
+  assert.equal(p.pmGroups(pm), groups, 'the same groups at each check of the page');
+  assert.equal(p.pmGroups(p.pmView()), groups);
+  // a reading that brings the same list keeps the list shown, and its groups
+  p.pmLoad();
+  await settle();
+  assert.equal(p.pmView(), pm, 'identical reading: the list shown is kept');
+  assert.equal(p.pmGroups(p.pmView()), groups);
+  // a reading that brings a change replaces it once
+  const changed = JSON.parse(JSON.stringify(VIEW));
+  changed.groups.done.push({ id: 'r0new', title: 'Nouvelle', status: 'done' });
+  changed.counts.done = '4';
+  p.c8o.callJsonObject = (requestable, params) => ({ async: () => Promise.resolve({ result: { ok: true, project: changed } }) });
+  p.pmLoad();
+  await settle();
+  const next = p.pmView();
+  assert.notEqual(next, pm);
+  assert.notEqual(p.pmGroups(next), groups);
+  assert.equal(p.pmGroups(next).find(g => g.kind === 'done').items.length, 4);
+  // the language or the version online changes the titles: new groups then
+  const again = p.pmGroups(next);
+  p.translate.currentLang = 'en';
+  assert.notEqual(p.pmGroups(next), again);
+  assert.equal(p.pmGroups(next).find(g => g.kind === 'done').title, 'Done since v2');
+  // keys: the kind of a group or of a count, the id of a request, a journal entry by its kind, id and date
+  assert.equal(p.pmTrackKind(0, { kind: 'done' }), 'done');
+  assert.equal(p.pmTrackId(3, { id: 'r1a0b' }), 'r1a0b');
+  assert.equal(p.pmTrackId(3, {}), 3);
+  assert.equal(p.pmTrackEntry(0, VIEW.journal[0]), 'changed:d4m1q:2026-12-10T21:39:00.000Z');
+  assert.notEqual(p.pmTrackEntry(0, VIEW.journal[0]), p.pmTrackEntry(1, VIEW.journal[1]));
+  assert.equal(p.pmTrackFolded(0, { kind: 'decided', id: 'd4m1q' }), 'decided:d4m1q');
+  const template = read('_c8oProject/mobilePages/Page.yaml');
+  for (const loop of ['*ngFor="let part of s.parts; let i = index; trackBy: pmTrackKind"', '*ngFor="let group of pmGroups(pm); trackBy: pmTrackKind"',
+    '*ngFor="let item of group.items; trackBy: pmTrackId" class="tigo-pm-item"', '*ngFor="let item of group.items; trackBy: pmTrackId" class="tigo-pm-done-line"',
+    '*ngFor="let entry of pm.journal; trackBy: pmTrackEntry"', '*ngFor="let f of folded; trackBy: pmTrackFolded"']) {
+    assert.ok(template.includes(loop), loop);
+  }
+  assert.equal((template.match(/\*ngFor="let (?:part|group|item|entry|f) of (?:s\.parts|pmGroups\(pm\)|group\.items|pm\.journal|folded)(?:; let i = index)?"/g) || []).length, 0, 'no list of the strip without its key');
 });
