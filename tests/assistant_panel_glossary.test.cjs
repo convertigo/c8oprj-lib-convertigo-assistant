@@ -37,6 +37,39 @@ test('skills are Compétences in French, prompts are pinned under the input bar,
   assert.match(plain(footer), /const fr = \{prompts:'Prompts',skills:'Compétences',/);
 });
 
+test('the program an agent runs on is its harness, never a runtime, in every language', () => {
+  // 13/12: "Runtime local" read as jargon; the program installed for the chosen agent (Vibe, Codex, Claude Code) is its harness.
+  const block = name => page.match(new RegExp('\\n\\s+' + name + ': \\{\\n([\\s\\S]*?)\\n\\s+\\}'))[1];
+  const words = {
+    en: { Agent_Runtime_Local: 'Agent harness', Agent_Runtime_Install: 'Install harness', Agent_Runtime_Reinstall: 'Reinstall harness',
+      Agent_Runtime_Not_Installed: 'Harness not installed', Agent_Runtime_Ready: 'Harness ready.', Agent_Runtime_Up_To_Date: 'The harness is up to date.' },
+    fr: { Agent_Runtime_Local: 'Harnais de l’agent', Agent_Runtime_Install: 'Installer le harnais', Agent_Runtime_Reinstall: 'Réinstaller le harnais',
+      Agent_Runtime_Not_Installed: 'Harnais non installé', Agent_Runtime_Ready: 'Harnais prêt.', Agent_Runtime_Up_To_Date: 'Le harnais est à jour.' },
+    it: { Agent_Runtime_Local: 'Harness dell’agente', Agent_Runtime_Install: 'Installa harness', Agent_Runtime_Reinstall: 'Reinstalla harness',
+      Agent_Runtime_Not_Installed: 'Harness non installato', Agent_Runtime_Ready: 'Harness pronto.', Agent_Runtime_Up_To_Date: 'L’harness è aggiornato.' },
+    es: { Agent_Runtime_Local: 'Harness del agente', Agent_Runtime_Install: 'Instalar harness', Agent_Runtime_Reinstall: 'Reinstalar harness',
+      Agent_Runtime_Not_Installed: 'Harness no instalado', Agent_Runtime_Ready: 'Harness listo.', Agent_Runtime_Up_To_Date: 'El harness está actualizado.' }
+  };
+  for (const [language, entries] of Object.entries(words)) {
+    const dictionary = block(language);
+    for (const [key, text] of Object.entries(entries)) {
+      assert.ok(dictionary.includes(key + ': "' + text + '"'), language + ' ' + key);
+    }
+    assert.doesNotMatch(dictionary.replace(/\bAgent_Runtime_\w+/g, ''), /runtime/i, language + ': no value says runtime');
+  }
+  assert.match(page, /Agent_Not_Ready_Install: "Le harnais de \{agent\} n’est pas installé/);
+  const p = methods(['getAgentHarnessLabel', 'normalizeAgentProviderValue']);
+  p.t = (key, fallback) => fallback;
+  p.cleanProjectName = value => String(value || '').trim();
+  for (const [provider, label] of Object.entries({ convertigo: 'Harnais de l’agent · Vibe', vibe: 'Harnais de l’agent · Vibe',
+    codex: 'Harnais de l’agent · Codex', claude: 'Harnais de l’agent · Claude Code', '': 'Harnais de l’agent' })) {
+    p.local = { AgentRuntime: {}, AgentRuntimeProvider: provider };
+    assert.equal(p.getAgentHarnessLabel(), label, provider);
+  }
+  p.local = { AgentRuntime: { provider: 'vibe' }, AgentRuntimeProvider: 'convertigo' };
+  assert.equal(p.getAgentHarnessLabel(), 'Harnais de l’agent · Vibe', 'the program the settings check names');
+});
+
 test('one conversation is in the singular', () => {
   const p = methods(['historySummary', 'historyText']);
   p.agentUiLanguage = () => 'fr';

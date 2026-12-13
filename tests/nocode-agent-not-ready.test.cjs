@@ -48,7 +48,7 @@ const PANEL = ['isEmbeddedNoCodeAgent', 'refreshAgentSettingsAfterHostContext', 
   'getAgentProviderDescriptor', 'getAgentProviderLabel', 'hasReadyAgentProvider', 'shouldShowAgentSettingsPanel', 'getAgentModelOptions',
   'getDefaultAgentModel', 'isAgentSettingsPageShown', 'getAgentProviderTitle', 'getReadyAgentFallback', 'getAgentNotReadyState',
   'getAgentNotReadyText', 'getAgentBackLabel', 'canConnectSelectedAgent', 'useReadyAgentProvider', 'startAgentProviderCheck',
-  'isProvisionalAgentCatalog'];
+  'isProvisionalAgentCatalog', 'getAgentHarnessLabel'];
 const panelCode = pageMethods(PANEL);
 
 function panel(settings = startSettings()) {
@@ -69,7 +69,7 @@ function panel(settings = startSettings()) {
     getAgentProvider: () => page.local.AgentProvider || '',
     getAgentContextUserId: () => 'testuser', getAgentHomeScope: () => 'user', getEffectiveProjectName: () => '',
     getC8OformsText: key => key === 'agentCheckTimeout' ? 'timed out after {seconds} seconds' : key,
-    cleanProjectName: clean, t: (key, fallback) => fallback, tigoText: key => key === 'runtime' ? 'Runtime et stack' : key,
+    cleanProjectName: clean, t: (key, fallback) => fallback, tigoText: key => key === 'runtime' ? 'Avancé' : key,
     requestTigoResources() {}, setAgentSettingsUrlState() {}, requestAgentHostContext() {}, refreshAgentStackRelease() {},
     requestAgentQuota() {}, setEnableChat() {}, syncFooterPlaceholder() {}, tick() {},
     c8o: { log: { warn() {} }, callJsonObject: (name, payload) => {
@@ -129,8 +129,8 @@ test('an agent the panel has not read yet is checked, not shown as a runtime to 
   assert.equal(f.calls.length, 1, 'the check of the opened page');
   pickCard(f, 'vibe');
   assert.equal(f.page.local.AgentProvider, 'vibe');
-  assert.notEqual(f.page.local.AgentRuntimeVersionText, 'Runtime non installé');
-  assert.notEqual(f.page.local.AgentRuntimeActionText, 'Installer le runtime');
+  assert.notEqual(f.page.local.AgentRuntimeVersionText, 'Harnais non installé');
+  assert.notEqual(f.page.local.AgentRuntimeActionText, 'Installer le harnais');
   assert.equal(f.page.local.AgentRuntimeStatusText, 'Vérification de l’environnement...');
   assert.equal(f.calls.length, 1, 'the check already running covers it');
   assert.equal(f.page.getAgentNotReadyText(), 'Vérification de Mistral - Vibe pour votre compte...');
@@ -139,6 +139,7 @@ test('an agent the panel has not read yet is checked, not shown as a runtime to 
   f.pending[0].resolve(answer(fullSettings())); await flush();
   assert.equal(f.page.local.AgentProvider, 'vibe', 'the page is still open on the agent picked there');
   assert.equal(f.page.local.AgentRuntimeVersionText, 'Version installée 3.0.1');
+  assert.equal(f.page.getAgentHarnessLabel(), 'Harnais de l’agent · Vibe');
   assert.equal(f.page.local.AgentRuntimeActionText, 'Se connecter à Mistral');
   assert.equal(f.page.local.AgentModel, 'mistral-medium-3');
   assert.equal(f.page.getAgentNotReadyState(), 'sign_in');
@@ -159,8 +160,9 @@ test('a card picked once the check is over starts a check for an agent the panel
   assert.equal(f.page.getAgentNotReadyState(), 'checking');
   f.pending[1].resolve(answer(fullSettings())); await flush();
   assert.equal(f.page.getAgentNotReadyState(), 'install');
-  assert.equal(f.page.local.AgentRuntimeActionText, 'Installer le runtime', 'now known: Claude Code is really missing');
-  assert.match(f.page.getAgentNotReadyText(), /^Le runtime de Anthropic - Claude Code n’est pas installé : installez-le dans « Runtime et stack »\./);
+  assert.equal(f.page.local.AgentRuntimeActionText, 'Installer le harnais', 'now known: Claude Code is really missing');
+  assert.equal(f.page.getAgentHarnessLabel(), 'Harnais de l’agent · Claude Code', 'the harness section names the program');
+  assert.match(f.page.getAgentNotReadyText(), /^Le harnais de Anthropic - Claude Code n’est pas installé : installez-le dans « Avancé »\./);
 });
 
 test('closing the settings on an agent that is not ready goes back to the agent in use, with its composer', async () => {
@@ -195,7 +197,8 @@ test('the note under the cards goes back to a ready agent and the page stays ope
   assert.equal(f.page.local.ShowAgentConfigPanel, true);
   assert.equal(f.page.local.AgentConfigExplicitOpen, true);
   assert.equal(f.page.local.AgentRuntimeProvider, 'convertigo', 'the runtime section describes Convertigo again');
-  assert.equal(f.page.local.AgentRuntimeActionText, 'Réinstaller le runtime');
+  assert.equal(f.page.local.AgentRuntimeActionText, 'Réinstaller le harnais');
+  assert.equal(f.page.getAgentHarnessLabel(), 'Harnais de l’agent · Vibe', 'the integrated agent runs on Vibe');
   assert.equal(f.page.local.AgentAuthenticationRequired, false);
   assert.equal(f.page.getAgentNotReadyText(), '');
 });

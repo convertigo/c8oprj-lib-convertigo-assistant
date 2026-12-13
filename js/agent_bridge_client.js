@@ -6930,7 +6930,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       skillsSkipped: "Skills non appliqu\u00e9s : ",
       skillUnavailable: "introuvable",
       skillNeedsMcp: "connexion MCP requise",
-      agentPreparing: "Je pr\u00e9pare l'agent local. Si le runtime n'est pas encore install\u00e9, l'installation peut prendre plusieurs minutes."
+      agentPreparing: "Je pr\u00e9pare l'agent local. Si le harnais de l'agent n'est pas encore install\u00e9, l'installation peut prendre plusieurs minutes."
     },
     en: {
       starting: "I am analyzing the request.",
@@ -6990,7 +6990,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       skillsSkipped: "Skills not applied: ",
       skillUnavailable: "not found",
       skillNeedsMcp: "MCP connection required",
-      agentPreparing: "I am preparing the local agent. If the runtime is not installed yet, installation can take several minutes."
+      agentPreparing: "I am preparing the local agent. If the agent harness is not installed yet, installation can take several minutes."
     }
   };
 
