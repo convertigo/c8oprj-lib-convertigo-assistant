@@ -1092,6 +1092,17 @@ rediscovering the same context.
   and no TigoAccess portal link (that portal is the Studio's; a No Code user has no account there). The
   team figure is `team.allocatableUsd`, else spent + balance, never `team.envelopeUsd`: TigoAccess counts the team
   balance against the envelope minus its safety margin. The gate reads `effective.balanceUsd` only.
+- A team in per-user mode (onboarding, trials; contract sections 3 and 5) answers `team: {unlimited: true}` with its
+  spend and `effective.scope: member`, and a member enrolled before their activation has a credit of 0
+  (`perUserTigoQuota`). The gate then says « no Tigo credit yet » (`budgetNoCredit`: credit 0, nothing spent) or
+  « credit used up » (`budgetCreditUsed`), with a renewal date only when the quota gives one. The arc shows the member's
+  own credit (`perUserTigoQuotaView`: `perUser: true`, `activeScope: personal`, `team: null`, a balance never below 0,
+  `keyState` `no_credit` or `exhausted`), never the team, its spend or an envelope; the panel titles it « Tigo credit »
+  and says `no_credit` in the four languages. The Studio's `AgentQuota` uses the same view when TigoAccess's answer
+  carries a per-user `contract`.
+- A prewarm (`payload.prewarm`) never carries a key handle, even its own user's: the start of the first message does.
+  The key lives in the memory of the engine that asked for it and its handle in the (shared) session: on a cluster the
+  Tigo pin keeps the session on that engine; another engine asks for the key again at the next start.
 - The Convertigo agent on a Claude model of the gateway (`anthropic/claude-*`, listed by the Bridge's catalog for the
   key) runs with the Claude harness: `convertigoClaudeRoute` (at the end of `withNoCodeServerSettings` for a turn, in the
   Studio too, never for the settings read) makes the request Claude Code on the model's gateway name, and

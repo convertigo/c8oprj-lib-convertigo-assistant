@@ -3242,8 +3242,18 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     return TIGO_BUDGET_SCOPES.indexOf(scope) >= 0 ? scope : "unknown";
   }
 
+  // A quota of a team in per-user mode (onboarding and trials, contract section 3): no envelope, so the answer says
+  // team {unlimited: true} (with its spend, everyone's) and effective.scope member; each member has a one-off credit,
+  // 0 until their activation.
+  function perUserTigoQuota(quota) {
+    var team = quota && quota.team;
+    return !!team && typeof team === "object" && (team.unlimited === true || trim(team.unlimited) === "true");
+  }
+
   // {balanceUsd, resetAt, scope, exhausted} of a quota: the contract's (No Code, effective) or TigoAccess's getQuota
   // (Studio: the active scope, the team and the member, the tightest decides). balanceUsd null: unknown or unlimited.
+  // In per-user mode it also says perUser: true, and noCredit: true for a member who never had a credit (0, nothing
+  // spent: enrolled before their activation), whose refusal is not a used-up credit.
   function effectiveTigoBalance(quota) {
     quota = quota || {};
     // TigoAccess's getQuota of a managed team's key carries the contract shape too: it decides
@@ -3261,7 +3271,14 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         return { balanceUsd: null, resetAt: trim(effective.resetAt), scope: tigoBudgetScope(effective.scope), exhausted: false };
       }
       var balance = usdValue(effective.balanceUsd);
-      return { balanceUsd: balance, resetAt: trim(effective.resetAt), scope: tigoBudgetScope(effective.scope), exhausted: balance !== null && balance <= 0 };
+      var result = { balanceUsd: balance, resetAt: trim(effective.resetAt), scope: tigoBudgetScope(effective.scope), exhausted: balance !== null && balance <= 0 };
+      if (perUserTigoQuota(quota)) {
+        var memberCredit = quota.member && typeof quota.member === "object" ? quota.member : {};
+        var memberSpent = usdValue(memberCredit.spentUsd);
+        result.perUser = true;
+        result.noCredit = result.exhausted && usdValue(memberCredit.budgetUsd) === 0 && (memberSpent === null || memberSpent <= 0);
+      }
+      return result;
     }
     var activeTeam = trim(quota.activeScope) === "team";
     var team = activeTeam && quota.team && typeof quota.team === "object" ? quota.team : null;
@@ -3313,11 +3330,15 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   }
 
   // The answer of a turn the budget refused or stopped: its level and reset date when the quota said them. Never the
-  // gateway's message, an amount of someone else or an id.
-  function budgetExhaustedMessage(state, scope, resetAt) {
+  // gateway's message, an amount of someone else or an id. `balance` (effectiveTigoBalance) tells a per-user credit: none
+  // yet (no renewal date to give), or used up.
+  function budgetExhaustedMessage(state, scope, resetAt, balance) {
     var t = lang(state);
     var text = scope === "team" ? t.budgetTeamExhausted : (scope === "key" ? t.budgetKeyExhausted : t.budgetExhausted);
-    var date = formatResetDate(state, resetAt);
+    if (balance && balance.perUser === true) {
+      text = balance.noCredit === true ? t.budgetNoCredit : t.budgetCreditUsed;
+    }
+    var date = balance && balance.noCredit === true ? "" : formatResetDate(state, resetAt);
     return text + (date.length ? " " + t.budgetRenews.replace("{date}", date) : "");
   }
 
@@ -3392,7 +3413,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       balance = access && access.status === "ok" && access.quota ? effectiveTigoBalance(access.quota) : null;
     }
     if (balance !== null && balance.exhausted) {
-      return convertigoTurnRefusalResponse(state, "budget_exceeded", budgetExhaustedMessage(state, balance.scope, balance.resetAt),
+      return convertigoTurnRefusalResponse(state, "budget_exceeded", budgetExhaustedMessage(state, balance.scope, balance.resetAt, balance),
         { scope: balance.scope, resetAt: balance.resetAt || null, retryable: false });
     }
     return null;
@@ -3434,7 +3455,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     }
     var read = readConvertigoBalance(state);
     var scope = read.ok && read.balance.exhausted ? read.balance.scope : tigoBudgetScope(data && (data.scope || (data.budget && data.budget.scope)));
-    var answer = read.ok ? budgetExhaustedMessage(state, scope, read.balance.resetAt) : lang(state).budgetExhausted;
+    var answer = read.ok ? budgetExhaustedMessage(state, scope, read.balance.resetAt, read.balance.exhausted ? read.balance : null) : lang(state).budgetExhausted;
     state.budgetAnswer = answer;
     state.budgetAnswerRunid = trim(state.runid);
     state.errorCode = "budget_exceeded";
@@ -3555,6 +3576,35 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     };
   }
 
+  // The arc of a member of a per-user team: their own credit (personal: credit, perUser: true), never the team, which has
+  // no envelope to show or divide by and whose spend is everyone's. keyState no_credit: no credit yet (0 until the
+  // activation), exhausted: the credit is used up; neither has a renewal.
+  function perUserTigoQuotaView(quota) {
+    var member = quota.member && typeof quota.member === "object" ? quota.member : {};
+    var balance = effectiveTigoBalance(quota);
+    var keyState = trim(quota.key && quota.key.state).toLowerCase();
+    var state = keyState === "revoked" || keyState === "blocked" ? keyState
+      : (balance.noCredit === true ? "no_credit" : (balance.exhausted ? "exhausted" : "active"));
+    var budget = usdValue(member.budgetUsd), spent = usdValue(member.spentUsd);
+    var left = balance.balanceUsd !== null ? balance.balanceUsd : usdValue(member.balanceUsd);
+    // spend may cross the credit by the reservations of requests already admitted: nothing left, not a negative amount
+    left = left === null ? null : Math.max(0, left);
+    return {
+      provider: "convertigo", source: "tigoaccess", kind: "credit", available: true, activeScope: "personal", perUser: true,
+      personal: { budgetUsd: budget, spentUsd: spent, balanceUsd: left, keyState: state, budgetReported: budget !== null },
+      team: null, offerAmountUsd: null,
+      budgetUsd: budget, spentUsd: spent, balanceUsd: left,
+      keyState: state, expiresAt: null, extensionMode: "manual", updatedAt: Number(now()), windows: []
+    };
+  }
+
+  // The Studio's arc (AgentQuota) for a TigoAccess answer whose contract shape is per-user, else null.
+  C8O.assistantAgentBridge.perUserTigoQuotaView = function (quota) {
+    var contract = quota && quota.contract && typeof quota.contract === "object" ? quota.contract : quota;
+    return contract && contract.effective && typeof contract.effective === "object" && perUserTigoQuota(contract)
+      ? perUserTigoQuotaView(contract) : null;
+  };
+
   C8O.assistantAgentBridge.noCodeTigoQuota = function (options) {
     if (Engine.isStudioMode()) {
       return null;
@@ -3572,6 +3622,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       return { status: "error", code: read ? trim(read.code) || "service_unavailable" : "service_unavailable", quota: unavailable };
     }
     var q = read.quota;
+    if (perUserTigoQuota(q)) {
+      return { status: "ok", quota: perUserTigoQuotaView(q) };
+    }
     var member = q.member && typeof q.member === "object" ? q.member : {};
     var team = q.team && typeof q.team === "object" ? q.team : {};
     var balance = effectiveTigoBalance(q);
@@ -7012,6 +7065,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       budgetTeamExhausted: "Le budget Tigo de votre \u00e9quipe est \u00e9puis\u00e9.",
       budgetKeyExhausted: "Le cr\u00e9dit Tigo de cette cl\u00e9 est \u00e9puis\u00e9.",
       budgetRenews: "Il sera renouvel\u00e9 le {date}.",
+      budgetNoCredit: "Votre compte n'a pas encore de cr\u00e9dit Tigo.",
+      budgetCreditUsed: "Votre cr\u00e9dit Tigo est \u00e9puis\u00e9.",
       userKeyUnavailable: "La cl\u00e9 Tigo de votre compte n'a pas pu \u00eatre obtenue. R\u00e9essayez dans un instant.",
       userKeyEmailMissing: "Tigo a besoin d'une adresse e-mail valide sur votre compte. Demandez-la \u00e0 un administrateur du No Code Studio.",
       userKeyNotConfigured: "Tigo n'est pas encore configur\u00e9 sur ce serveur. Un administrateur du No Code Studio doit le d\u00e9clarer aupr\u00e8s de Convertigo.",
@@ -7074,6 +7129,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       budgetTeamExhausted: "Your team's Tigo budget is used up.",
       budgetKeyExhausted: "The Tigo credit of this key is used up.",
       budgetRenews: "It renews on {date}.",
+      budgetNoCredit: "Your account has no Tigo credit yet.",
+      budgetCreditUsed: "Your Tigo credit is used up.",
       userKeyUnavailable: "The Tigo key of your account could not be obtained. Try again in a moment.",
       userKeyEmailMissing: "Tigo needs a valid email address on your account. Ask an administrator of the No Code Studio.",
       userKeyNotConfigured: "Tigo is not set up on this server yet. An administrator of the No Code Studio has to register it with Convertigo.",
