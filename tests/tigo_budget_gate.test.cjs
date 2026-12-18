@@ -23,7 +23,7 @@ function assignment(name) {
 }
 
 const NAMES = ['isLocalStudio', 'c8oformsSequenceAvailable', 'userGatewayKeysOn', 'usesConvertigoGateway', 'newGatewayKeyHandle', 'sessionGatewayKeyHandle', 'callLocalSequenceQuietly',
-  'userGatewayKeyHandle', 'forgetUserGatewayKey', 'userTigoQuota', 'usdValue', 'tigoBudgetScope', 'effectiveTigoBalance', 'twoDigits',
+  'userGatewayKeyHandle', 'forgetUserGatewayKey', 'userTigoQuota', 'usdValue', 'tigoBudgetScope', 'perUserTigoQuota', 'effectiveTigoBalance', 'perUserTigoQuotaView', 'twoDigits',
   'formatResetDate', 'budgetExhaustedMessage', 'userKeyRefusalMessage', 'convertigoTurnRefusalResponse', 'convertigoTurnRefusal',
   'readConvertigoBalance', 'isBudgetError', 'budgetErrorAnswer', 'gatewayRateLimitIsBudget', 'bridgeRefusalAnswer', 'attachGatewayKeyHandle', 'attachConvertigoAgent', 'isClaudeGatewayModelName', 'noCodeGatewayModelAlias',
   'lang', 'extractAgentErrorText', 'purgeUserGatewayKeys', 'keepUserGatewayKeyAlive', 'userGatewayKeyRejected', 'isTerminalStatus',
@@ -101,7 +101,7 @@ function load({ studio = false, desktop = false, sequences = ['APIV2_TigoUserKey
     },
     C8O: { assistantAgentBridge: { refreshTigoAccess: () => { calls.push({ sequence: 'TigoAccessBootstrap' }); if (tigoAccess instanceof Error) throw tigoAccess; return tigoAccess; } } }
   };
-  vm.runInNewContext(backendParts(NAMES, CONSTANTS) + '\n' + assignment('noCodeTigoQuota'), sandbox);
+  vm.runInNewContext(backendParts(NAMES, CONSTANTS) + '\n' + assignment('perUserTigoQuotaView') + '\n' + assignment('noCodeTigoQuota'), sandbox);
   return { sandbox, calls, mdc, store, logs, sessionFor, use: name => { sandbox.context.httpSession = sessionFor(name); }, tick: ms => { clock += ms; } };
 }
 
@@ -669,4 +669,173 @@ test('the panel draws the shared credit of the server: its own title in the four
     page.translate.currentLang = language;
     assert.equal(page.getAgentQuotaView().rows[0].title, title, language);
   }
+});
+
+// A team in per-user mode (onboarding, trials; contract sections 3 and 5): no envelope, so the quota answer says
+// team {unlimited: true} with its spend (everyone's) and effective.scope member; a member enrolled before their
+// activation has a credit of 0, and inference is refused until it arrives.
+const perUserQuota = (budgetUsd, spentUsd, extra = {}) => ({ status: 'ok', quota: Object.assign({
+  member: { budgetUsd, spentUsd, balanceUsd: budgetUsd - spentUsd, resetAt: null },
+  team: { unlimited: true, spentUsd: 1234.5 },
+  effective: { balanceUsd: budgetUsd - spentUsd, resetAt: null, scope: 'member' },
+  key: { state: 'active', generation: 1 } }, extra) });
+
+test('per-user mode: the gate refuses a member with no credit yet or a used-up credit, with a clear sentence', () => {
+  const of = q => JSON.parse(JSON.stringify(load().sandbox.effectiveTigoBalance(q)));
+  assert.deepEqual(of(perUserQuota(0, 0).quota), { balanceUsd: 0, resetAt: '', scope: 'member', exhausted: true, perUser: true, noCredit: true });
+  assert.deepEqual(of(perUserQuota(10, 10.25).quota), { balanceUsd: -0.25, resetAt: '', scope: 'member', exhausted: true, perUser: true, noCredit: false });
+  assert.deepEqual(of(perUserQuota(10, 2.5).quota), { balanceUsd: 7.5, resetAt: '', scope: 'member', exhausted: false, perUser: true, noCredit: false });
+  const lowered = perUserQuota(0, 3).quota;
+  assert.equal(of(lowered).noCredit, false, 'a credit lowered to 0 after spending is a used-up credit');
+  const xml = perUserQuota(0, 0).quota;
+  xml.team = { unlimited: 'true', spentUsd: '12' };
+  assert.equal(of(xml).noCredit, true, 'the XML text of the answer');
+  assert.equal(of(contractQuota(0).quota).perUser, undefined, 'team mode keeps its shape');
+  assert.equal(of({ contract: perUserQuota(0, 0).quota, activeScope: 'team', team: { balanceUsd: 5 } }).noCredit, true, "the Studio's getQuota carries the contract");
+
+  for (const [quota, message] of [
+    [perUserQuota(0, 0), 'Your account has no Tigo credit yet.'],
+    [perUserQuota(10, 10), 'Your Tigo credit is used up.']]) {
+    const { sandbox } = load({ quota });
+    const refused = sandbox.convertigoTurnRefusal(Object.assign({}, NOCODE), { userId: NOCODE.userId });
+    assert.equal(refused.error.code, 'budget_exceeded');
+    assert.equal(refused.error.scope, 'member');
+    assert.equal(refused.error.retryable, false);
+    assert.equal(refused.error.message, message);
+    assert.doesNotMatch(JSON.stringify(refused), /1234|unlimited|ann@example|sk-/, 'no team figure, id or key');
+  }
+  const fr = load({ quota: perUserQuota(0, 0) }).sandbox.convertigoTurnRefusal(Object.assign({}, NOCODE, { language: 'fr' }), { userId: NOCODE.userId });
+  assert.equal(fr.error.message, "Votre compte n'a pas encore de crédit Tigo.");
+  const used = load({ quota: perUserQuota(10, 10, { effective: { balanceUsd: 0, resetAt: '2027-01-01T00:00:00Z', scope: 'member' } }) });
+  assert.equal(used.sandbox.convertigoTurnRefusal(Object.assign({}, NOCODE, { language: 'fr' }), { userId: NOCODE.userId }).error.message,
+    'Votre crédit Tigo est épuisé. Il sera renouvelé le 01/01/2027.', 'a reset date only when the quota gives one');
+  assert.equal(load({ quota: perUserQuota(10, 2.5) }).sandbox.convertigoTurnRefusal(Object.assign({}, NOCODE), { userId: NOCODE.userId }), null, 'credit left: the turn goes');
+  // the Studio: TigoAccess getQuota with the contract shape of an onboarding member
+  const studio = load({ studio: true, tigoAccess: { status: 'ok', state: 'ready', quota: { activeScope: 'team', balanceUsd: 5, keyState: 'active',
+    team: { balanceUsd: 5 }, contract: perUserQuota(0, 0).quota } } });
+  assert.equal(studio.sandbox.convertigoTurnRefusal(Object.assign({}, STUDIO, { language: 'en' }), {}).error.message, 'Your account has no Tigo credit yet.');
+});
+
+test('per-user mode: the budget_exceeded the Bridge sends reads the credit again for its sentence', () => {
+  const event = { code: 'budget_exceeded', scope: 'member', retryable: false };
+  const none = load({ quota: perUserQuota(0, 0) });
+  assert.equal(none.sandbox.budgetErrorAnswer(Object.assign({ runid: 'r1' }, NOCODE), event), 'Your account has no Tigo credit yet.');
+  const used = load({ quota: perUserQuota(10, 10.4) });
+  assert.equal(used.sandbox.budgetErrorAnswer(Object.assign({ runid: 'r1' }, NOCODE), event), 'Your Tigo credit is used up.');
+  const unread = load({ quota: new Error('down') });
+  assert.equal(unread.sandbox.budgetErrorAnswer(Object.assign({ runid: 'r1' }, NOCODE), event), 'Your Tigo budget is used up.', 'the generic sentence');
+  // the credit read again still has some (spend not counted yet): the sentence of the event's scope, never "no credit"
+  const lag = load({ quota: perUserQuota(10, 9) });
+  assert.equal(lag.sandbox.budgetErrorAnswer(Object.assign({ runid: 'r1' }, NOCODE), event), 'Your Tigo budget is used up.');
+});
+
+test('per-user mode: the arc shows the member\'s own credit, never the team, its spend or an envelope', () => {
+  const view = quota => JSON.parse(JSON.stringify(load({ quota }).sandbox.C8O.assistantAgentBridge.noCodeTigoQuota({ userId: 'ann@example.com' })));
+  const none = view(perUserQuota(0, 0));
+  assert.equal(none.status, 'ok');
+  const q = none.quota;
+  assert.equal(q.perUser, true);
+  assert.equal(q.activeScope, 'personal');
+  assert.equal(q.team, null, 'no team: no envelope to show or divide by');
+  assert.equal(q.keyState, 'no_credit');
+  assert.deepEqual([q.budgetUsd, q.spentUsd, q.balanceUsd], [0, 0, 0]);
+  assert.deepEqual(q.personal, { budgetUsd: 0, spentUsd: 0, balanceUsd: 0, keyState: 'no_credit', budgetReported: true });
+  assert.doesNotMatch(JSON.stringify(none), /1234|unlimited|ann@example|generation|sk-/, "no team spend, email, key or generation");
+  const used = view(perUserQuota(10, 10.3)).quota;
+  assert.equal(used.keyState, 'exhausted');
+  assert.equal(used.balanceUsd, 0, 'crossed by reservations: nothing left, not a negative amount');
+  const left = view(perUserQuota(10, 2.5)).quota;
+  assert.deepEqual([left.keyState, left.budgetUsd, left.spentUsd, left.balanceUsd], ['active', 10, 2.5, 7.5]);
+  assert.equal(view(perUserQuota(10, 2.5, { key: { state: 'revoked', generation: 1 } })).quota.keyState, 'revoked', 'a revoked key is no budget');
+  // team mode is unchanged
+  assert.equal(view(contractQuota(2)).quota.activeScope, 'team');
+  // the Studio's AgentQuota uses the same view for TigoAccess's answer when its contract shape is per-user
+  const { sandbox } = load({ studio: true });
+  const studio = sandbox.C8O.assistantAgentBridge.perUserTigoQuotaView({ activeScope: 'team', team: { id: 'team-x', name: 'Onboarding' }, contract: perUserQuota(10, 2.5).quota });
+  assert.equal(studio.perUser, true);
+  assert.equal(studio.team, null);
+  assert.equal(sandbox.C8O.assistantAgentBridge.perUserTigoQuotaView({ activeScope: 'team', contract: contractQuota(2).quota }), null, 'team mode: as before');
+  assert.equal(sandbox.C8O.assistantAgentBridge.perUserTigoQuotaView({ activeScope: 'personal', balanceUsd: 3 }), null, 'no contract shape');
+  const agentQuota = fs.readFileSync(path.resolve(__dirname, '../_c8oProject/sequences/AgentQuota.yaml'), 'utf8');
+  assert.match(agentQuota, /\n\s+else\{response\.status=t&&t\.status==="ok"\?"ok":"error";[^\n]*\n\s+if\(t&&t\.status==="ok"&&t\.quota&&t\.quota\.contract\)\{include\("js\/agent_bridge_client\.js"\);var perUser=C8O\.assistantAgentBridge\.perUserTigoQuotaView\(t\.quota\);if\(perUser!==null\)\{perUser\.expiresAt=t\.quota\.expiresAt\|\|null;response\.quota=perUser;\}perUser=null;\}\n/,
+    'the Studio arc, after the error branch of the Studio read');
+});
+
+test('per-user mode: the panel says "no credit yet" or the credit left, in the four languages, never a team', () => {
+  const code = ts.transpileModule(pageClass(), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+  const box = {};
+  vm.runInNewContext(code + ';this.Page=Page;', box);
+  const page = new box.Page();
+  page.global = { language: 'fr' }; page.translate = { currentLang: 'fr' };
+  page.agentUiLanguage = () => page.translate.currentLang;
+  page.isAgentBridgeMode = () => true; page.getAgentProvider = () => 'convertigo'; page.getAgentProviderLabel = () => 'Tigo'; page.tick = () => {};
+  const arc = quota => JSON.parse(JSON.stringify(load({ quota }).sandbox.C8O.assistantAgentBridge.noCodeTigoQuota({ userId: 'ann@example.com' }))).quota;
+  page.local = { Conversation: 'c' };
+  page.applyAgentQuotaSnapshot(arc(perUserQuota(0, 0)), 'convertigo', '');
+  assert.equal(page.local.AgentQuotaMessage, 'Crédit Tigo · Pas encore de crédit Tigo');
+  let view = page.getAgentQuotaView();
+  assert.equal(view.summary, 'Crédit Tigo · Pas encore de crédit Tigo');
+  assert.equal(view.percent, null, 'no percentage of a zero credit');
+  assert.equal(view.color, '#ef4444', 'but a refusal colour');
+  assert.match(view.label, /Crédit Tigo · Pas encore de crédit Tigo$/);
+  assert.equal(view.rows.length, 1);
+  assert.equal(view.rows[0].title, 'Crédit Tigo');
+  for (const [language, text] of [['en', 'No Tigo credit yet'], ['it', 'Ancora nessun credito Tigo'], ['es', 'Todavía sin crédito Tigo']]) {
+    page.translate.currentLang = language;
+    assert.match(page.getAgentQuotaView().summary, new RegExp(text + '$'), language);
+  }
+  page.translate.currentLang = 'fr';
+  page.applyAgentQuotaSnapshot(arc(perUserQuota(10, 2.5)), 'convertigo', '');
+  assert.equal(page.local.AgentQuotaMessage, 'Crédit Tigo · 7.50 $ restants / 10.00 $ · Actif');
+  view = page.getAgentQuotaView();
+  assert.equal(view.summary, 'Crédit Tigo · 7.50 $ restants / 10.00 $ · Actif');
+  assert.equal(view.percent, 25);
+  assert.equal(view.rows.length, 1, 'one row: the member\'s credit');
+  page.applyAgentQuotaSnapshot(arc(perUserQuota(10, 10.3)), 'convertigo', '');
+  view = page.getAgentQuotaView();
+  assert.equal(view.percent, 100);
+  assert.equal(view.color, '#ef4444');
+  assert.equal(view.summary, 'Crédit Tigo · 0.00 $ restants / 10.00 $ · Crédit épuisé');
+  for (const text of [page.local.AgentQuotaMessage, view.summary, view.label, JSON.stringify(view.rows)]) {
+    assert.doesNotMatch(text, /Équipe|Budget partagé|Sans plafond|1234|Accès actif/);
+  }
+});
+
+test('per-user keys and prewarm or engines: a spare never carries another user\'s key; an engine without the key in memory asks for it again', () => {
+  const { sandbox, calls, store, use } = load();
+  const state = Object.assign({}, NOCODE);
+  const start = {};
+  sandbox.attachGatewayKeyHandle(start, state, 'agent_vibe_start');
+  const annHandle = start.gatewayKeyHandle;
+  assert.match(annHandle, /^lib_ConvertigoAssistant\.gatewayKey\./);
+  // a spare (the panel opening) carries no key at all, even Ann's own in memory: the start of her first message does
+  const spare = { prewarm: 'true', gatewayKeyHandle: annHandle };
+  sandbox.attachGatewayKeyHandle(spare, state, 'agent_vibe_start');
+  assert.equal(spare.gatewayKeyHandle, undefined);
+  // the same session for another user (sign-out then sign-in), or another session: no key of Ann's in a spare
+  const bobSpare = { prewarm: 'true', gatewayKeyHandle: annHandle };
+  sandbox.attachGatewayKeyHandle(bobSpare, Object.assign({}, NOCODE, { userId: 'bob@example.com' }), 'agent_vibe_start');
+  assert.equal(bobSpare.gatewayKeyHandle, undefined);
+  const bobStart = {};
+  sandbox.attachGatewayKeyHandle(bobStart, Object.assign({}, NOCODE, { userId: 'bob@example.com' }), 'agent_vibe_start');
+  assert.notEqual(bobStart.gatewayKeyHandle, annHandle, 'the owner of the key in memory is checked: Bob gets his own');
+  // Ann signs in again in that session; Bob uses a session of his own
+  sandbox.forgetUserGatewayKey();
+  sandbox.attachGatewayKeyHandle({}, state, 'agent_vibe_start');
+  use('bob');
+  const otherSession = { prewarm: 'true' };
+  sandbox.attachGatewayKeyHandle(otherSession, Object.assign({}, NOCODE, { userId: 'bob@example.com' }), 'agent_vibe_start');
+  assert.equal(otherSession.gatewayKeyHandle, undefined);
+  assert.equal(calls.filter(call => call.sequence === 'APIV2_TigoUserKey').length, 3, 'a spare never asks for a key (Ann, Bob, Ann again)');
+  // another engine of a cluster: the handle is in the shared session, the key in the memory of the engine that got it
+  use('ann');
+  store.clear();
+  const prompt = {};
+  sandbox.attachGatewayKeyHandle(prompt, state, 'agent_vibe_prompt');
+  assert.equal(prompt.gatewayKeyHandle, undefined, 'a prompt there carries no handle the engine cannot resolve');
+  const again = {};
+  sandbox.attachGatewayKeyHandle(again, state, 'agent_vibe_start');
+  assert.match(again.gatewayKeyHandle, /^lib_ConvertigoAssistant\.gatewayKey\./, 'a start there asks for the key again');
+  assert.equal(sandbox.sessionGatewayKeyHandle(), again.gatewayKeyHandle, 'and the session holds the handle of this engine');
+  assert.equal(JSON.parse(store.get(again.gatewayKeyHandle)).owner, 'ann@example.com');
 });
