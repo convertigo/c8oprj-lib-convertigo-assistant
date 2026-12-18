@@ -170,7 +170,7 @@ test('Forms welcome suggestions follow the selected resource and remain draft pr
 });
 
 test('NoCode uses the deployed bridge library and surfaces engine errors; Studio defaults remain unchanged', () => {
-  const snippets = backendParts(['defaultBridgeUrl', 'normalizeSkillProfile', 'assistantProfileDescriptor', 'bridgeCall', 'shouldAttachMcpTokenHandle'], ['DEFAULT_BRIDGE_PROJECT', 'ASSISTANT_PROFILE_BOOTSTRAP']);
+  const snippets = backendParts(['defaultBridgeUrl', 'bridgeEngineBaseUrl', 'pinTigoSessionHere', 'normalizeSkillProfile', 'assistantProfileDescriptor', 'bridgeCall', 'shouldAttachMcpTokenHandle'], ['DEFAULT_BRIDGE_PROJECT', 'ASSISTANT_PROFILE_BOOTSTRAP', 'TIGO_INSTANCE_PIN', 'TIGO_PINNED_PROJECTS']);
   const calls = [];
   let response = { result: { ok: true, providers: [] } };
   const context = {
