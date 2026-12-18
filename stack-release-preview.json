@@ -16,9 +16,9 @@
     },
     {
       "name": "lib_ConvertigoAssistant",
-      "version": "1.6.0-beta.65",
-      "tag": "v1.6.0-beta.65",
-      "importUrl": "lib_ConvertigoAssistant=https://github.com/convertigo/c8oprj-lib-convertigo-assistant/releases/download/v1.6.0-beta.65/lib_ConvertigoAssistant.car"
+      "version": "1.6.0-beta.66",
+      "tag": "v1.6.0-beta.66",
+      "importUrl": "lib_ConvertigoAssistant=https://github.com/convertigo/c8oprj-lib-convertigo-assistant/releases/download/v1.6.0-beta.66/lib_ConvertigoAssistant.car"
     }
   ]
 }
