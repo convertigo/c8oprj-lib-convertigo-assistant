@@ -209,9 +209,9 @@ function readFixture(stored, events) {
       return true;
     }
   };
-  vm.runInNewContext(backendParts(['readResponseOf', 'bridgeProcessGone', 'keepRunAliveAfterBridgeReadFailure', 'bridgeProcessLostMessage', 'isTerminalStatus',
+  vm.runInNewContext(backendParts(['readResponseOf', 'bridgeProcessGone', 'keepRunAliveAfterBridgeReadFailure', 'bridgeProcessLostMessage', 'releasedTigoInstance', 'clusterWithoutInstancePins', 'isTerminalStatus',
     'endTurnOnLostAgent', 'handMcpTokenRenewal', 'mcpTokenRenewalHandle', 'agentErrorEndsRun', 'rememberRunErrorRequest'],
-    ['MAX_TRANSIENT_READ_ERRORS']), sandbox);
+    ['MAX_TRANSIENT_READ_ERRORS', 'INSTANCE_RELEASED_ATTRIBUTE']), sandbox);
   return { read: () => sandbox.readResponseOf({ threadid: 'agent-crm', runid: 'run-4' }), saved: () => store, max: sandbox.MAX_TRANSIENT_READ_ERRORS };
 }
 

@@ -597,7 +597,100 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   function defaultBridgeUrl(options) {
     // Studio supplies its bridge endpoint. No Code uses the deployed library.
     var project = normalizeSkillProfile(options) === "nocode" ? "lib_ConvertigoAgentBridge" : DEFAULT_BRIDGE_PROJECT;
-    return engineConvertigoBaseUrl().replace(/\/+$/g, "") + "/projects/" + project + "/.json";
+    return bridgeEngineBaseUrl().replace(/\/+$/g, "") + "/projects/" + project + "/.json";
+  }
+
+  // On a server, the Bridge is a project of this same engine: it is reached on the engine's own HTTP port, never by the
+  // public URL of the application (application_server.convertigo.url), which goes back through the load balancer to any
+  // engine of a cluster, where the agent processes of this engine are unknown and the caller key is another one. Only a
+  // plain HTTP connector is reached so (a TLS one would not match the certificate of 127.0.0.1): the URL as before else.
+  function bridgeEngineBaseUrl() {
+    if (!isLocalStudio()) {
+      try {
+        var request = context.httpServletRequest;
+        var port = Number(request.getLocalPort());
+        var tls = request.getAttribute("javax.servlet.request.ssl_session_id") !== null
+          || request.getAttribute("javax.servlet.request.cipher_suite") !== null;
+        if (port > 0 && !tls) {
+          return "http://127.0.0.1:" + port + String(request.getContextPath() || "");
+        }
+      } catch (_noLocalBridgeUrl) {}
+    }
+    return engineConvertigoBaseUrl();
+  }
+
+  // The Bridge address a conversation record keeps: an address of its own only. The Bridge of an engine (its loopback
+  // address, or the address of this engine, which records before 1.6.0-beta.66 kept) is worked out again by each call.
+  function savedBridgeUrl(urlText) {
+    var url = trim(urlText);
+    if (!url.length || isOwnBridgeUrl(url)) {
+      return "";
+    }
+    try {
+      var target = new java.net.URI(url);
+      var host = trim(target.getHost()).toLowerCase();
+      if (["localhost", "127.0.0.1", "[::1]", "::1"].indexOf(host) >= 0 && /\/projects\/lib_ConvertigoAgentBridge\/\.json$/.test(trim(target.getPath()))) {
+        return "";
+      }
+    } catch (_keepBridgeUrl) {}
+    return url;
+  }
+
+  // With the Redis session store, the requests of a user's session can reach any engine of a cluster, and the agent
+  // process a conversation starts lives in the engine that started it (the Bridge registry): the Tigo requests of the
+  // session are pinned to this engine, which then serves them whichever engine the load balancer picks (Convertigo
+  // ProjectInstanceForwardFilter). When this engine is gone, the pin is released and the next request runs elsewhere.
+  var TIGO_INSTANCE_PIN = "tigo";
+  var TIGO_PINNED_PROJECTS = ["lib_ConvertigoAssistant", "lib_ConvertigoAgentBridge"];
+  var INSTANCE_RELEASED_ATTRIBUTE = "convertigo.instance.released";
+
+  function pinTigoSessionHere(reason) {
+    if (isLocalStudio()) {
+      return false;
+    }
+    try {
+      if (typeof context === "undefined" || !context || typeof context.pinInstance !== "function") {
+        return false;
+      }
+      return context.pinInstance(TIGO_INSTANCE_PIN, TIGO_PINNED_PROJECTS.join(","), trim(reason) || "agent process", "release") === true;
+    } catch (_noInstancePin) {
+      return false;
+    }
+  }
+
+  // The engine that ran the agents of this session, gone ("" otherwise): the engine released the Tigo pin of the session
+  // because that engine was gone, on this request or an earlier one, and no agent started since (a new pin forgets it).
+  function releasedTigoInstance() {
+    try {
+      var value = context.httpServletRequest.getAttribute(INSTANCE_RELEASED_ATTRIBUTE);
+      if (value !== null && typeof value !== "undefined" && trim(value).length) {
+        return trim(value);
+      }
+    } catch (_noReleasedRequest) {}
+    try {
+      if (typeof context.getReleasedInstance === "function") {
+        var kept = context.getReleasedInstance(TIGO_INSTANCE_PIN);
+        return kept === null || typeof kept === "undefined" ? "" : trim(kept);
+      }
+    } catch (_noReleasedInstance) {}
+    return "";
+  }
+
+
+  // A cluster of engines sharing their sessions in Redis, with an engine that cannot pin a session to one of them: the
+  // agent process of a conversation may run on another engine than the one that answers.
+  function clusterWithoutInstancePins() {
+    if (isLocalStudio()) {
+      return false;
+    }
+    try {
+      if (typeof context !== "undefined" && context && typeof context.pinInstance === "function") {
+        return false;
+      }
+      return Packages.com.twinsoft.convertigo.engine.sessions.ConvertigoHttpSessionManager.isRedisMode() === true;
+    } catch (_noSessionManager) {
+      return false;
+    }
   }
 
   function defaultMcpEndpoint(profileOptions) {
@@ -4544,6 +4637,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       payload.__context = "studio_assistant_interrupt_" + java.lang.Integer.toHexString(new java.lang.String(interruptKey).hashCode());
     }
     var bridgeUrl = trim(options.bridgeBaseUrl) || defaultBridgeUrl(options);
+    // an agent process starts in this engine (a prewarm too): the user's Tigo requests come here from now on
+    if (/^agent_[a-z]+_start$/.test(sequence) && isOwnBridgeUrl(bridgeUrl)) {
+      pinTigoSessionHere(sequence);
+    }
     var headers = { "X-Convertigo-No-Log": "true" };
     if (isOwnBridgeUrl(bridgeUrl)) {
       headers[BRIDGE_CALLER_KEY_HEADER] = bridgeCallerKey();
@@ -6903,6 +7000,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       bridgeReadError: "Je n'arrive pas \u00e0 lire le retour du traitement.",
       bridgeStateRecover: "Je v\u00e9rifie que le traitement est toujours en cours.",
       bridgeProcessLost: "La t\u00e2che a \u00e9t\u00e9 interrompue. Vous pouvez relancer une demande dans cette conversation.",
+      bridgeInstanceGone: "Le serveur qui ex\u00e9cutait cette conversation s'est arr\u00eat\u00e9 : la t\u00e2che en cours est perdue. Renvoyez votre message pour reprendre la conversation.",
+      bridgeOtherInstance: "La t\u00e2che tourne sans doute sur un autre serveur de ce Convertigo : les requ\u00eates sont r\u00e9parties entre plusieurs serveurs sans garder chaque utilisateur sur le m\u00eame. Demandez \u00e0 votre administrateur d'activer l'affinit\u00e9 de session sur le r\u00e9partiteur de charge, ou de passer \u00e0 une version de Convertigo qui garde chaque conversation sur son serveur.",
       turnRunning: "Tigo travaille encore sur votre message pr\u00e9c\u00e9dent dans cette conversation. Attendez la fin de ce tour, ou arr\u00eatez-le, puis renvoyez votre message.",
       codexAuthExpired: "L'authentification du profil local de l'agent a expiré ou est absente. Utilisez le bouton de connexion de la configuration de l'agent pour vous authentifier dans votre navigateur, puis renvoyez la demande.",
       gatewayModelDenied: "Accès au modèle {model} refusé par LiteLLM (HTTP 403). Vérifiez les modèles autorisés sur la clé et sur son utilisateur LiteLLM.",
@@ -6963,6 +7062,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       bridgeReadError: "I cannot read the current response.",
       bridgeStateRecover: "I am checking that the task is still running.",
       bridgeProcessLost: "The task was interrupted. You can send a new request in this conversation.",
+      bridgeInstanceGone: "The server that ran this conversation stopped: the running task is lost. Send your message again to resume the conversation.",
+      bridgeOtherInstance: "The task probably runs on another server of this Convertigo: its requests are spread over several servers without keeping each user on the same one. Ask your administrator to turn on session affinity in the load balancer, or to move to a Convertigo release that keeps each conversation on its server.",
       turnRunning: "Tigo is still working on your previous message in this conversation. Wait for this turn to end, or stop it, then send your message again.",
       codexAuthExpired: "The local agent profile authentication has expired or is missing. Use the sign-in button of the agent configuration to authenticate in your browser, then send the request again.",
       gatewayModelDenied: "LiteLLM denied access to model {model} (HTTP 403). Check the models allowed for both the key and its LiteLLM user.",
@@ -11972,7 +12073,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       model: model,
       reasoningEffort: reasoningEffort,
       serviceTier: serviceTier,
-      bridgeBaseUrl: trim(options.bridgeBaseUrl) || (record && trim(record.bridgeBaseUrl)) || defaultBridgeUrl(options),
+      // empty for the Bridge of the engine, which each engine works out for itself (bridgeCall): a cluster engine that
+      // serves the conversation later must not call the address of the engine that wrote it
+      bridgeBaseUrl: trim(options.bridgeBaseUrl) || savedBridgeUrl(record && record.bridgeBaseUrl),
       mcpEndpoint: trim(options.mcpEndpoint) || (record && trim(record.mcpEndpoint)) || defaultMcpEndpoint({ agentProfile: skillProfile }),
       workspaceRoot: workspaceRoot,
       cwd: trim(options.cwd) || (record && trim(record.cwd)) || workspaceRoot,
@@ -12185,7 +12288,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   }
 
   function bridgeProcessLostMessage(state, bridgeState) {
-    var message = lang(state).bridgeProcessLost;
+    var message = releasedTigoInstance().length ? lang(state).bridgeInstanceGone
+      : (clusterWithoutInstancePins() ? lang(state).bridgeOtherInstance : lang(state).bridgeProcessLost);
     var detail = trim(bridgeState && bridgeState.lastError);
     if (detail.length) {
       message += "\n\nDiagnostic: " + detail;
@@ -14879,7 +14983,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
           if (trim(state.answer).length) {
             state.status = "completed";
             state.answerIsFinal = true;
-          } else if (keepRunAliveAfterBridgeReadFailure(state, lang(state).bridgeStateRecover)) {
+          } else if (!releasedTigoInstance().length && keepRunAliveAfterBridgeReadFailure(state, lang(state).bridgeStateRecover)) {
             state.updatedAt = now();
             saveState(state);
             setStateBuffer(state);

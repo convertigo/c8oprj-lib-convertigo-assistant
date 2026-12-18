@@ -3,11 +3,11 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { backendParts } = require('./helpers/assistant-source.cjs');
-const names = ['normalizeSkillProfile', 'assistantProfileDescriptor', 'defaultBridgeUrl', 'bridgeCall',
+const names = ['normalizeSkillProfile', 'assistantProfileDescriptor', 'defaultBridgeUrl', 'bridgeEngineBaseUrl', 'pinTigoSessionHere', 'savedBridgeUrl', 'bridgeCall',
   'shouldAttachMcpTokenHandle', 'attachMcpTokenHandle', 'isResidentProvider', 'providerHarness',
   'noCodeMcpTokenHandle', 'hasExplicitSkillProfile', 'conversationSkillProfile',
   'conversationMatchesSkillProfile', 'noCodeConversationContext', 'flashConversationContext', 'savedNoCodeContext', 'createState', 'normalizeEditProfile'];
-const snippets = backendParts(names, ['DEFAULT_BRIDGE_PROJECT', 'ASSISTANT_PROFILE_BOOTSTRAP', 'EDIT_PROFILES', 'FLASH_NOTE_CREATED']);
+const snippets = backendParts(names, ['DEFAULT_BRIDGE_PROJECT', 'ASSISTANT_PROFILE_BOOTSTRAP', 'EDIT_PROFILES', 'FLASH_NOTE_CREATED', 'TIGO_INSTANCE_PIN', 'TIGO_PINNED_PROJECTS']);
 const studioUrl = 'https://engine/convertigo/projects/lib_ConvertigoAgentBridge/.json';
 const nocodeUrl = 'https://engine/convertigo/projects/lib_ConvertigoAgentBridge/.json';
 function fixture(record = null) {
@@ -106,13 +106,15 @@ test('creating and restoring conversation state retains the Studio identity for 
       const { context } = fixture(record);
       const state = context.createState({ userId: 'studio', provider, targetProject: 'C8Oforms' });
       assert.equal(state.skillProfile, 'generalist');
-      assert.equal(state.bridgeBaseUrl, studioUrl);
+      assert.equal(state.bridgeBaseUrl, '', 'the Bridge of the engine is worked out by each call');
+      assert.equal(context.defaultBridgeUrl(state), studioUrl);
       assert.equal(context.normalizeSkillProfile(state), 'generalist');
     }
     const { context } = fixture();
     const state = context.createState({ userId: 'forms-user', provider, agentProfile: 'nocode', targetProject: 'C8Oforms' });
     assert.equal(state.skillProfile, 'nocode');
-    assert.equal(state.bridgeBaseUrl, nocodeUrl);
+    assert.equal(state.bridgeBaseUrl, '');
+    assert.equal(context.defaultBridgeUrl(state), nocodeUrl);
   }
 });
 
