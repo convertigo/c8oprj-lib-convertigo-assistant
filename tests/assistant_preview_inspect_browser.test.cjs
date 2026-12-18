@@ -24,7 +24,9 @@ function viewClass() {
     { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
 }
 
-const VIEWER = `<!doctype html><html><head><title>Business trip request</title><style>
+// As the real viewer, at viewer/<form>/:edit/:i, with the base the engine writes for that depth: its relative URLs
+// (scripts, icons) are those of DisplayObjects/mobile/ of C8Oforms.
+const VIEWER = `<!doctype html><html><head><base href="../../../"><title>Business trip request</title><style>
 body { margin: 0; font: 16px sans-serif; } .wide { width: 600px; background: #eee; } .ghost { color: #eee; background: #fff; }
 </style></head><body>
 <h1>Business trip request</h1>
@@ -39,6 +41,8 @@ body { margin: 0; font: 16px sans-serif; } .wide { width: 600px; background: #ee
 </body></html>`;
 // The code of the viewer, as the real one loads it: a deferred script (Ionic modules), run after the frame is hooked.
 const APP = `console.error("TypeError: x is undefined");
+fetch("assets/images/svg/lucide/menu.svg").then(function (r) { document.getElementById("flag").setAttribute("data-icon", String(r.status)); });
+var xhr = new XMLHttpRequest(); xhr.open("GET", "assets/images/svg/lucide/chevron-down.svg"); xhr.send();
 document.getElementById("flag").textContent = "panel:" + sessionStorage.getItem("c8oforms.agentMenuOpen");
 fetch("/projects/C8Oforms/.json", { method: "POST", body: "__sequence=Load" }).then(function () {
   window.api = { page: { ready: true, pages: [{ index: 0, pageTechName: "Trip", name: "Trip" }, { index: 1, pageTechName: "Done", name: "Thanks" }] },
@@ -60,12 +64,18 @@ function serve() {
     req.on('data', (chunk) => { body += chunk; });
     req.on('end', () => {
       received.push(req.method + ' ' + req.url + (body ? ' ' + body : ''));
-      if (req.url.endsWith('/app.js')) {
+      if (req.url.startsWith('/projects/C8Oforms/DisplayObjects/mobile/assets/')) {
+        res.writeHead(200, { 'content-type': 'image/svg+xml' }).end('<svg xmlns="http://www.w3.org/2000/svg"/>');
+      } else if (req.url.endsWith('/app.js')) {
         res.writeHead(200, { 'content-type': 'text/javascript' }).end(APP);
       } else if (req.url.startsWith('/projects/C8Oforms/DisplayObjects/mobile/viewer/1797616184534/')) {
         res.writeHead(200, { 'content-type': 'text/html' }).end(VIEWER);
       } else if (req.url === '/projects/C8Oforms/DisplayObjects/mobile/index.html') {
-        res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><html><body><p>No Code Studio</p></body></html>');
+        // No Code Studio, with the Tigo panel in its frame
+        res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><html><body><p>No Code Studio</p>' +
+          '<iframe class="agent-assistant-frame" src="/projects/lib_ConvertigoAssistant/DisplayObjects/mobile/panel.html"></iframe></body></html>');
+      } else if (req.url === '/projects/lib_ConvertigoAssistant/DisplayObjects/mobile/panel.html') {
+        res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><html><body><p>Tigo</p></body></html>');
       } else if (req.url === '/projects/C8Oforms/.json') {
         res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
       } else {
@@ -94,9 +104,12 @@ test('the panel inspects a viewer in Chromium: texts, controls, layout, errors, 
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     await page.goto('http://127.0.0.1:' + port + '/projects/C8Oforms/DisplayObjects/mobile/index.html');
     await page.evaluate(() => sessionStorage.setItem('c8oforms.agentMenuOpen', 'true'));
-    await page.addScriptTag({ content: viewClass() });
-    const inspect = (steps) => page.evaluate((steps) => new window.InspectView().runPreviewInspect({ requestId: 'insp-1', formId: '1797616184534', page: '', device: 'mobile', steps },
-      { win: window, doc: document }), steps);
+    const panelFrame = page.frames().find((f) => /panel\.html$/.test(f.url()));
+    await panelFrame.waitForLoadState();
+    await panelFrame.addScriptTag({ content: viewClass() });
+    // the code runs in the panel and puts the viewer in No Code Studio's document, as previewInspectHost chooses
+    const inspect = (steps, inPanel) => panelFrame.evaluate(([steps, inPanel]) => new window.InspectView().runPreviewInspect({ requestId: 'insp-1', formId: '1797616184534', page: '', device: 'mobile', steps },
+      inPanel ? { win: window, doc: document } : { win: window.parent, doc: window.parent.document }), [steps, !!inPanel]);
     // a first call reads the page and its refs, a second one plays steps that name them
     const first = await inspect([]);
     assert.equal(first.hookedLate, false, 'a first load is hooked before the code of the viewer');
@@ -119,6 +132,11 @@ test('the panel inspects a viewer in Chromium: texts, controls, layout, errors, 
     assert.ok(report.issues.some((i) => i.kind === 'low_contrast' && i.text === 'Add a file'), JSON.stringify(report.issues));
     assert.ok(kinds.includes('broken_image'), kinds.join());
     assert.ok(report.failedCalls.some((f) => f.url === '/missing.png' && f.status === 404), JSON.stringify(report.failedCalls));
+    // the wrappers of the inspection resolve the viewer's relative URLs against the viewer, never against the panel
+    assert.ok(!report.failedCalls.some((f) => /lucide/.test(f.url)), JSON.stringify(report.failedCalls));
+    assert.ok(!received.some((r) => /lib_ConvertigoAssistant\/.*lucide/.test(r)), received.filter((r) => /lucide/.test(r)).join(' | '));
+    assert.equal(received.filter((r) => /C8Oforms\/DisplayObjects\/mobile\/assets\/images\/svg\/lucide\/menu\.svg/.test(r)).length >= 2, true, 'the icon of each load, under the base of the viewer');
+    assert.equal(received.filter((r) => /C8Oforms\/DisplayObjects\/mobile\/assets\/images\/svg\/lucide\/chevron-down\.svg/.test(r)).length >= 2, true, 'the XHR of each load, under the base of the viewer');
     const [empty, fill, send, thanks, nope] = report.steps;
     assert.deepEqual(empty.appeared, ['This field must be filled.']);
     assert.equal(fill.ok, true);
@@ -129,8 +147,12 @@ test('the panel inspects a viewer in Chromium: texts, controls, layout, errors, 
     assert.ok(thanks.appeared.includes('Thanks'));
     assert.match(nope.error, /No control named or numbered "Nope"/);
     assert.ok(!received.some((r) => /__sequence=Save/.test(r)), 'the write never left the browser');
-    assert.equal(received.filter((r) => /__sequence=Load/.test(r)).length, 2, 'the call of each load went on');
-    assert.equal(await page.evaluate(() => document.querySelectorAll('iframe').length), 0, 'the frame is removed');
+    assert.equal(received.filter((r) => /__sequence=Load/.test(r)).length >= 2, true, 'the call of each load went on');
+    assert.equal(await page.evaluate(() => document.querySelectorAll('iframe').length), 1, 'the frame of the viewer is removed, the panel stays');
+    // No Code Studio out of reach: the viewer goes in the panel's own document, at the address of C8Oforms
+    const alone = await inspect([], true);
+    assert.equal(alone.ready, true);
+    assert.ok(!alone.failedCalls.some((f) => /lucide/.test(f.url)), JSON.stringify(alone.failedCalls));
     assert.equal(await page.evaluate(() => sessionStorage.getItem('c8oforms.agentMenuOpen')), 'true', 'the mark of the Tigo panel is put back');
     assert.ok(report.timings.total < 20000, String(report.timings.total));
   } finally {

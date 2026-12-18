@@ -2816,13 +2816,15 @@ scriptContent:
         		frame.style.cssText = "position:fixed;left:" + (-(viewport.width + 400)) + "px;top:0;width:" + viewport.width + "px;height:" + viewport.height +
         			"px;border:0;pointer-events:none;z-index:-1;visibility:visible;";
         		var href = String(host.win.location.href);
-        		var at = href.indexOf("/DisplayObjects/mobile/");
-        		var root = at >= 0 ? href.substring(0, at + "/DisplayObjects/mobile/".length) : href.substring(0, href.indexOf("/projects/") + 1) + "projects/C8Oforms/DisplayObjects/mobile/";
+        		// the viewer of No Code Studio (C8Oforms), next to the projects of the page that hosts the inspection: that page is
+        		// No Code Studio, or this panel (lib_ConvertigoAssistant) when No Code Studio is out of reach
+        		var at = href.indexOf("/projects/");
+        		var root = (at >= 0 ? href.substring(0, at) : String(host.win.location.origin) + "/convertigo") + "/projects/C8Oforms/DisplayObjects/mobile/";
         		var viewerPath = "viewer/" + encodeURIComponent(entry.formId) + "/";
         		frame.src = new URL(viewerPath + ":edit/:i?previewFrame=1", root).href;
         		var callKey = (method: string, url: any, body: any) => {
         			var u: any;
-        			try { u = new URL(String(url), frame.contentWindow.location.href); } catch (e) { return method + " " + String(url); }
+        			try { u = new URL(String(url), frame.contentDocument.baseURI); } catch (e) { return method + " " + String(url); }
         			var sequence = u.searchParams.get("__sequence") || "";
         			if (!sequence && typeof body === "string") { var m = /(?:^|&)__sequence=([^&]*)/.exec(body); if (m) { try { sequence = decodeURIComponent(m[1]); } catch (e) {} } }
         			if (!sequence && body && typeof body === "object" && typeof body.get === "function") { try { sequence = String(body.get("__sequence") || ""); } catch (e) {} }
@@ -2867,17 +2869,21 @@ scriptContent:
         			});
         			w.open = function (url: any) { log.popups.push(String(url || "").slice(0, 200)); return null; };
         			["alert", "confirm", "prompt"].forEach((kind) => { w[kind] = function (message: any) { log.dialogs.push({ kind: kind, text: String(message == null ? "" : message).slice(0, 300) }); return kind === "prompt" ? null : false; }; });
+        			// These wrappers are functions of this panel, not of the viewer: a relative URL they pass on would be resolved
+        			// against the address of the panel. Each one is resolved against the viewer''s document first.
+        			var absolute = (url: any) => { try { return new w.URL(String(url), w.document.baseURI).href; } catch (e) { return url; } };
         			if (typeof w.fetch === "function") {
         				var fetchOriginal = w.fetch;
         				w.fetch = function (input: any, init: any) {
-        					var url = String(input && input.url || input);
+        					var isRequest = !!input && typeof input === "object" && typeof input.url === "string" && typeof input.method === "string";
+        					var url = isRequest ? String(input.url) : absolute(input);
         					var method = String(init && init.method || input && input.method || "GET").toUpperCase();
         					var key = callKey(method, url, init && init.body);
         					if (holds(key, method)) {
         						log.held.push({ call: key.slice(0, 200), at: ms() });
         						return Promise.reject(new TypeError("Not sent: Tigo inspects the preview read-only"));
         					}
-        					return fetchOriginal.apply(this, arguments).then((response: any) => {
+        					return fetchOriginal.call(this, isRequest ? input : url, init).then((response: any) => {
         						if (!response.ok) { log.failed.push({ url: url, method: method, status: response.status }); }
         						return response;
         					}, (error: any) => {
@@ -2889,7 +2895,13 @@ scriptContent:
         			var X = w.XMLHttpRequest && w.XMLHttpRequest.prototype;
         			if (X) {
         				var open = X.open, send = X.send;
-        				X.open = function (method: any, url: any) { this.__tigoMethod = String(method || "GET").toUpperCase(); this.__tigoUrl = String(url); return open.apply(this, arguments); };
+        				X.open = function (method: any, url: any) {
+        					var args = Array.prototype.slice.call(arguments);
+        					args[1] = absolute(url);
+        					this.__tigoMethod = String(method || "GET").toUpperCase();
+        					this.__tigoUrl = String(args[1]);
+        					return open.apply(this, args);
+        				};
         				X.send = function (body: any) {
         					var xhr = this;
         					var key = callKey(xhr.__tigoMethod, xhr.__tigoUrl, body);
