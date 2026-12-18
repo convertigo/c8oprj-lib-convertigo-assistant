@@ -10,6 +10,9 @@
  * conversation and user, marked taken; the page's answer comes back through AgentHostRequestResult, which writes the
  * PNG in the conversation's attachments and marks the request done, or failed with the page's reason. Every change is
  * a compare-and-set on the JSON string: the MCP may expire the request meanwhile.
+ * nocode-form-preview-inspect (js/nocode_preview_inspect.js there) leaves "preview-inspect" requests: the panel itself
+ * opens the viewer of the form out of sight in the user's tab, reads it (texts, controls, layout, errors, failed calls,
+ * a few steps) and its report comes back as JSON through the same AgentHostRequestResult.
  */
 if (typeof C8O === "undefined") {
   var C8O = {};
@@ -23,6 +26,10 @@ C8O.assistantHostRequests = C8O.assistantHostRequests || {};
   // what the page answers instead of an image (the reasons nocode-form-preview-capture explains to the agent)
   // sharing_unavailable: the user allowed the preview and the browser could not share its tab (the panel tells it from a refusal)
   var REASONS = { sharing_off: true, declined: true, sharing_unavailable: true, unsupported: true, unsupported_browser: true, render_timeout: true, capture_failed: true, unknown_page: true };
+  // what the panel answers instead of the report of an inspection (nocode-form-preview-inspect explains them to the agent)
+  var INSPECT_REASONS = { unsupported: true, hidden_tab: true, inspect_failed: true, unknown_page: true };
+  // the report of an inspection, as the panel sends it (the MCP cuts it again for the agent)
+  var MAX_REPORT_CHARS = 262144;
 
   function str(value) {
     return value == null ? "" : String(value).replace(/^\s+|\s+$/g, "");
@@ -90,7 +97,11 @@ C8O.assistantHostRequests = C8O.assistantHostRequests || {};
       }
       var next = update(map, id, request, { status: "taken", takenAt: now });
       if (next) {
-        taken.push({ requestId: next.id, kind: next.kind, formId: next.formId, formName: next.formName, page: next.page, device: next.device });
+        var item = { requestId: next.id, kind: next.kind, formId: next.formId, formName: next.formName, page: next.page, device: next.device };
+        if (next.kind === "preview-inspect") {
+          item.steps = Array.isArray(next.steps) ? next.steps : [];
+        }
+        taken.push(item);
       }
     }
     return taken;
@@ -122,8 +133,38 @@ C8O.assistantHostRequests = C8O.assistantHostRequests || {};
     return text.length ? text : fallback;
   }
 
+  // The answer of the panel to a preview-inspect request: done with its report (a JSON object), waiting_visible while
+  // the user's tab is in the background (a hidden tab draws nothing: the MCP keeps waiting and says why), or failed.
+  function inspectResult(map, id, request, params) {
+    var status = str(params.status);
+    var changed = null;
+    if (status === "waiting_visible") {
+      changed = update(map, id, request, { note: "hidden_tab" });
+      return changed ? { ok: true, status: "waiting" } : { ok: false, status: "error", error: { code: "changed" } };
+    }
+    if (status !== "done") {
+      var reason = INSPECT_REASONS[str(params.reason)] === true ? str(params.reason) : "inspect_failed";
+      changed = update(map, id, request, { status: "failed", error: { reason: reason } });
+      return changed ? { ok: true, status: "failed", reason: reason } : { ok: false, status: "error", error: { code: "changed" } };
+    }
+    var text = params.report == null ? "" : String(params.report);
+    var report = null;
+    try {
+      report = text.length && text.length <= MAX_REPORT_CHARS ? JSON.parse(text) : null;
+    } catch (_notJson) {
+      report = null;
+    }
+    if (!report || typeof report !== "object" || Array.isArray(report)) {
+      update(map, id, request, { status: "failed", error: { reason: "inspect_failed" } });
+      return { ok: false, status: "error", error: { code: "invalid_report", message: "The report must be a JSON object of " + MAX_REPORT_CHARS + " characters at most." } };
+    }
+    changed = update(map, id, request, { status: "done", result: { report: report } });
+    return changed ? { ok: true, status: "done" } : { ok: false, status: "error", error: { code: "changed" } };
+  }
+
   // params: conversationId, userId (the caller), requestId, status (done, waiting_sharing or failed), image (a PNG data
-  // URL or its base64), reason. host: server(), now(), decodeBase64(text) -> bytes, write(name, bytes) -> absolute path.
+  // URL or its base64), reason, report (the JSON report of a preview-inspect request). host: server(), now(),
+  // decodeBase64(text) -> bytes, write(name, bytes) -> absolute path.
   api.result = function (params, host) {
     params = params || {};
     var id = str(params.requestId);
@@ -134,6 +175,9 @@ C8O.assistantHostRequests = C8O.assistantHostRequests || {};
     }
     if (request.status !== "taken") {
       return { ok: false, status: "error", error: { code: "not_waiting", message: "The capture request is " + request.status + "." } };
+    }
+    if (request.kind === "preview-inspect") {
+      return inspectResult(map, id, request, params);
     }
     var image = str(params.image).replace(/^data:image\/png;base64,/, "");
     var status = str(params.status) || (image.length ? "done" : "failed");

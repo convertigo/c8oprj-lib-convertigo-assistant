@@ -14771,7 +14771,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       requestId: options.requestId,
       status: options.status,
       image: options.image,
-      reason: options.reason
+      reason: options.reason,
+      report: options.report
     }, host);
   };
 

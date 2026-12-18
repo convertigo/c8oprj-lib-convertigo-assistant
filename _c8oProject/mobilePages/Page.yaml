@@ -2528,6 +2528,11 @@ scriptContent:
         				this.offerWriteConfirm(request, threadid);
         				continue;
         			}
+        			// an inspection of the preview runs in this panel, not in the page (nocode-form-preview-inspect)
+        			if (request.kind === "preview-inspect") {
+        				this.queuePreviewInspect(request, threadid);
+        				continue;
+        			}
         			if (!requestId.length || request.kind !== "preview-capture" || self.previewRequests[requestId]) {
         				continue;
         			}
@@ -2697,6 +2702,570 @@ scriptContent:
         			if (self.previewRequests && self.previewRequests[ids[i]]) { return true; }
         		}
         		return false;
+        	}
+        	public queuePreviewInspect(request, threadid) {
+        		// nocode-form-preview-inspect of the Convertigo MCP: this panel opens the viewer of the form out of sight in the
+        		// user''s tab, signed in as the user, reads it (texts, controls, layout, errors, failed calls, a few steps) and sends
+        		// the report back. Nothing runs on the server, nothing is shown to the user, nothing is written: a call a step would
+        		// send that the viewer did not make while it opened is held (it may write data). One inspection at a time.
+        		var self: any = this;
+        		var requestId = this.normalizeAgentHostContextValue(request && request.requestId);
+        		self.previewInspects = self.previewInspects || { queue: [], seen: {}, running: false };
+        		if (!requestId.length || self.previewInspects.seen[requestId]) {
+        			return;
+        		}
+        		self.previewInspects.seen[requestId] = true;
+        		var entry: any = {
+        			requestId: requestId,
+        			threadid: this.normalizeAgentHostContextValue(threadid),
+        			formId: this.normalizeAgentHostContextValue(request.formId),
+        			page: this.normalizeAgentHostContextValue(request.page),
+        			device: request.device === "mobile" ? "mobile" : "desktop",
+        			steps: Array.isArray(request.steps) ? request.steps.slice(0, 10) : []
+        		};
+        		if (!this.isEmbeddedInC8Oforms() || !/^[A-Za-z0-9_-]{1,64}$/.test(entry.formId)) {
+        			this.sendPreviewInspectResult(entry, { status: "failed", reason: "unsupported" });
+        			return;
+        		}
+        		self.previewInspects.queue.push(entry);
+        		this.drainPreviewInspects();
+        	}
+        
+        	public previewInspectHost() {
+        		// The No Code Studio page that hosts this panel when it is of the same origin (its tab, its size), else this panel.
+        		try {
+        			var parent: any = window.parent;
+        			if (parent && parent !== window && parent.document && parent.document.body && parent.location.origin === window.location.origin) {
+        				return { win: parent, doc: parent.document };
+        			}
+        		} catch (e) {}
+        		return { win: window as any, doc: document };
+        	}
+        
+        	public drainPreviewInspects() {
+        		// A tab in the background draws nothing (no frame, timers slowed down): the inspection waits until the user comes
+        		// back to it, and the MCP tells the agent why it waits.
+        		var self: any = this;
+        		var state = self.previewInspects;
+        		if (!state || state.running || !state.queue.length) {
+        			return;
+        		}
+        		var host = this.previewInspectHost();
+        		if (host.doc.visibilityState === "hidden") {
+        			var waiting = state.queue[0];
+        			if (!waiting.toldHidden) {
+        				waiting.toldHidden = true;
+        				this.sendPreviewInspectResult(waiting, { status: "waiting_visible" });
+        			}
+        			if (!state.onVisible) {
+        				state.onVisible = () => {
+        					if (host.doc.visibilityState !== "hidden") {
+        						host.doc.removeEventListener("visibilitychange", state.onVisible);
+        						state.onVisible = null;
+        						this.drainPreviewInspects();
+        					}
+        				};
+        				host.doc.addEventListener("visibilitychange", state.onVisible);
+        			}
+        			return;
+        		}
+        		var entry = state.queue.shift();
+        		state.running = true;
+        		this.runPreviewInspect(entry, host).then((report: any) => {
+        			this.sendPreviewInspectResult(entry, report && report.failed ? { status: "failed", reason: report.failed } : { status: "done", report: report });
+        		}, (e: any) => {
+        			this.sendPreviewInspectResult(entry, { status: "failed", reason: "inspect_failed" });
+        		}).then(() => {
+        			state.running = false;
+        			this.drainPreviewInspects();
+        		});
+        	}
+        
+        	public sendPreviewInspectResult(entry, result) {
+        		try {
+        			var report = "";
+        			try { report = result.report ? JSON.stringify(result.report) : ""; } catch (e) { report = ""; }
+        			this.c8o.callJsonObject("lib_ConvertigoAssistant.AgentHostRequestResult", {
+        				threadid: entry.threadid,
+        				requestId: entry.requestId,
+        				status: result.status,
+        				report: report,
+        				reason: result.reason || "",
+        				userId: this.getAgentContextUserId ? this.getAgentContextUserId() : ""
+        			}).async().catch(() => {});
+        		} catch (e) {}
+        	}
+        
+        	public async runPreviewInspect(entry, host) {
+        		// The viewer of the form (the address of the Preview of No Code Studio, built from the form id, never an address of
+        		// the agent) in a frame out of sight of the user''s tab, at the size of the device, without popups, top navigation
+        		// or dialogs. Its calls and errors are recorded from its start; it never opens a Tigo panel of its own.
+        		var t0 = Date.now();
+        		var ms = () => Date.now() - t0;
+        		var sleep = (n: number) => new Promise((resolve) => setTimeout(resolve, n));
+        		var viewport = entry.device === "mobile" ? { width: 390, height: 844 } : { width: 1280, height: 800 };
+        		var log: any = { console: [], errors: [], failed: [], held: [], dialogs: [], popups: [] };
+        		var timings: any = {};
+        		var known: any = {};
+        		var guard = { on: false };
+        		var frame: any = host.doc.createElement("iframe");
+        		frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
+        		frame.setAttribute("aria-hidden", "true");
+        		frame.setAttribute("data-tigo-preview-inspect", entry.requestId);
+        		frame.tabIndex = -1;
+        		frame.style.cssText = "position:fixed;left:" + (-(viewport.width + 400)) + "px;top:0;width:" + viewport.width + "px;height:" + viewport.height +
+        			"px;border:0;pointer-events:none;z-index:-1;visibility:visible;";
+        		var href = String(host.win.location.href);
+        		var at = href.indexOf("/DisplayObjects/mobile/");
+        		var root = at >= 0 ? href.substring(0, at + "/DisplayObjects/mobile/".length) : href.substring(0, href.indexOf("/projects/") + 1) + "projects/C8Oforms/DisplayObjects/mobile/";
+        		var viewerPath = "viewer/" + encodeURIComponent(entry.formId) + "/";
+        		frame.src = new URL(viewerPath + ":edit/:i?previewFrame=1", root).href;
+        		var callKey = (method: string, url: any, body: any) => {
+        			var u: any;
+        			try { u = new URL(String(url), frame.contentWindow.location.href); } catch (e) { return method + " " + String(url); }
+        			var sequence = u.searchParams.get("__sequence") || "";
+        			if (!sequence && typeof body === "string") { var m = /(?:^|&)__sequence=([^&]*)/.exec(body); if (m) { try { sequence = decodeURIComponent(m[1]); } catch (e) {} } }
+        			if (!sequence && body && typeof body === "object" && typeof body.get === "function") { try { sequence = String(body.get("__sequence") || ""); } catch (e) {} }
+        			return method + " " + u.pathname + (sequence ? "#" + sequence : "");
+        		};
+        		var holds = (key: string, method: string) => {
+        			if (!guard.on) { known[key] = true; return false; }
+        			return method !== "GET" && method !== "HEAD" && !known[key];
+        		};
+        		var text = (value: any) => (value && value.stack ? String(value.stack).split("\n").slice(0, 2).join(" | ") : (typeof value === "object" ? (() => { try { return JSON.stringify(value); } catch (e) { return String(value); } })() : String(value)));
+        		var hook = (w: any) => {
+        			if (w.__tigoInspect) { return; }
+        			w.__tigoInspect = true;
+        			// "loading" or "interactive": before the deferred and module scripts of the viewer (its code), so in time
+        			timings.hookedAt = w.document.readyState;
+        			// the viewer reads whether the Tigo panel of the tab is open (shared by the frames of the tab): not in this frame
+        			try {
+        				var S = w.Storage.prototype, getItem = S.getItem, setItem = S.setItem, removeItem = S.removeItem;
+        				var panelKey = (k: any) => String(k) === "c8oforms.agentMenuOpen";
+        				S.getItem = function (k: any) { return panelKey(k) ? null : getItem.apply(this, arguments); };
+        				S.setItem = function (k: any) { return panelKey(k) ? undefined : setItem.apply(this, arguments); };
+        				S.removeItem = function (k: any) { return panelKey(k) ? undefined : removeItem.apply(this, arguments); };
+        			} catch (e) {}
+        			["error", "warn"].forEach((level) => {
+        				var original = w.console[level];
+        				w.console[level] = function () {
+        					log.console.push({ level: level, text: Array.prototype.slice.call(arguments).map(text).join(" ").slice(0, 400), at: ms() });
+        					return original.apply(this, arguments);
+        				};
+        			});
+        			w.addEventListener("error", (event: any) => {
+        				var target = event && event.target;
+        				if (target && target !== w && (target.src || target.href)) {
+        					log.failed.push({ url: String(target.src || target.href), method: "GET", status: 0, kind: String(target.tagName || "").toLowerCase() });
+        				} else {
+        					log.errors.push({ message: String(event && event.message || "error").slice(0, 400), source: String(event && event.filename || "").replace(/^.*\//, ""), line: Number(event && event.lineno) || 0, at: ms() });
+        				}
+        			}, true);
+        			w.addEventListener("unhandledrejection", (event: any) => {
+        				var reason = event && event.reason;
+        				log.errors.push({ message: ("Unhandled rejection: " + String(reason && reason.message || reason)).slice(0, 400), source: "", line: 0, at: ms() });
+        			});
+        			w.open = function (url: any) { log.popups.push(String(url || "").slice(0, 200)); return null; };
+        			["alert", "confirm", "prompt"].forEach((kind) => { w[kind] = function (message: any) { log.dialogs.push({ kind: kind, text: String(message == null ? "" : message).slice(0, 300) }); return kind === "prompt" ? null : false; }; });
+        			if (typeof w.fetch === "function") {
+        				var fetchOriginal = w.fetch;
+        				w.fetch = function (input: any, init: any) {
+        					var url = String(input && input.url || input);
+        					var method = String(init && init.method || input && input.method || "GET").toUpperCase();
+        					var key = callKey(method, url, init && init.body);
+        					if (holds(key, method)) {
+        						log.held.push({ call: key.slice(0, 200), at: ms() });
+        						return Promise.reject(new TypeError("Not sent: Tigo inspects the preview read-only"));
+        					}
+        					return fetchOriginal.apply(this, arguments).then((response: any) => {
+        						if (!response.ok) { log.failed.push({ url: url, method: method, status: response.status }); }
+        						return response;
+        					}, (error: any) => {
+        						log.failed.push({ url: url, method: method, status: 0, error: String(error && error.message || error).slice(0, 200) });
+        						throw error;
+        					});
+        				};
+        			}
+        			var X = w.XMLHttpRequest && w.XMLHttpRequest.prototype;
+        			if (X) {
+        				var open = X.open, send = X.send;
+        				X.open = function (method: any, url: any) { this.__tigoMethod = String(method || "GET").toUpperCase(); this.__tigoUrl = String(url); return open.apply(this, arguments); };
+        				X.send = function (body: any) {
+        					var xhr = this;
+        					var key = callKey(xhr.__tigoMethod, xhr.__tigoUrl, body);
+        					if (holds(key, xhr.__tigoMethod)) {
+        						log.held.push({ call: key.slice(0, 200), at: ms() });
+        						setTimeout(() => { try { xhr.abort(); } catch (e) {} }, 0);
+        						return undefined;
+        					}
+        					xhr.addEventListener("loadend", () => {
+        						if (xhr.status === 0 || xhr.status >= 400) { log.failed.push({ url: xhr.__tigoUrl, method: xhr.__tigoMethod, status: xhr.status }); }
+        					});
+        					return send.apply(this, arguments);
+        				};
+        			}
+        		};
+        		// The viewer opens the Tigo panel when the tab says it is open (its session storage, shared by the frames of the
+        		// tab): the mark is taken away while the viewer starts, and put back after unless the page changed it meanwhile.
+        		var panelKey = "c8oforms.agentMenuOpen";
+        		var panelValue: any = null;
+        		try { panelValue = host.win.sessionStorage.getItem(panelKey); if (panelValue !== null) { host.win.sessionStorage.removeItem(panelKey); } } catch (e) { panelValue = null; }
+        		var restorePanel = () => {
+        			try { if (panelValue !== null && host.win.sessionStorage.getItem(panelKey) === null) { host.win.sessionStorage.setItem(panelKey, panelValue); } } catch (e) {}
+        			panelValue = null;
+        		};
+        		// a message to itself is the quickest turn of the event loop (a timer waits 4 ms after a few)
+        		var turn = () => new Promise((resolve) => { var channel = new MessageChannel(); channel.port1.onmessage = () => resolve(null); channel.port2.postMessage(0); });
+        		host.doc.body.appendChild(frame);
+        		try {
+        			// the frame''s own window exists once the viewer''s address is committed, before its deferred and module scripts run
+        			while (ms() < 15000) {
+        				try {
+        					var w: any = frame.contentWindow;
+        					if (w && w.location.href !== "about:blank" && w.document) { hook(w); break; }
+        				} catch (e) {}
+        				await turn();
+        			}
+        			var win = () => frame.contentWindow as any;
+        			var doc = () => frame.contentDocument as any;
+        			var ready = async (limit: number) => {
+        				var end = ms() + limit;
+        				while (ms() < end) {
+        					var api = win() && win().api;
+        					if (api && api.page && api.page.ready === true) { return api; }
+        					await sleep(100);
+        				}
+        				return null;
+        			};
+        			var settled = async (limit: number) => {
+        				// no loading overlay, spinner or busy element in view, and no request ended in the last 600 ms
+        				var end = ms() + limit, count = -1, quiet = Date.now();
+        				while (ms() < end) {
+        					var busy = Array.prototype.slice.call(doc().querySelectorAll(".ag-overlay-loading-wrapper, ion-spinner, ion-skeleton-text, ion-loading, [aria-busy=true]"))
+        						.some((e: any) => e.getClientRects().length > 0);
+        					var n = 0;
+        					try { n = win().performance.getEntriesByType("resource").length; } catch (e) {}
+        					if (busy || n !== count) { count = n; quiet = Date.now(); } else if (Date.now() - quiet >= 600) { return true; }
+        					await sleep(100);
+        				}
+        				return false;
+        			};
+        			var api: any = await ready(20000);
+        			restorePanel();
+        			timings.ready = api ? ms() : null;
+        			var report: any = { v: 1, ready: !!api, hookedLate: !timings.hookedAt || timings.hookedAt === "complete", viewport: viewport, timings: timings };
+        			if (api) {
+        				var wanted = String(entry.page || "").trim();
+        				if (wanted.length) {
+        					var pages = api.page.pages || [];
+        					var number = /^[0-9]+$/.test(wanted) ? Number(wanted) - 1 : -1;
+        					var target = pages.find((p: any) => p.index === number || String(p.pageTechName).toLowerCase() === wanted.toLowerCase() || String(p.name).toLowerCase() === wanted.toLowerCase());
+        					if (!target) {
+        						return { failed: "unknown_page" };
+        					}
+        					if (target.index !== api.router.currentIndex) {
+        						await api.router.navigateAtIndex(target.index, true);
+        						api = (await ready(10000)) || api;
+        					}
+        				}
+        				await settled(8000);
+        				timings.settled = ms();
+        				var refs: any[] = [];
+        				var first = this.previewInspectRead(win(), doc(), viewport, refs);
+        				report.title = String(doc().title || "");
+        				report.page = this.previewInspectPage(api);
+        				report.text = first.text;
+        				report.tree = first.tree;
+        				report.issues = first.issues;
+        				report.scrollHeight = first.scrollHeight;
+        				// the steps: whatever they trigger is read, never written
+        				guard.on = true;
+        				report.steps = [];
+        				for (var i = 0; i < entry.steps.length && ms() < 40000; i++) {
+        					var done: any = await this.previewInspectStep(entry.steps[i], { win: win, doc: doc, api: api, refs: refs, lastTree: first.tree, log: log, viewport: viewport, ready: ready, settled: settled, viewerPath: viewerPath });
+        					report.steps.push(done);
+        					if (done.left) {
+        						report.left = done.left;
+        						break;
+        					}
+        				}
+        			}
+        			timings.total = ms();
+        			report.console = log.console.slice(0, 40);
+        			report.errors = log.errors.slice(0, 40);
+        			// the files that failed before the hook too, with their status, as the browser measured them
+        			try {
+        				win().performance.getEntriesByType("resource").forEach((r: any) => {
+        					if (!(Number(r.responseStatus) >= 400)) { return; }
+        					var seen = log.failed.find((f: any) => { try { return new URL(f.url, win().location.href).href === r.name; } catch (e) { return false; } });
+        					if (seen) { if (!seen.status) { seen.status = Number(r.responseStatus); } } else { log.failed.push({ url: r.name, method: "GET", status: Number(r.responseStatus), kind: String(r.initiatorType || "") }); }
+        				});
+        			} catch (e) {}
+        			report.failedCalls = log.failed.slice(0, 60).map((f: any) => { try { f.url = new URL(f.url, frame.contentWindow.location.href).pathname; } catch (e) {} return f; });
+        			report.held = log.held.slice(0, 20);
+        			report.dialogs = log.dialogs.slice(0, 10);
+        			report.popups = log.popups.slice(0, 10);
+        			return report;
+        		} finally {
+        			restorePanel();
+        			try { frame.remove(); } catch (e) {}
+        		}
+        	}
+        
+        	public previewInspectPage(api) {
+        		try {
+        			var pages = (api && api.page && api.page.pages) || [];
+        			var index = api.router.currentIndex;
+        			var page = pages.find((p: any) => p.index === index) || pages[index] || {};
+        			return { number: Number(index) + 1, count: pages.length, name: String(page.name || ""), pageTechName: String(page.pageTechName || "") };
+        		} catch (e) {
+        			return null;
+        		}
+        	}
+        
+        	public previewInspectRead(win, doc, viewport, refs) {
+        		// What the page shows: its text, its controls with their accessible names, and what is wrong with its layout at
+        		// this width. An element keeps its ref (e0, e1...) for the whole call, a new one takes the next: the first read of
+        		// a page numbers it as the first read of the next call does, so the steps of a call can name the refs of the last.
+        		var clean = (value: any) => String(value == null ? "" : value).replace(/\s+/g, " ").trim();
+        		var hostOf = (e: any) => { var r = e.getRootNode && e.getRootNode(); return r && r.host ? r.host : null; };
+        		var inside = (a: any, b: any) => { for (var x = b; x; x = x.parentElement || hostOf(x)) { if (x === a) { return true; } } return false; };
+        		var hidden = (e: any) => { for (var x = e; x; x = x.parentElement || hostOf(x)) { if (x.getAttribute && x.getAttribute("aria-hidden") === "true") { return true; } } return false; };
+        		var shown = (e: any) => {
+        			var r = e.getBoundingClientRect();
+        			if (r.width <= 2 || r.height <= 2) { return false; }
+        			if (typeof e.checkVisibility === "function") { return e.checkVisibility({ opacityProperty: true, visibilityProperty: true }); }
+        			var s = win.getComputedStyle(e);
+        			return s.display !== "none" && s.visibility !== "hidden" && Number(s.opacity) > 0.05;
+        		};
+        		var all: any[] = [];
+        		var gather = (node: any) => {
+        			var list = node.querySelectorAll("*");
+        			for (var i = 0; i < list.length && all.length < 6000; i++) {
+        				var e = list[i];
+        				if (e.tagName === "IFRAME" || e.tagName === "SCRIPT" || e.tagName === "STYLE") { continue; }
+        				all.push(e);
+        				if (e.shadowRoot) { gather(e.shadowRoot); }
+        			}
+        		};
+        		gather(doc.body);
+        		var TAGS: any = { A: "link", BUTTON: "button", "ION-BUTTON": "button", "ION-TAB-BUTTON": "tab", "ION-SEGMENT-BUTTON": "tab", TEXTAREA: "textbox", SELECT: "combobox",
+        			"ION-SELECT": "combobox", "ION-CHECKBOX": "checkbox", "ION-TOGGLE": "switch", "ION-RADIO": "radio", IMG: "img", H1: "heading", H2: "heading", H3: "heading",
+        			H4: "heading", H5: "heading", H6: "heading", TABLE: "table", "ION-SEARCHBAR": "searchbox" };
+        		var INPUTS: any = { checkbox: "checkbox", radio: "radio", range: "slider", button: "button", submit: "button", reset: "button", file: "file", search: "searchbox", hidden: "" };
+        		var roleOf = (e: any) => {
+        			var role = e.getAttribute("role");
+        			if (role && role !== "presentation" && role !== "none") { return role; }
+        			if (e.tagName === "INPUT") { var type = String(e.type || "text").toLowerCase(); return INPUTS[type] !== undefined ? INPUTS[type] : "textbox"; }
+        			if (e.tagName === "A" && !e.hasAttribute("href")) { return ""; }
+        			return TAGS[e.tagName] || "";
+        		};
+        		var nameOf = (e: any) => {
+        			var label = e.getAttribute("aria-label");
+        			if (clean(label)) { return clean(label).slice(0, 100); }
+        			var by = e.getAttribute("aria-labelledby");
+        			if (by) { var t = by.split(/\s+/).map((id: string) => doc.getElementById(id)).filter(Boolean).map((x: any) => x.innerText).join(" "); if (clean(t)) { return clean(t).slice(0, 100); } }
+        			if (e.id) { try { var l = doc.querySelector("label[for=\"" + win.CSS.escape(e.id) + "\"]"); if (l && clean(l.innerText)) { return clean(l.innerText).slice(0, 100); } } catch (x) {} }
+        			if (e.tagName === "IMG") { return clean(e.alt).slice(0, 100); }
+        			var own = clean(e.innerText || (e.tagName === "INPUT" && /button|submit/.test(e.type) ? e.value : ""));
+        			if (own) { return own.slice(0, 100); }
+        			return clean(e.getAttribute("placeholder") || e.getAttribute("title") || "").slice(0, 100);
+        		};
+        		var box = (r: any) => [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];
+        		var tree: any[] = [], controls: any[] = [];
+        		var CONTROL = /^(button|link|textbox|checkbox|radio|combobox|switch|tab|slider|searchbox|file|menuitem|option)$/;
+        		for (var i = 0; i < all.length && tree.length < 150; i++) {
+        			var e = all[i];
+        			var role = roleOf(e);
+        			if (!role || hidden(e) || !shown(e)) { continue; }
+        			// an Ionic control and the native control inside it are one control
+        			if (CONTROL.test(role) && controls.some((c: any) => c.role === role && inside(c.e, e))) { continue; }
+        			var r = e.getBoundingClientRect();
+        			var at = refs.indexOf(e);
+        			if (at < 0) { refs.push(e); at = refs.length - 1; }
+        			var node: any = { ref: "e" + at, role: role, name: nameOf(e) };
+        			if (role === "heading") { node.level = Number(String(e.tagName).substring(1)) || undefined; }
+        			if (CONTROL.test(role) && role !== "button" && typeof e.value === "string" && e.value.length) { node.value = clean(e.value).slice(0, 80); }
+        			if (e.disabled === true || e.getAttribute("aria-disabled") === "true") { node.disabled = true; }
+        			if (e.checked === true || e.getAttribute("aria-checked") === "true" || e.getAttribute("aria-selected") === "true") { node.checked = true; }
+        			if (e.required === true || e.getAttribute("aria-required") === "true") { node.required = true; }
+        			if (e.getAttribute("aria-invalid") === "true") { node.invalid = true; }
+        			node.box = box(r);
+        			tree.push(node);
+        			if (CONTROL.test(role)) { controls.push({ e: e, r: r, role: role, node: node }); }
+        		}
+        		var refOf = (e: any) => { var at = refs.indexOf(e); return at >= 0 ? "e" + at : undefined; };
+        		var issues: any[] = [];
+        		var add = (kind: string, e: any, extra: any) => {
+        			if (issues.length >= 30) { return; }
+        			issues.push(Object.assign({ kind: kind, ref: refOf(e), text: clean(e.innerText || e.getAttribute("aria-label") || "").slice(0, 60), box: box(e.getBoundingClientRect()) }, extra || {}));
+        		};
+        		var de = doc.documentElement;
+        		if (de.scrollWidth > de.clientWidth + 1) {
+        			issues.push({ kind: "page_wider_than_screen", scrollWidth: de.scrollWidth, width: de.clientWidth });
+        		}
+        		var scrollsX = (e: any) => { for (var x = e.parentElement || hostOf(e); x; x = x.parentElement || hostOf(x)) { var s = win.getComputedStyle(x); if (/(auto|scroll)/.test(s.overflowX) && x.scrollWidth > x.clientWidth) { return true; } } return false; };
+        		var beyond = all.filter((e: any) => { var r = e.getBoundingClientRect(); return r.width > 2 && r.right > viewport.width + 1 && r.left < viewport.width && !hidden(e) && shown(e) && !scrollsX(e); });
+        		beyond.filter((e: any) => !beyond.some((o: any) => o !== e && inside(o, e))).slice(0, 8)
+        			.forEach((e: any) => add("beyond_right_edge", e, { overflowPx: Math.round(e.getBoundingClientRect().right - viewport.width) }));
+        		all.forEach((e: any) => {
+        			var s = win.getComputedStyle(e);
+        			if (!/(hidden|clip)/.test(s.overflowX + " " + s.overflowY) || hidden(e) || !shown(e) || !clean(e.innerText)) { return; }
+        			if (e.tagName === "ION-CONTENT" || /(^| )(inner-scroll|ag-)/.test(String(e.className))) { return; }
+        			var cutX = /(hidden|clip)/.test(s.overflowX) && e.scrollWidth > e.clientWidth + 2;
+        			var cutY = /(hidden|clip)/.test(s.overflowY) && e.scrollHeight > e.clientHeight + 2;
+        			if (!cutX && !cutY) { return; }
+        			add(s.textOverflow === "ellipsis" || s.webkitLineClamp && s.webkitLineClamp !== "none" ? "text_shortened" : "content_cut", e,
+        				{ hiddenPx: cutX ? e.scrollWidth - e.clientWidth : e.scrollHeight - e.clientHeight, axis: cutX ? "x" : "y" });
+        		});
+        		for (var a = 0; a < controls.length && a < 150; a++) {
+        			for (var b = a + 1; b < controls.length && b < 150; b++) {
+        				var p = controls[a], q = controls[b];
+        				if (inside(p.e, q.e) || inside(q.e, p.e)) { continue; }
+        				var w = Math.max(0, Math.min(p.r.right, q.r.right) - Math.max(p.r.left, q.r.left));
+        				var h = Math.max(0, Math.min(p.r.bottom, q.r.bottom) - Math.max(p.r.top, q.r.top));
+        				var small = Math.min(p.r.width * p.r.height, q.r.width * q.r.height);
+        				if (small > 0 && (w * h) / small > 0.3) { add("controls_overlap", p.e, { with: q.node.ref, withName: q.node.name.slice(0, 40) }); }
+        			}
+        		}
+        		if (viewport.width < 500) {
+        			var tiny = controls.filter((c: any) => /^(button|link|tab)$/.test(c.role) && (c.r.width < 24 || c.r.height < 24));
+        			if (tiny.length) { issues.push({ kind: "small_tap_targets", count: tiny.length, refs: tiny.slice(0, 6).map((c: any) => c.node.ref) }); }
+        		}
+        		Array.prototype.slice.call(doc.images).filter((img: any) => img.complete && img.naturalWidth === 0 && !hidden(img) && shown(img)).slice(0, 5)
+        			.forEach((img: any) => add("broken_image", img, { src: String(img.currentSrc || img.src).replace(/^.*\//, "").slice(0, 80) }));
+        		// contrast of the texts on a plain background (approximate: a background image or a gradient is skipped)
+        		var rgb = (c: string) => { var m = /rgba?\(([^)]+)\)/.exec(c || ""); if (!m) { return null; } var v = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number); return { r: v[0], g: v[1], b: v[2], a: v.length > 3 ? v[3] : 1 }; };
+        		var lum = (c: any) => { var f = (v: number) => { v = v / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
+        		var background = (e: any) => {
+        			for (var x = e; x; x = x.parentElement || hostOf(x)) {
+        				if (x.shadowRoot) { var part = x.shadowRoot.querySelector("[part~=native], .button-native"); if (part) { var pc = rgb(win.getComputedStyle(part).backgroundColor); if (pc && pc.a > 0.9) { return pc; } } }
+        				var s = win.getComputedStyle(x);
+        				if (s.backgroundImage && s.backgroundImage !== "none") { return null; }
+        				var c = rgb(s.backgroundColor);
+        				if (c && c.a > 0.9) { return c; }
+        			}
+        			return { r: 255, g: 255, b: 255, a: 1 };
+        		};
+        		var lowContrast = 0;
+        		var walker = doc.createTreeWalker(doc.body, 4);
+        		var textNode: any, seen: any[] = [], count = 0;
+        		while ((textNode = walker.nextNode()) && count < 600) {
+        			var parent = textNode.parentElement;
+        			if (!clean(textNode.nodeValue) || !parent || seen.indexOf(parent) >= 0 || hidden(parent) || !shown(parent)) { continue; }
+        			seen.push(parent);
+        			count++;
+        			var style = win.getComputedStyle(parent);
+        			var fg = rgb(style.color), bg = background(parent);
+        			if (!fg || !bg || fg.a < 0.5) { continue; }
+        			var l1 = lum(fg), l2 = lum(bg);
+        			var ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        			var size = parseFloat(style.fontSize);
+        			var large = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
+        			if (ratio < (large ? 3 : 4.5)) {
+        				lowContrast++;
+        				if (lowContrast <= 5) { add("low_contrast", parent, { ratio: Math.round(ratio * 100) / 100 }); }
+        			}
+        		}
+        		if (lowContrast > 5) { issues.push({ kind: "low_contrast_more", count: lowContrast - 5 }); }
+        		var scrollHeight = de.scrollHeight;
+        		Array.prototype.slice.call(doc.querySelectorAll("ion-content")).forEach((c: any) => {
+        			try { var inner = c.shadowRoot && c.shadowRoot.querySelector(".inner-scroll"); if (inner && inner.scrollHeight > scrollHeight) { scrollHeight = inner.scrollHeight; } } catch (e) {}
+        		});
+        		return { text: clean(doc.body.innerText).slice(0, 4000), tree: tree, issues: issues, scrollHeight: scrollHeight };
+        	}
+        
+        	public async previewInspectStep(step, ctx) {
+        		// One step of a short path: fill a field, click a control (an option of an open list too), go to a page, or wait.
+        		// The target is a ref of the last read of this call (e12) or the accessible name of a control. A step that would leave
+        		// the viewer of the form stops the path.
+        		var clean = (value: any) => String(value == null ? "" : value).replace(/\s+/g, " ").trim();
+        		var action = String(step && step.action || "");
+        		var wanted = clean(step && step.target);
+        		var out: any = { action: action };
+        		if (wanted.length) { out.target = wanted; }
+        		var doc = ctx.doc(), win = ctx.win();
+        		var lines = (d: any) => String(d.body.innerText || "").split(/\n+/).map(clean).filter(Boolean);
+        		var before = lines(doc);
+        		var marks = { errors: ctx.log.errors.length + ctx.log.console.length, failed: ctx.log.failed.length, held: ctx.log.held.length, dialogs: ctx.log.dialogs.length, popups: ctx.log.popups.length };
+        		var CONTROL = /^(button|link|textbox|checkbox|radio|combobox|switch|tab|slider|searchbox|file|menuitem|option)$/;
+        		var find = () => {
+        			if (/^e[0-9]{1,4}$/.test(wanted)) { return ctx.refs[Number(wanted.substring(1))] || null; }
+        			var low = wanted.toLowerCase();
+        			var nodes = ctx.lastTree || [];
+        			var exact = nodes.find((n: any) => CONTROL.test(n.role) && n.name.toLowerCase() === low) || nodes.find((n: any) => CONTROL.test(n.role) && n.name.toLowerCase().indexOf(low) >= 0)
+        				|| nodes.find((n: any) => n.name.toLowerCase() === low);
+        			return exact ? ctx.refs[Number(exact.ref.substring(1))] : null;
+        		};
+        		try {
+        			if (!ctx.lastTree) { ctx.lastTree = this.previewInspectRead(win, doc, ctx.viewport, ctx.refs).tree; }
+        			if (action === "click" || action === "fill") {
+        				var target: any = find();
+        				if (!target) { out.error = "No control named or numbered " + JSON.stringify(wanted) + " on the page."; return out; }
+        				var link = target.closest ? target.closest("a[href]") : null;
+        				if (link) {
+        					var next = new URL(link.getAttribute("href"), win.location.href);
+        					if (next.origin !== win.location.origin || next.pathname.indexOf(ctx.viewerPath) < 0 || link.target === "_blank") {
+        						out.left = next.href.slice(0, 200);
+        						out.error = "This link leaves the application: not followed.";
+        						return out;
+        					}
+        				}
+        				target.scrollIntoView({ block: "center" });
+        				if (action === "click") {
+        					var inner = (target.shadowRoot && target.shadowRoot.querySelector("button")) || target;
+        					inner.click();
+        				} else {
+        					var input = target.matches("input, textarea") ? target : (target.querySelector("input, textarea") || (target.shadowRoot && target.shadowRoot.querySelector("input, textarea")));
+        					if (!input) { out.error = "Not a text field."; return out; }
+        					input.focus();
+        					var setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value");
+        					if (setter && setter.set) { setter.set.call(input, String(step.value == null ? "" : step.value).slice(0, 500)); } else { input.value = String(step.value || ""); }
+        					input.dispatchEvent(new win.Event("input", { bubbles: true }));
+        					input.dispatchEvent(new win.Event("change", { bubbles: true }));
+        					input.blur();
+        				}
+        			} else if (action === "page") {
+        				var pages = (ctx.api.page && ctx.api.page.pages) || [];
+        				var number = /^[0-9]+$/.test(wanted) ? Number(wanted) - 1 : -1;
+        				var page = pages.find((p: any) => p.index === number || String(p.pageTechName).toLowerCase() === wanted.toLowerCase() || String(p.name).toLowerCase() === wanted.toLowerCase());
+        				if (!page) { out.error = "No page " + JSON.stringify(wanted) + " in the application."; return out; }
+        				await ctx.api.router.navigateAtIndex(page.index, true);
+        				await ctx.ready(10000);
+        			} else if (action !== "wait") {
+        				out.error = "Unknown action " + JSON.stringify(action) + ": fill, click, page or wait.";
+        				return out;
+        			}
+        			await new Promise((resolve) => setTimeout(resolve, Math.min(Math.max(Number(step && step.ms) || 300, 100), 5000)));
+        			await ctx.settled(6000);
+        			win = ctx.win();
+        			doc = ctx.doc();
+        			if (String(win.location.pathname).indexOf(ctx.viewerPath) < 0) {
+        				out.left = String(win.location.pathname).slice(0, 200);
+        				return out;
+        			}
+        			var read = this.previewInspectRead(win, doc, ctx.viewport, ctx.refs);
+        			ctx.lastTree = read.tree;
+        			var after = lines(doc);
+        			out.appeared = after.filter((l: string) => before.indexOf(l) < 0).filter((l: string, i: number, a: string[]) => a.indexOf(l) === i).slice(0, 20);
+        			out.disappeared = before.filter((l: string) => after.indexOf(l) < 0).filter((l: string, i: number, a: string[]) => a.indexOf(l) === i).slice(0, 20);
+        			out.page = this.previewInspectPage(ctx.api);
+        			var overlays = Array.prototype.slice.call(doc.querySelectorAll("ion-alert, ion-modal, ion-popover, ion-action-sheet, ion-toast, [role=dialog], [role=alertdialog]"))
+        				.filter((e: any) => e.getClientRects().length > 0)
+        				.map((e: any) => clean(e.innerText || (e.shadowRoot && e.shadowRoot.textContent)).slice(0, 300)).filter(Boolean);
+        			if (overlays.length) { out.overlays = overlays.slice(0, 3); }
+        			out.tree = read.tree;
+        			out.issues = read.issues;
+        			if (ctx.log.errors.length + ctx.log.console.length > marks.errors) { out.newErrors = ctx.log.errors.length + ctx.log.console.length - marks.errors; }
+        			if (ctx.log.failed.length > marks.failed) { out.newFailedCalls = ctx.log.failed.length - marks.failed; }
+        			if (ctx.log.held.length > marks.held) { out.held = ctx.log.held.slice(marks.held).map((h: any) => h.call); }
+        			if (ctx.log.dialogs.length > marks.dialogs) { out.dialogs = ctx.log.dialogs.slice(marks.dialogs); }
+        			if (ctx.log.popups.length > marks.popups) { out.popups = ctx.log.popups.slice(marks.popups); }
+        			out.ok = true;
+        		} catch (e) {
+        			out.error = String(e && (e as any).message || e).slice(0, 300);
+        		}
+        		return out;
         	}
         	public previewSharedText(card) {
         		var shared = Number(card && card.previewShared) || 0;

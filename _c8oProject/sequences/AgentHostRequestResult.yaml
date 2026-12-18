@@ -1,5 +1,5 @@
 accessibility: Hidden
-comment: 'The answer of the No Code Studio page to a request of the Convertigo MCP (nocode-form-preview-capture): writes the PNG of the preview capture in the attachments of the Tigo conversation and marks the request done, or failed with the reason of the page.'
+comment: 'The answer of the No Code Studio page to a request of the Convertigo MCP (nocode-form-preview-capture): writes the PNG of the preview capture in the attachments of the Tigo conversation and marks the request done, or failed with the reason of the page. For nocode-form-preview-inspect, the Tigo panel sends the JSON report of the inspection.'
 includeResponseElement: false
 responseTimeout: 30
 ↓Run [steps.SimpleStep-1793040000001]: 
@@ -12,6 +12,7 @@ responseTimeout: 30
       status: typeof status === "undefined" ? "" : status,
       image: typeof image === "undefined" ? "" : image,
       reason: typeof reason === "undefined" ? "" : reason,
+      report: typeof report === "undefined" ? "" : report,
       userId: typeof userId === "undefined" ? "" : userId
     });'
 ↓result [steps.JsonToXmlStep-1793040000002]: 
@@ -42,6 +43,9 @@ responseTimeout: 30
 ↓reason [variables.RequestableVariable-1793040000007]: 
   comment: Why the page did not capture, for a failed request (declined, unsupported, unsupported_browser, render_timeout, sharing_off, capture_failed, unknown_page).
   description: Why the page did not capture, for a failed request (declined, unsupported, unsupported_browser, render_timeout, sharing_off, capture_failed, unknown_page).
+↓report [variables.RequestableVariable-1793040000009]: 
+  comment: 'The JSON report of a preview inspection (nocode-form-preview-inspect), 256 KB at most.'
+  description: 'The JSON report of a preview inspection (nocode-form-preview-inspect), 256 KB at most.'
 ↓userId [variables.RequestableVariable-1793040000008]: 
   comment: Ignored on a server, where the request belongs to the authenticated user.
   description: Ignored on a server, where the request belongs to the authenticated user.
