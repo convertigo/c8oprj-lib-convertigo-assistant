@@ -6,7 +6,7 @@ of each companion project.
 | Channel | Assistant | Bridge | MCP |
 | --- | --- | --- | --- |
 | Stable | 1.5.9 | 0.4.31 | 0.2.29 |
-| Preview | 1.6.0-beta.66 | 0.5.0-beta.54 | 0.3.0-beta.89 |
+| Preview | 1.6.0-beta.66 | 0.5.0-beta.54 | 0.3.0-beta.90 |
 
 Tigo 1.5.6 adds the Studio update offer and its channel selector, the No Code
 sandbox, faster No Code starts, preview capture and Baserow row reads (see
