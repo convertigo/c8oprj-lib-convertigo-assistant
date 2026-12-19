@@ -44,6 +44,12 @@ test('the panel takes an inspection with its steps', () => {
   assert.equal(w.request().status, 'taken');
 });
 
+test('the panel takes the elements to read in detail, bounded', () => {
+  const w = store();
+  w.leave({ detail: { targets: ['e1', 'Order', 'e3', 'e4'], parents: 9 } });
+  assert.deepEqual(plain(w.api.take('agent-1', 'testuser@example.com', w.host))[0].detail, { targets: ['e1', 'Order', 'e3'], parents: 5 });
+});
+
 test('the report of the panel marks the inspection done; a report that is no JSON object, or too long, fails it', () => {
   const w = store();
   w.leave({ status: 'taken', takenAt: 1793000000500 });
@@ -128,7 +134,7 @@ test('the panel runs an inspection once and sends its report to AgentHostRequest
   view.forwardAgentHostRequests([inspect('insp-1')], 'agent-1');
   await settle(); await settle();
   assert.equal(runs.length, 1, 'once');
-  assert.deepEqual(runs[0], { requestId: 'insp-1', threadid: 'agent-1', formId: '1797616184534', page: 'Trip', device: 'mobile', steps: [{ action: 'click', target: 'send' }] });
+  assert.deepEqual(runs[0], { requestId: 'insp-1', threadid: 'agent-1', formId: '1797616184534', page: 'Trip', device: 'mobile', steps: [{ action: 'click', target: 'send' }], detail: null });
   assert.deepEqual(calls, [['lib_ConvertigoAssistant.AgentHostRequestResult', { threadid: 'agent-1', requestId: 'insp-1', status: 'done', report: '{"v":1,"ready":true,"text":"ok"}', reason: '', userId: 'testuser@example.com' }]]);
 });
 

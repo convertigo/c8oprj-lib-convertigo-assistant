@@ -15,7 +15,7 @@ try {
   chromium = null;
 }
 
-const METHODS = ['runPreviewInspect', 'previewInspectPage', 'previewInspectRead', 'previewInspectStep'];
+const METHODS = ['runPreviewInspect', 'previewInspectPage', 'previewInspectRead', 'previewInspectDetail', 'previewInspectTracer', 'previewInspectStep'];
 function viewClass() {
   const ast = ts.createSourceFile('page.ts', pageClass(), ts.ScriptTarget.Latest, true);
   const members = ast.statements[0].members.filter((m) => m.name && METHODS.includes(m.name.getText(ast)));
@@ -32,11 +32,13 @@ body { margin: 0; font: 16px sans-serif; } .wide { width: 600px; background: #ee
 <h1>Business trip request</h1>
 <span id="flag"></span>
 <label for="n">Full name</label><input id="n" required>
+<div id="secret" style="display:flex;gap:8px;padding:12px 4px"><label for="pw">Password</label><input id="pw" type="password" name="password"></div>
 <div class="wide">Total of the trip</div>
 <p class="ghost">Add a file</p>
 <img src="/missing.png" alt="logo" width="40" height="40">
 <button id="send">send</button>
 <div id="msg"></div>
+<input id="qty" aria-label="Quantity"> <span id="total"></span> <button id="order">Order</button>
 <div id="scroller" style="position:fixed;left:0;right:0;top:700px;bottom:56px;overflow-y:auto;background:#fff"><div style="height:100px">List</div><button style="width:200px;height:30px">Print</button></div>
 <nav style="position:fixed;left:0;right:0;bottom:0;height:56px;background:#ddd"><button style="width:100%;height:56px">Tab</button></nav>
 <img id="partner" alt="partner" width="40" height="40">
@@ -48,8 +50,42 @@ document.getElementById("partner").src = "http://localhost:" + location.port + "
 fetch("assets/images/svg/lucide/menu.svg").then(function (r) { document.getElementById("flag").setAttribute("data-icon", String(r.status)); });
 var xhr = new XMLHttpRequest(); xhr.open("GET", "assets/images/svg/lucide/chevron-down.svg"); xhr.send();
 document.getElementById("flag").textContent = "panel:" + sessionStorage.getItem("c8oforms.agentMenuOpen");
+// As the viewer of C8Oforms: its answers, its flows run step by step, a formula, a submit that computes then sends
+var answers = { qty: { type: "text", value: "" }, price: { type: "text", value: "12.5" }, total: { type: "text", value: "" } };
+window.ro = {
+  form: { flows: [
+    { id: "f1", name: "Send order", elements: [{ name: "computeTotal", type: "business_logic" }, { name: "sendOrder", type: "submit" }] },
+    { id: "f2", name: "Keep offline", elements: [{ name: "queue", type: "offline" }] }
+  ], formulaire: [{ name: "btn_order", type: "button", flow: "f1", config: { label: "Order" } }] },
+  formsSubmit: answers,
+  actions: {},
+  getRuntimeFieldValue: function (name) { return answers[name] && answers[name].value; },
+  computeVariable: async function (findVars, variables) { Object.keys(findVars).forEach(function (k) { variables[k] = Number(answers.qty.value) * Number(answers.price.value); }); return variables; },
+  executeStep: async function (step, submitActions, executeSubmit) {
+    if (step.type === "business_logic") { var v = {}; await this.computeVariable({ selfVar: "qty * price" }, v, step); this.actions[step.name] = { value: v.selfVar }; }
+    if (step.type === "submit") {
+      submitActions.submit = (submitActions.submit || []).concat([{ name: step.name, actions: { "lib_BaseRow.forms_create": { enabled: true, vars: { amount: answers.total.value, password: "s3cret-pw" } } } }]);
+      if (executeSubmit) { await window.api.c8o.callJsonObject("C8Oforms.APIV2_Execute_Sequences", { doc: JSON.stringify([{ item: { actions: submitActions } }]) }); }
+    }
+    if (step.type === "offline") { await window.api.c8o.callJsonObject("fs://c8oforms_response_fs.post", { answer: answers.total.value }); }
+  },
+  executeFlow: async function (item, executeSubmit) {
+    if (executeSubmit === undefined) { executeSubmit = true; }
+    var flow = this.form.flows.find(function (f) { return f.id === item.flow; });
+    var submitActions = {};
+    try { for (var i = 0; i < flow.elements.length; i++) { await this.executeStep(flow.elements[i], submitActions, executeSubmit); } return submitActions; }
+    catch (e) { console.error("an error occurred while executing flow", String(e && e.message || e)); }
+  }
+};
+document.getElementById("qty").addEventListener("input", function () {
+  answers.qty.value = this.value;
+  answers.total.value = String(Number(this.value) * Number(answers.price.value));
+  document.getElementById("total").textContent = answers.total.value;
+});
+document.getElementById("order").onclick = function () { window.ro.executeFlow({ flow: "f1" }); };
 fetch("/projects/C8Oforms/.json", { method: "POST", body: "__sequence=Load" }).then(function () {
-  window.api = { page: { ready: true, pages: [{ index: 0, pageTechName: "Trip", name: "Trip" }, { index: 1, pageTechName: "Done", name: "Thanks" }] },
+  window.api = { c8o: { callJsonObject: function (requestable, params) { return fetch("/projects/C8Oforms/.json", { method: "POST", body: "__sequence=" + requestable.split(".").pop() }); } },
+    page: { ready: true, pages: [{ index: 0, pageTechName: "Trip", name: "Trip" }, { index: 1, pageTechName: "Done", name: "Thanks" }] },
     router: { currentIndex: 0, navigateAtIndex: function (i) { window.api.router.currentIndex = i; document.querySelector("h1").textContent = i === 1 ? "Thanks" : "Business trip request"; return Promise.resolve(); } } };
 });
 document.getElementById("send").onclick = function () {
@@ -112,8 +148,8 @@ test('the panel inspects a viewer in Chromium: texts, controls, layout, errors, 
     await panelFrame.waitForLoadState();
     await panelFrame.addScriptTag({ content: viewClass() });
     // the code runs in the panel and puts the viewer in No Code Studio's document, as previewInspectHost chooses
-    const inspect = (steps, inPanel) => panelFrame.evaluate(([steps, inPanel]) => new window.InspectView().runPreviewInspect({ requestId: 'insp-1', formId: '1797616184534', page: '', device: 'mobile', steps },
-      inPanel ? { win: window, doc: document } : { win: window.parent, doc: window.parent.document }), [steps, !!inPanel]);
+    const inspect = (steps, inPanel, detail) => panelFrame.evaluate(([steps, inPanel, detail]) => new window.InspectView().runPreviewInspect({ requestId: 'insp-1', formId: '1797616184534', page: '', device: 'mobile', steps, detail },
+      inPanel ? { win: window, doc: document } : { win: window.parent, doc: window.parent.document }), [steps, !!inPanel, detail || null]);
     // a first call reads the page and its refs, a second one plays steps that name them
     const first = await inspect([]);
     assert.equal(first.hookedLate, false, 'a first load is hooked before the code of the viewer');
@@ -157,6 +193,44 @@ test('the panel inspects a viewer in Chromium: texts, controls, layout, errors, 
     assert.ok(!received.some((r) => /__sequence=Save/.test(r)), 'the write never left the browser');
     assert.equal(received.filter((r) => /__sequence=Load/.test(r)).length >= 2, true, 'the call of each load went on');
     assert.equal(await page.evaluate(() => document.querySelectorAll('iframe').length), 1, 'the frame of the viewer is removed, the panel stays');
+    // the detail of elements after the steps: HTML with the secret masked, computed styles, the boxes around
+    const detailed = await inspect([{ action: 'fill', target: 'Password', value: 'hunter2' }], false, { targets: ['Password', sendRef, 'Nope'], parents: 2 });
+    const [secret, button, missing] = detailed.details;
+    assert.equal(secret.tag, 'input');
+    assert.match(secret.html, /type="password"/);
+    assert.match(secret.html, /value="•••"/);
+    assert.ok(!JSON.stringify(detailed).includes('hunter2'), 'a secret value never leaves the browser');
+    assert.equal(secret.masked, 1);
+    assert.equal(secret.styles.display, 'block', 'a flex item is blockified');
+    assert.equal(secret.styles.box.length, 4);
+    assert.equal(secret.parents[0].id, 'secret');
+    assert.equal(secret.parents[0].styles.display, 'flex');
+    assert.equal(secret.parents[0].styles.gap, '8px');
+    assert.equal(secret.parents[0].styles.padding, '12px 4px');
+    assert.equal(secret.parents[1].tag, 'body');
+    assert.equal(button.ref, sendRef);
+    assert.match(button.html, /^<button id="send">send<\/button>$/);
+    assert.ok(button.styles.fontSize, JSON.stringify(button.styles));
+    assert.match(missing.error, /No element "Nope"/);
+    // a dry run: the values a fill computes, the steps of a flow and its formula, the answers computed and never sent
+    const dry = await inspect([{ action: 'fill', target: 'Quantity', value: '3' }, { action: 'click', target: 'Order' }, { action: 'run', target: 'Keep offline' }, { action: 'run', target: 'Nothing' }]);
+    const [qty, order, offline, nothing] = dry.steps;
+    assert.equal(dry.trace, 'flows');
+    assert.deepEqual(qty.values, { qty: '3', total: '37.5' }, JSON.stringify(qty));
+    assert.equal(order.flows[0].flow, 'Send order', JSON.stringify(order));
+    assert.equal(order.flows[0].steps, 2);
+    assert.deepEqual(order.flowSteps.map((x) => x.name + ':' + x.type), ['computeTotal:business_logic', 'sendOrder:submit']);
+    assert.equal(order.flowSteps[0].value, '37.5');
+    assert.equal(order.flowSteps[0].vars.selfVar, '37.5');
+    const vars = order.flows[0].notSent[0].actions['lib_BaseRow.forms_create'].vars;
+    assert.equal(vars.amount, '37.5');
+    assert.equal(vars.password, '•••', 'a secret of a payload is masked');
+    assert.ok(!order.flows[0].failed, JSON.stringify(order.flows[0]));
+    assert.ok(!received.some((r) => /APIV2_Execute_Sequences/.test(r)), 'the answers were never sent');
+    assert.match(offline.held.join(), /fs:\/\/c8oforms_response_fs\.post/);
+    assert.equal(offline.flows[0].failed, true);
+    assert.equal(offline.calls[0].params.answer, '37.5');
+    assert.match(nothing.error, /No button with a flow nor flow named "Nothing"/);
     // No Code Studio out of reach: the viewer goes in the panel's own document, at the address of C8Oforms
     const alone = await inspect([], true);
     assert.equal(alone.ready, true);

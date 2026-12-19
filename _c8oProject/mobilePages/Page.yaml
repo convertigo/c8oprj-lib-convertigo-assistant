@@ -2721,7 +2721,8 @@ scriptContent:
         			formId: this.normalizeAgentHostContextValue(request.formId),
         			page: this.normalizeAgentHostContextValue(request.page),
         			device: request.device === "mobile" ? "mobile" : "desktop",
-        			steps: Array.isArray(request.steps) ? request.steps.slice(0, 10) : []
+        			steps: Array.isArray(request.steps) ? request.steps.slice(0, 10) : [],
+        			detail: request.detail && Array.isArray(request.detail.targets) ? { targets: request.detail.targets.slice(0, 3).map(String), parents: Number(request.detail.parents) || 0 } : null
         		};
         		if (!this.isEmbeddedInC8Oforms() || !/^[A-Za-z0-9_-]{1,64}$/.test(entry.formId)) {
         			this.sendPreviewInspectResult(entry, { status: "failed", reason: "unsupported" });
@@ -2804,7 +2805,7 @@ scriptContent:
         		var ms = () => Date.now() - t0;
         		var sleep = (n: number) => new Promise((resolve) => setTimeout(resolve, n));
         		var viewport = entry.device === "mobile" ? { width: 390, height: 844 } : { width: 1280, height: 800 };
-        		var log: any = { console: [], errors: [], failed: [], held: [], dialogs: [], popups: [] };
+        		var log: any = { console: [], errors: [], failed: [], held: [], dialogs: [], popups: [], trace: [], calls: [], flows: [] };
         		var timings: any = {};
         		var known: any = {};
         		var guard = { on: false };
@@ -2991,15 +2992,24 @@ scriptContent:
         				report.issues = first.issues;
         				report.scrollHeight = first.scrollHeight;
         				// the steps: whatever they trigger is read, never written
+        				var tracer: any = entry.steps.length ? this.previewInspectTracer(win(), api, log, guard) : null;
+        				if (tracer) { report.trace = tracer.available ? "flows" : "values"; }
         				guard.on = true;
         				report.steps = [];
+        				// one context for the whole path: a control named by a step is looked for in what the step before left
+        				var stepContext: any = { win: win, doc: doc, api: api, refs: refs, lastTree: first.tree, log: log, viewport: viewport, ready: ready, settled: settled, viewerPath: viewerPath, tracer: tracer };
         				for (var i = 0; i < entry.steps.length && ms() < 40000; i++) {
-        					var done: any = await this.previewInspectStep(entry.steps[i], { win: win, doc: doc, api: api, refs: refs, lastTree: first.tree, log: log, viewport: viewport, ready: ready, settled: settled, viewerPath: viewerPath });
+        					var done: any = await this.previewInspectStep(entry.steps[i], stepContext);
         					report.steps.push(done);
         					if (done.left) {
         						report.left = done.left;
         						break;
         					}
+        				}
+        				// the detail of the elements asked, as the page is after the steps
+        				var wantedDetail = entry.detail && Array.isArray(entry.detail.targets) ? entry.detail.targets.slice(0, 3) : [];
+        				if (wantedDetail.length && !report.left) {
+        					report.details = wantedDetail.map((wantedRef: any) => this.previewInspectDetail(win(), doc(), refs, stepContext.lastTree, String(wantedRef), Number(entry.detail.parents) || 0));
         				}
         			}
         			timings.total = ms();
@@ -3087,6 +3097,13 @@ scriptContent:
         			if (own) { return own.slice(0, 100); }
         			return clean(e.getAttribute("placeholder") || e.getAttribute("title") || "").slice(0, 100);
         		};
+        		var SECRET = /pass|pwd|secret|token|otp|card|iban|bic|cvv|cvc|ssn|security/i;
+        		var secretField = (e: any) => {
+        			var inner = e.matches && e.matches("input, textarea") ? e : (e.querySelector && e.querySelector("input, textarea")) || (e.shadowRoot && e.shadowRoot.querySelector("input, textarea")) || e;
+        			return [e, inner].some((x: any) => String(x.getAttribute && x.getAttribute("type") || x.type || "").toLowerCase() === "password" ||
+        				/password|one-time-code|^cc-| cc-/.test(String(x.getAttribute && x.getAttribute("autocomplete") || "").toLowerCase()) ||
+        				SECRET.test([x.getAttribute && x.getAttribute("name"), x.id, x.getAttribute && x.getAttribute("aria-label"), x.getAttribute && x.getAttribute("placeholder")].join(" ")));
+        		};
         		var box = (r: any) => [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];
         		var tree: any[] = [], controls: any[] = [];
         		var CONTROL = /^(button|link|textbox|checkbox|radio|combobox|switch|tab|slider|searchbox|file|menuitem|option)$/;
@@ -3101,7 +3118,8 @@ scriptContent:
         			if (at < 0) { refs.push(e); at = refs.length - 1; }
         			var node: any = { ref: "e" + at, role: role, name: nameOf(e) };
         			if (role === "heading") { node.level = Number(String(e.tagName).substring(1)) || undefined; }
-        			if (CONTROL.test(role) && role !== "button" && typeof e.value === "string" && e.value.length) { node.value = clean(e.value).slice(0, 80); }
+        			// the value of a secret field (a password, a code, a card) never leaves the browser
+        			if (CONTROL.test(role) && role !== "button" && typeof e.value === "string" && e.value.length) { node.value = secretField(e) ? "•••" : clean(e.value).slice(0, 80); }
         			if (e.disabled === true || e.getAttribute("aria-disabled") === "true") { node.disabled = true; }
         			if (e.checked === true || e.getAttribute("aria-checked") === "true" || e.getAttribute("aria-selected") === "true") { node.checked = true; }
         			if (e.required === true || e.getAttribute("aria-required") === "true") { node.required = true; }
@@ -3208,6 +3226,245 @@ scriptContent:
         		return { text: clean(doc.body.innerText).slice(0, 4000), tree: tree, issues: issues, scrollHeight: scrollHeight };
         	}
         
+        	public previewInspectDetail(win, doc, refs, tree, wanted, parents) {
+        		// One element of the page in detail: its HTML (the values of secret fields masked) and the computed styles that
+        		// decide its place and look, then the same styles for the boxes around it. Read only.
+        		var clean = (value: any) => String(value == null ? "" : value).replace(/\s+/g, " ").trim();
+        		var hostOf = (e: any) => { var r = e.getRootNode && e.getRootNode(); return r && r.host ? r.host : null; };
+        		var up = (e: any) => e.assignedSlot || e.parentElement || hostOf(e);
+        		var target: any = null;
+        		var name = clean(wanted);
+        		if (/^e[0-9]{1,4}$/.test(name)) {
+        			target = refs[Number(name.substring(1))] || null;
+        		} else {
+        			var low = name.toLowerCase();
+        			var nodes = tree || [];
+        			var hit = nodes.find((n: any) => n.name.toLowerCase() === low) || nodes.find((n: any) => n.name.toLowerCase().indexOf(low) >= 0);
+        			target = hit ? refs[Number(hit.ref.substring(1))] : null;
+        		}
+        		if (!target || !target.isConnected) {
+        			return { target: name, error: "No element " + JSON.stringify(name) + " on the page: give a ref of the controls of this call (e12) or a name they show." };
+        		}
+        		var SECRET = /pass|pwd|secret|token|otp|card|iban|bic|cvv|cvc|ssn|security/i;
+        		var secret = (e: any) => {
+        			var type = String(e.getAttribute && e.getAttribute("type") || e.type || "").toLowerCase();
+        			var auto = String(e.getAttribute && e.getAttribute("autocomplete") || "").toLowerCase();
+        			var label = [e.getAttribute && e.getAttribute("name"), e.id, e.getAttribute && e.getAttribute("aria-label"), e.getAttribute && e.getAttribute("placeholder")].join(" ");
+        			return type === "password" || /password|one-time-code|^cc-| cc-/.test(auto) || SECRET.test(label);
+        		};
+        		var originals = [target].concat(Array.prototype.slice.call(target.querySelectorAll("input, textarea, select, ion-input, ion-textarea")));
+        		var copy = target.cloneNode(true);
+        		var copies = [copy].concat(Array.prototype.slice.call(copy.querySelectorAll("input, textarea, select, ion-input, ion-textarea")));
+        		var masked = 0;
+        		copies.forEach((c: any, i: number) => {
+        			var o = originals[i];
+        			if (!o || !/^(INPUT|TEXTAREA|SELECT|ION-INPUT|ION-TEXTAREA)$/.test(o.tagName)) { return; }
+        			var hidden = secret(o) || (o.tagName.indexOf("ION-") === 0 && o.querySelector && Array.prototype.some.call(o.querySelectorAll("input, textarea"), secret)) ||
+        				(o.shadowRoot && Array.prototype.some.call(o.shadowRoot.querySelectorAll("input, textarea"), secret));
+        			var value = typeof o.value === "string" ? o.value : (o.value == null ? "" : String(o.value));
+        			if (hidden) { masked++; }
+        			if (o.tagName === "TEXTAREA") { c.textContent = hidden ? "•••" : value.slice(0, 120); }
+        			if (value.length || c.hasAttribute("value")) { c.setAttribute("value", hidden ? "•••" : value.slice(0, 120)); }
+        		});
+        		var strip = (root: any) => {
+        			Array.prototype.slice.call(root.querySelectorAll("script, style, link, noscript")).forEach((x: any) => x.remove());
+        			Array.prototype.slice.call(root.querySelectorAll("svg")).forEach((x: any) => { x.innerHTML = ""; });
+        			var all = [root].concat(Array.prototype.slice.call(root.querySelectorAll("*")));
+        			all.forEach((x: any) => {
+        				Array.prototype.slice.call(x.attributes || []).forEach((a: any) => { if (/^(_ng|ng-reflect-|ng-version)/.test(a.name)) { x.removeAttribute(a.name); } });
+        			});
+        			var walker = doc.createTreeWalker(root, 128);
+        			var comments: any[] = [], c: any;
+        			while ((c = walker.nextNode())) { comments.push(c); }
+        			comments.forEach((x: any) => x.remove());
+        			return root;
+        		};
+        		var cap = (html: string, limit: number) => (html.length > limit ? html.slice(0, limit) + "…(" + (html.length - limit) + " more characters)" : html);
+        		var out: any = { target: name, ref: refs.indexOf(target) >= 0 ? "e" + refs.indexOf(target) : undefined, tag: String(target.tagName).toLowerCase() };
+        		out.html = cap(String(strip(copy).outerHTML).replace(/\s{2,}/g, " "), 8192);
+        		if (target.shadowRoot) {
+        			var shade = doc.createElement("div");
+        			shade.innerHTML = target.shadowRoot.innerHTML;
+        			// a secret field drawn inside the component keeps its value out of the copy
+        			Array.prototype.slice.call(shade.querySelectorAll("input, textarea")).forEach((x: any) => { if (x.hasAttribute("value")) { x.setAttribute("value", "•••"); } });
+        			out.shadowHtml = cap(String(strip(shade).innerHTML).replace(/\s{2,}/g, " "), 2000);
+        		}
+        		if (masked) { out.masked = masked; }
+        		var SKIP = /^(none|normal|auto|0px|visible|static|rgba\(0, 0, 0, 0\)|start|stretch|nowrap|0|1|baseline|content-box|row|ease|0s)$/;
+        		var KEEP: any = { display: true, visibility: true, position: true, overflowX: true, overflowY: true, color: true, fontSize: true };
+        		var stylesOf = (e: any, full: boolean) => {
+        			var st = win.getComputedStyle(e);
+        			var r = e.getBoundingClientRect();
+        			var styles: any = { box: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] };
+        			var names = ["display", "position", "top", "right", "bottom", "left", "zIndex", "boxSizing", "width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight",
+        				"margin", "padding", "border", "borderWidth", "borderStyle", "borderColor", "borderRadius", "overflowX", "overflowY", "visibility", "opacity", "transform",
+        				"flexDirection", "flexWrap", "justifyContent", "alignItems", "alignSelf", "gap", "flex", "gridTemplateColumns", "gridColumn", "order"];
+        			if (full) { names = names.concat(["fontFamily", "fontSize", "fontWeight", "lineHeight", "textAlign", "textOverflow", "whiteSpace", "color", "backgroundColor", "backgroundImage", "boxShadow"]); }
+        			names.forEach((k: string) => {
+        				var css = k.replace(/[A-Z]/g, (m: string) => "-" + m.toLowerCase());
+        				var v = clean(st.getPropertyValue(css));
+        				if (!v.length || (!KEEP[k] && SKIP.test(v))) { return; }
+        				if (/^(top|right|bottom|left|zIndex)$/.test(k) && st.position === "static") { return; }
+        				if (/^(flexDirection|flexWrap|justifyContent|alignItems|gap)$/.test(k) && !/flex|grid/.test(st.display)) { return; }
+        				if (k === "fontFamily") { v = v.split(",")[0].replace(/["]/g, ""); }
+        				styles[k] = v.slice(0, 120);
+        			});
+        			// a border said whole when its sides agree
+        			if (styles.border) { delete styles.borderWidth; delete styles.borderStyle; delete styles.borderColor; }
+        			else if (styles.borderStyle === undefined) { delete styles.borderWidth; delete styles.borderColor; }
+        			// the custom properties an Ionic component draws itself with
+        			if (/^ION-/.test(e.tagName)) {
+        				["--background", "--color", "--border-radius", "--padding-start", "--padding-end", "--padding-top", "--padding-bottom", "--min-height", "--width"].forEach((v: string) => {
+        					var value = clean(st.getPropertyValue(v));
+        					if (value.length) { styles[v] = value.slice(0, 80); }
+        				});
+        			}
+        			return styles;
+        		};
+        		out.styles = stylesOf(target, true);
+        		var chain: any[] = [];
+        		for (var x = up(target); x && x !== doc.documentElement && chain.length < Math.min(Math.max(Number(parents) || 0, 0), 5); x = up(x)) {
+        			var item: any = { tag: String(x.tagName).toLowerCase() };
+        			if (x.id) { item.id = String(x.id).slice(0, 60); }
+        			var cls = clean(typeof x.className === "string" ? x.className : "").split(" ").filter((c: string) => c && !/^(ng-|ion-page|hydrated|md$|ios$)/.test(c)).join(" ");
+        			if (cls.length) { item["class"] = cls.slice(0, 100); }
+        			item.styles = stylesOf(x, false);
+        			chain.push(item);
+        		}
+        		if (chain.length) { out.parents = chain; }
+        		return out;
+        	}
+        
+        	public previewInspectTracer(w, api, log, guard) {
+        		// What a step makes the application compute and send, read in the viewer itself: the values of its fields after
+        		// the step, each step of a flow and the values its formulas give, and the calls it asks for. A flow runs as a dry
+        		// run: the step that sends the answers computes them and sends nothing (C8Oforms executeFlow without submit). A
+        		// write of the offline storage, which no request of the page carries, is refused. Never anything else.
+        		var SECRET = /pass|pwd|secret|token|otp|card|iban|bic|cvv|cvc|ssn|security/i;
+        		var secrets = () => Array.prototype.slice.call(w.document.querySelectorAll("input[type=password]")).map((x: any) => String(x.value || "")).filter((v: string) => v.length >= 3);
+        		var said = (value: any, key: any) => {
+        			if (SECRET.test(String(key || ""))) { return "•••"; }
+        			var text: string;
+        			try { text = typeof value === "string" ? value : JSON.stringify(value); } catch (e) { text = String(value); }
+        			text = String(text == null ? "" : text);
+        			if (secrets().some((v: string) => text.indexOf(v) >= 0)) { return "•••"; }
+        			return text.length > 100 ? text.slice(0, 100) + "…" : text;
+        		};
+        		// a value as its shape: keys, short texts, the first item of a list with its length (a payload, the answers)
+        		var budget = { left: 4000 };
+        		var shape = (value: any, key: any, depth: number): any => {
+        			if (budget.left <= 0) { return "…"; }
+        			if (SECRET.test(String(key || ""))) { return "•••"; }
+        			if (typeof value === "string" && /^\s*[\[{]/.test(value) && value.length < 200000) { try { return shape(JSON.parse(value), key, depth); } catch (e) {} }
+        			if (value == null || typeof value !== "object") { var t = said(value, key); budget.left -= t.length; return typeof value === "number" || typeof value === "boolean" ? value : t; }
+        			if (depth >= 5) { return Array.isArray(value) ? "[" + value.length + " items]" : "{…}"; }
+        			if (Array.isArray(value)) { return value.length ? [shape(value[0], key, depth + 1)].concat(value.length > 1 ? ["… " + value.length + " items"] : []) : []; }
+        			if (typeof w.File === "function" && value instanceof w.File) { return "file " + String(value.name || "").slice(0, 60) + " (" + value.size + " bytes)"; }
+        			var out: any = {};
+        			Object.keys(value).slice(0, 25).forEach((k: string) => { budget.left -= k.length; out[k] = shape(value[k], k, depth + 1); });
+        			if (Object.keys(value).length > 25) { out["…"] = Object.keys(value).length - 25 + " more keys"; }
+        			return out;
+        		};
+        		var ro = w.ro;
+        		var fieldsOf = () => {
+        			var out: any = {};
+        			try {
+        				var answers = (ro && ro.formsSubmit) || (api.page && api.page.formsSubmit) || {};
+        				var read = (name: string, entry: any) => {
+        					var value = ro && typeof ro.getRuntimeFieldValue === "function" ? ro.getRuntimeFieldValue(name) : (entry && entry.value);
+        					out[name] = said(value, name);
+        				};
+        				Object.keys(answers).slice(0, 200).forEach((name: string) => {
+        					var entry = answers[name];
+        					if (entry && entry.type === "ion-card" && entry.children) { Object.keys(entry.children).slice(0, 50).forEach((child: string) => read(child, entry.children[child])); }
+        					else { read(name, entry); }
+        				});
+        			} catch (e) {}
+        			return out;
+        		};
+        		var tracer: any = { available: false, shape: (v: any, k: any) => { budget.left = 4000; return shape(v, k, 0); }, fields: fieldsOf };
+        		// the calls the application asks the server for, by their requestable: the payload of a write, the read let through
+        		var c8o = api && api.c8o;
+        		var WRITE_FS = /^fs:\/\/[^.]+\.(post|put|delete|purge|bulk|replicate_push|sync|reset|create|destroy|put_attachment|delete_attachment)$/;
+        		["callJsonObject", "callJson"].forEach((method: string) => {
+        			if (!c8o || typeof c8o[method] !== "function") { return; }
+        			var original = c8o[method];
+        			c8o[method] = function (requestable: any) {
+        				if (guard.on) {
+        					var name = String(requestable || "");
+        					var params = method === "callJsonObject" ? arguments[1] : (() => { var o: any = {}; for (var i = 1; i + 1 < arguments.length; i += 2) { o[String(arguments[i])] = arguments[i + 1]; } return o; })();
+        					var call: any = { requestable: name.slice(0, 120) };
+        					try { budget.left = 3000; call.params = shape(params, "", 0); } catch (e) {}
+        					if (WRITE_FS.test(name)) {
+        						call.held = true;
+        						log.calls.push(call);
+        						log.held.push({ call: name.slice(0, 200), at: 0 });
+        						throw new Error("Not sent: Tigo inspects the preview read-only");
+        					}
+        					log.calls.push(call);
+        				}
+        				return original.apply(this, arguments);
+        			};
+        		});
+        		if (!ro || typeof ro.executeStep !== "function" || typeof ro.executeFlow !== "function") { return tracer; }
+        		tracer.available = true;
+        		var running: any[] = [];
+        		var executeFlow = ro.executeFlow;
+        		ro.executeFlow = async function (item: any, executeSubmit: any, parentToken: any) {
+        			if (!guard.on) { return executeFlow.apply(this, arguments); }
+        			var flowId = item && item.flow;
+        			var flow = ((ro.form && ro.form.flows) || []).find((f: any) => f && f.id === flowId) || {};
+        			var entry: any = { flow: String(flow.name || flowId || "").slice(0, 80), steps: 0 };
+        			log.flows.push(entry);
+        			var errors = log.errors.length + log.console.length;
+        			// the answers are computed and never sent
+        			var done = await executeFlow.call(this, item, false, parentToken);
+        			if (done && Array.isArray(done.submit) && done.submit.length) {
+        				budget.left = 4000;
+        				entry.notSent = done.submit.slice(0, 3).map((s: any) => ({ step: String(s && s.name || "").slice(0, 80), actions: shape(s && s.actions, "", 0) }));
+        			}
+        			if (done === undefined || log.errors.length + log.console.length > errors) { entry.failed = true; }
+        			return done;
+        		};
+        		var executeStep = ro.executeStep;
+        		ro.executeStep = async function (step: any) {
+        			if (!guard.on || !step || log.trace.length >= 60) { return executeStep.apply(this, arguments); }
+        			var item: any = { name: String(step.name || "").slice(0, 80), type: String(step.type || "") };
+        			if (log.flows.length) { log.flows[log.flows.length - 1].steps++; item.flow = log.flows[log.flows.length - 1].flow; }
+        			log.trace.push(item);
+        			running.push(item);
+        			var errors = log.errors.length + log.console.length;
+        			try {
+        				var result = await executeStep.apply(this, arguments);
+        				var action = ro.actions && ro.actions[step.name];
+        				if (action && action.value !== undefined && action.value !== "") { item.value = said(action.value, step.name); }
+        				return result;
+        			} catch (e) {
+        				item.error = String(e && (e as any).message || e).slice(0, 200);
+        				throw e;
+        			} finally {
+        				running.pop();
+        				if (log.errors.length + log.console.length > errors && !item.error) {
+        					var last = log.console.slice(-1)[0] || log.errors.slice(-1)[0];
+        					if (last) { item.error = String(last.text || last.message || "").slice(0, 200); }
+        				}
+        			}
+        		};
+        		if (typeof ro.computeVariable === "function") {
+        			var computeVariable = ro.computeVariable;
+        			ro.computeVariable = async function (findVars: any, variables: any) {
+        				var result = await computeVariable.apply(this, arguments);
+        				var step = running[running.length - 1];
+        				if (guard.on && step && findVars && variables && typeof findVars === "object") {
+        					step.vars = step.vars || {};
+        					Object.keys(findVars).slice(0, 12).forEach((k: string) => { if (Object.keys(step.vars).length < 12) { step.vars[k] = variables[k] === undefined ? "(failed)" : said(variables[k], k); } });
+        				}
+        				return result;
+        			};
+        		}
+        		return tracer;
+        	}
+        
         	public async previewInspectStep(step, ctx) {
         		// One step of a short path: fill a field, click a control (an option of an open list too), go to a page, or wait.
         		// The target is a ref of the last read of this call (e12) or the accessible name of a control. A step that would leave
@@ -3220,7 +3477,8 @@ scriptContent:
         		var doc = ctx.doc(), win = ctx.win();
         		var lines = (d: any) => String(d.body.innerText || "").split(/\n+/).map(clean).filter(Boolean);
         		var before = lines(doc);
-        		var marks = { errors: ctx.log.errors.length + ctx.log.console.length, failed: ctx.log.failed.length, held: ctx.log.held.length, dialogs: ctx.log.dialogs.length, popups: ctx.log.popups.length };
+        		var marks = { errors: ctx.log.errors.length + ctx.log.console.length, failed: ctx.log.failed.length, held: ctx.log.held.length, dialogs: ctx.log.dialogs.length, popups: ctx.log.popups.length, trace: ctx.log.trace.length, calls: ctx.log.calls.length, flows: ctx.log.flows.length };
+        		var fieldsBefore = ctx.tracer ? ctx.tracer.fields() : null;
         		var CONTROL = /^(button|link|textbox|checkbox|radio|combobox|switch|tab|slider|searchbox|file|menuitem|option)$/;
         		var find = () => {
         			if (/^e[0-9]{1,4}$/.test(wanted)) { return ctx.refs[Number(wanted.substring(1))] || null; }
@@ -3265,8 +3523,23 @@ scriptContent:
         				if (!page) { out.error = "No page " + JSON.stringify(wanted) + " in the application."; return out; }
         				await ctx.api.router.navigateAtIndex(page.index, true);
         				await ctx.ready(10000);
+        			} else if (action === "run") {
+        				// the flow of a button, or a flow by its name, run as a dry run (its page checks are not)
+        				var ro = win.ro;
+        				if (!ctx.tracer || !ctx.tracer.available || !ro) { out.error = "This viewer cannot run a flow on its own: click its button instead."; return out; }
+        				var low = wanted.toLowerCase();
+        				var flows = (ro.form && ro.form.flows) || [];
+        				var label = (it: any) => clean(String((it.config && (it.config.label || it.config.html)) || it.label || "").replace(/<[^>]*>/g, " ")).toLowerCase();
+        				var items: any[] = [];
+        				var walk = (list: any) => { (Array.isArray(list) ? list : []).forEach((it: any) => { if (it && typeof it === "object") { items.push(it); walk(it.children); walk(it.items); } }); };
+        				walk(ro.form && ro.form.formulaire);
+        				var named = /^e[0-9]{1,4}$/.test(wanted) && ctx.refs[Number(wanted.substring(1))] ? clean(ctx.refs[Number(wanted.substring(1))].innerText).toLowerCase() : low;
+        				var button = items.find((it: any) => it.flow && (String(it.name || "").toLowerCase() === named || label(it) === named));
+        				var flow = button ? null : flows.find((f: any) => f && (String(f.name || "").toLowerCase() === low || String(f.id) === wanted));
+        				if (!button && !flow) { out.error = "No button with a flow nor flow named " + JSON.stringify(wanted) + " in the application."; return out; }
+        				await ro.executeFlow(button || { flow: flow.id });
         			} else if (action !== "wait") {
-        				out.error = "Unknown action " + JSON.stringify(action) + ": fill, click, page or wait.";
+        				out.error = "Unknown action " + JSON.stringify(action) + ": fill, click, run, page or wait.";
         				return out;
         			}
         			await new Promise((resolve) => setTimeout(resolve, Math.min(Math.max(Number(step && step.ms) || 300, 100), 5000)));
@@ -3294,6 +3567,15 @@ scriptContent:
         			if (ctx.log.held.length > marks.held) { out.held = ctx.log.held.slice(marks.held).map((h: any) => h.call); }
         			if (ctx.log.dialogs.length > marks.dialogs) { out.dialogs = ctx.log.dialogs.slice(marks.dialogs); }
         			if (ctx.log.popups.length > marks.popups) { out.popups = ctx.log.popups.slice(marks.popups); }
+        			// what the step made the application compute and ask for
+        			if (fieldsBefore) {
+        				var fieldsAfter = ctx.tracer.fields(), changed: any = {}, n = 0;
+        				Object.keys(fieldsAfter).forEach((k: string) => { if (fieldsAfter[k] !== fieldsBefore[k] && n < 30) { changed[k] = fieldsAfter[k]; n++; } });
+        				if (n) { out.values = changed; }
+        			}
+        			if (ctx.log.flows.length > marks.flows) { out.flows = ctx.log.flows.slice(marks.flows, marks.flows + 5); }
+        			if (ctx.log.trace.length > marks.trace) { out.flowSteps = ctx.log.trace.slice(marks.trace, marks.trace + 30); }
+        			if (ctx.log.calls.length > marks.calls) { out.calls = ctx.log.calls.slice(marks.calls, marks.calls + 10); }
         			out.ok = true;
         		} catch (e) {
         			out.error = String(e && (e as any).message || e).slice(0, 300);

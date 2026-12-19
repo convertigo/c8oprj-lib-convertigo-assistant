@@ -100,6 +100,10 @@ C8O.assistantHostRequests = C8O.assistantHostRequests || {};
         var item = { requestId: next.id, kind: next.kind, formId: next.formId, formName: next.formName, page: next.page, device: next.device };
         if (next.kind === "preview-inspect") {
           item.steps = Array.isArray(next.steps) ? next.steps : [];
+          // the elements to read in detail after the steps (refs or names, 3 at most) and how many boxes around them
+          if (next.detail && Array.isArray(next.detail.targets) && next.detail.targets.length) {
+            item.detail = { targets: next.detail.targets.slice(0, 3).map(String), parents: Math.min(Math.max(Number(next.detail.parents) || 0, 0), 5) };
+          }
         }
         taken.push(item);
       }
