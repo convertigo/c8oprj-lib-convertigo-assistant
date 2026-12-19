@@ -87,6 +87,7 @@ fetch("/projects/C8Oforms/.json", { method: "POST", body: "__sequence=Load" }).t
   window.api = { c8o: { callJsonObject: function (requestable, params) { return fetch("/projects/C8Oforms/.json", { method: "POST", body: "__sequence=" + requestable.split(".").pop() }); } },
     page: { ready: true, pages: [{ index: 0, pageTechName: "Trip", name: "Trip" }, { index: 1, pageTechName: "Done", name: "Thanks" }] },
     router: { currentIndex: 0, navigateAtIndex: function (i) { window.api.router.currentIndex = i; document.querySelector("h1").textContent = i === 1 ? "Thanks" : "Business trip request"; return Promise.resolve(); } } };
+  if (window.installDebug) { window.installDebug(); }
 });
 document.getElementById("send").onclick = function () {
   var name = document.getElementById("n").value;
@@ -96,9 +97,69 @@ document.getElementById("send").onclick = function () {
 };
 document.getElementById("n").addEventListener("input", function () { document.getElementById("msg").textContent = ""; });
 `;
+// C8Oforms 2.4.1 (#2219), as the viewer of a draft's preview has it: api.debug tells each step, each value computed, each
+// flow error, and dry-runs the steps that send or leave the page; window.ro stays.
+const DEBUG = `
+(function () {
+  var ro = window.ro, local = { tracer: null, dry: false }, stack = [];
+  var emit = function (e) { if (typeof local.tracer === "function") { try { local.tracer(e); } catch (x) {} } };
+  var top = function () { return stack.length ? stack[stack.length - 1] : null; };
+  ro.form.flows[0].elements[0].id = "s11"; ro.form.flows[0].elements[1].id = "s12"; ro.form.flows[1].elements[0].id = "s21";
+  ro.form.flows.push({ id: "f3", name: "Next page", elements: [{ id: "s31", name: "goNext", type: "push_page" }] });
+  var compute = ro.computeVariable, step0 = ro.executeStep;
+  ro.computeVariable = async function (findVars, variables, item) {
+    var r = await compute.apply(this, arguments);
+    Object.keys(findVars).forEach(function (k) { emit({ phase: "expr", flowId: top(), item: item && item.id || null, name: item && item.name || null, key: k, value: variables[k] }); });
+    return r;
+  };
+  ro.executeStep = async function (step, submitActions, executeSubmit) {
+    var t = { flowId: top(), stepId: step.id, name: step.name, type: step.type }, error = null;
+    emit(Object.assign({ phase: "start" }, t));
+    var skipped = local.dry && ["submit", "push_page", "push_app", "reload_app", "export_page"].indexOf(step.type) >= 0;
+    try {
+      if (skipped) {
+        emit(Object.assign({ phase: "skipped" }, t));
+        if (step.type === "submit") {
+          var vars = { amount: answers.total.value, password: "s3cret-pw" };
+          Object.keys(vars).forEach(function (k) { emit({ phase: "expr", flowId: top(), item: step.id, name: step.name, key: k, value: vars[k] }); });
+          submitActions.submit = (submitActions.submit || []).concat([{ name: step.name, actions: { "lib_BaseRow.forms_create": { enabled: true, vars: vars } } }]);
+        }
+      } else if (step.type === "push_page") { await window.api.router.navigateAtIndex(1); }
+      else { await step0.apply(this, arguments); }
+    } catch (e) { error = String(e && e.message || e); throw e; }
+    finally { emit(Object.assign({ phase: "end", value: this.actions[step.name] ? this.actions[step.name].value : undefined, error: error }, t)); }
+  };
+  ro.executeFlow = async function (item, executeSubmit) {
+    if (executeSubmit === undefined) { executeSubmit = true; }
+    var flow = this.form.flows.find(function (f) { return f.id === item.flow; });
+    var submitActions = {};
+    stack.push(item.flow);
+    try { for (var i = 0; i < flow.elements.length; i++) { await this.executeStep(flow.elements[i], submitActions, executeSubmit); } return submitActions; }
+    catch (e) { emit({ phase: "flowError", flowId: item.flow, error: String(e && e.message || e) }); console.error("an error occurred while executing flow", String(e && e.message || e)); }
+    finally { stack.pop(); }
+  };
+  // a formula of the page computed on a fill, outside any flow
+  document.getElementById("qty").addEventListener("input", function () {
+    if (isNaN(Number(this.value))) { emit({ phase: "expr", flowId: null, item: "i_total", name: "total", key: "selfVar", error: "TypeError: not a number" }); }
+  });
+  window.installDebug = function () {
+    Object.defineProperty(window.api, "debug", { configurable: true, enumerable: false, writable: false, value: Object.freeze({
+      trace: function (fn) { local.tracer = typeof fn === "function" ? fn : null; },
+      dryRun: function (on) { local.dry = !!on; return local.dry; },
+      runFlow: async function (idOrName) {
+        var f = ro.form.flows.find(function (x) { return String(x.id) === String(idOrName); }) || ro.form.flows.find(function (x) { return x.name === idOrName; });
+        if (!f) { throw new Error("api.debug.runFlow: no flow " + JSON.stringify(String(idOrName))); }
+        var r = await ro.executeFlow({ flow: f.id }, false);
+        return { flowId: f.id, ok: r !== undefined, submitActions: JSON.parse(JSON.stringify(r || {})) };
+      }
+    }) });
+  };
+})();
+`;
 
 function serve() {
   const received = [];
+  const state = { debug: false };
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (chunk) => { body += chunk; });
@@ -107,7 +168,7 @@ function serve() {
       if (req.url.startsWith('/projects/C8Oforms/DisplayObjects/mobile/assets/')) {
         res.writeHead(200, { 'content-type': 'image/svg+xml' }).end('<svg xmlns="http://www.w3.org/2000/svg"/>');
       } else if (req.url.endsWith('/app.js')) {
-        res.writeHead(200, { 'content-type': 'text/javascript' }).end(APP);
+        res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end(state.debug ? APP + DEBUG : APP);
       } else if (req.url.startsWith('/projects/C8Oforms/DisplayObjects/mobile/viewer/1797616184534/')) {
         res.writeHead(200, { 'content-type': 'text/html' }).end(VIEWER);
       } else if (req.url === '/projects/C8Oforms/DisplayObjects/mobile/index.html') {
@@ -123,7 +184,7 @@ function serve() {
       }
     });
   });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, received, port: server.address().port })));
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, received, state, port: server.address().port })));
 }
 
 test('the panel inspects a viewer in Chromium: texts, controls, layout, errors, steps, and the write held', { skip: !chromium && 'Playwright is not installed' }, async (t) => {
@@ -139,7 +200,7 @@ test('the panel inspects a viewer in Chromium: texts, controls, layout, errors, 
       return;
     }
   }
-  const { server, received, port } = await serve();
+  const { server, received, state, port } = await serve();
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     await page.goto('http://127.0.0.1:' + port + '/projects/C8Oforms/DisplayObjects/mobile/index.html');
@@ -231,6 +292,35 @@ test('the panel inspects a viewer in Chromium: texts, controls, layout, errors, 
     assert.equal(offline.flows[0].failed, true);
     assert.equal(offline.calls[0].params.answer, '37.5');
     assert.match(nothing.error, /No button with a flow nor flow named "Nothing"/);
+    assert.ok(!order.flowSteps.some((x) => x.skipped), 'window.ro skips no step');
+    // with api.debug (C8Oforms 2.4.1): the same reads from its events, its dry run, runFlow, a formula failing on a fill
+    state.debug = true;
+    const viaDebug = await inspect([{ action: 'fill', target: 'Quantity', value: '4' }, { action: 'click', target: 'Order' }, { action: 'run', target: 'Send order' },
+      { action: 'run', target: 'Next page' }, { action: 'run', target: 'Keep offline' }, { action: 'run', target: 'Nothing' }, { action: 'fill', target: 'Quantity', value: 'abc' }]);
+    state.debug = false;
+    const [q4, clicked, sendRun, next, kept, none, bad] = viaDebug.steps;
+    assert.equal(viaDebug.trace, 'flows');
+    assert.deepEqual(q4.values, { qty: '4', total: '50' }, JSON.stringify(q4));
+    assert.equal(clicked.flows[0].flow, 'Send order', JSON.stringify(clicked));
+    assert.equal(clicked.flows[0].steps, 2);
+    assert.deepEqual(clicked.flowSteps.map((x) => x.name + ':' + x.type), ['computeTotal:business_logic', 'sendOrder:submit']);
+    assert.equal(clicked.flowSteps[0].value, '50');
+    assert.equal(clicked.flowSteps[0].vars.selfVar, '50');
+    assert.equal(clicked.flowSteps[1].skipped, 'dry run', 'the events of api.debug, not window.ro');
+    assert.equal(clicked.flows[0].notSent[0].step, 'sendOrder');
+    assert.equal(clicked.flows[0].notSent[0].vars.amount, '50');
+    assert.equal(clicked.flows[0].notSent[0].vars.password, '•••', 'a secret of what a submit computes is masked');
+    assert.equal(sendRun.flows[0].notSent[0].actions['lib_BaseRow.forms_create'].vars.amount, '50', 'runFlow answers what it would have sent');
+    assert.equal(sendRun.flows[0].notSent[0].actions['lib_BaseRow.forms_create'].vars.password, '•••');
+    assert.equal(next.flowSteps[0].skipped, 'dry run');
+    assert.equal(next.page.pageTechName, 'Trip', 'a step that leaves the page is skipped');
+    assert.match(kept.held.join(), /fs:\/\/c8oforms_response_fs\.post/);
+    assert.equal(kept.flows[0].failed, true);
+    assert.match(kept.flows[0].error, /Not sent: Tigo inspects the preview read-only/);
+    assert.match(none.error, /No button with a flow nor flow named "Nothing"/);
+    assert.deepEqual(bad.flowSteps, [{ name: 'total', type: 'formula', key: 'selfVar', error: 'TypeError: not a number' }]);
+    assert.ok(!JSON.stringify(viaDebug).includes('s3cret-pw'), 'a secret never leaves the browser');
+    assert.ok(!received.some((r) => /APIV2_Execute_Sequences/.test(r)), 'the answers were never sent with api.debug either');
     // No Code Studio out of reach: the viewer goes in the panel's own document, at the address of C8Oforms
     const alone = await inspect([], true);
     assert.equal(alone.ready, true);

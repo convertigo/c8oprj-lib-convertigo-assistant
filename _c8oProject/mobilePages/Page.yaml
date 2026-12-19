@@ -3011,6 +3011,7 @@ scriptContent:
         				if (wantedDetail.length && !report.left) {
         					report.details = wantedDetail.map((wantedRef: any) => this.previewInspectDetail(win(), doc(), refs, stepContext.lastTree, String(wantedRef), Number(entry.detail.parents) || 0));
         				}
+        				if (tracer && tracer.stop) { tracer.stop(); }
         			}
         			timings.total = ms();
         			report.console = log.console.slice(0, 40);
@@ -3382,7 +3383,7 @@ scriptContent:
         			} catch (e) {}
         			return out;
         		};
-        		var tracer: any = { available: false, shape: (v: any, k: any) => { budget.left = 4000; return shape(v, k, 0); }, fields: fieldsOf };
+        		var tracer: any = { available: false, via: "", shape: (v: any, k: any) => { budget.left = 4000; return shape(v, k, 0); }, fields: fieldsOf };
         		// the calls the application asks the server for, by their requestable: the payload of a write, the read let through
         		var c8o = api && api.c8o;
         		var WRITE_FS = /^fs:\/\/[^.]+\.(post|put|delete|purge|bulk|replicate_push|sync|reset|create|destroy|put_attachment|delete_attachment)$/;
@@ -3406,62 +3407,153 @@ scriptContent:
         				return original.apply(this, arguments);
         			};
         		});
-        		if (!ro || typeof ro.executeStep !== "function" || typeof ro.executeFlow !== "function") { return tracer; }
-        		tracer.available = true;
-        		var running: any[] = [];
-        		var executeFlow = ro.executeFlow;
-        		ro.executeFlow = async function (item: any, executeSubmit: any, parentToken: any) {
-        			if (!guard.on) { return executeFlow.apply(this, arguments); }
-        			var flowId = item && item.flow;
-        			var flow = ((ro.form && ro.form.flows) || []).find((f: any) => f && f.id === flowId) || {};
-        			var entry: any = { flow: String(flow.name || flowId || "").slice(0, 80), steps: 0 };
-        			log.flows.push(entry);
-        			var errors = log.errors.length + log.console.length;
-        			// the answers are computed and never sent
-        			var done = await executeFlow.call(this, item, false, parentToken);
-        			if (done && Array.isArray(done.submit) && done.submit.length) {
-        				budget.left = 4000;
-        				entry.notSent = done.submit.slice(0, 3).map((s: any) => ({ step: String(s && s.name || "").slice(0, 80), actions: shape(s && s.actions, "", 0) }));
-        			}
-        			if (done === undefined || log.errors.length + log.console.length > errors) { entry.failed = true; }
-        			return done;
-        		};
-        		var executeStep = ro.executeStep;
-        		ro.executeStep = async function (step: any) {
-        			if (!guard.on || !step || log.trace.length >= 60) { return executeStep.apply(this, arguments); }
-        			var item: any = { name: String(step.name || "").slice(0, 80), type: String(step.type || "") };
-        			if (log.flows.length) { log.flows[log.flows.length - 1].steps++; item.flow = log.flows[log.flows.length - 1].flow; }
-        			log.trace.push(item);
-        			running.push(item);
-        			var errors = log.errors.length + log.console.length;
-        			try {
-        				var result = await executeStep.apply(this, arguments);
-        				var action = ro.actions && ro.actions[step.name];
-        				if (action && action.value !== undefined && action.value !== "") { item.value = said(action.value, step.name); }
-        				return result;
-        			} catch (e) {
-        				item.error = String(e && (e as any).message || e).slice(0, 200);
-        				throw e;
-        			} finally {
-        				running.pop();
-        				if (log.errors.length + log.console.length > errors && !item.error) {
-        					var last = log.console.slice(-1)[0] || log.errors.slice(-1)[0];
-        					if (last) { item.error = String(last.text || last.message || "").slice(0, 200); }
+        		// Without api.debug: the viewer page itself (window.ro) wrapped. Its flows never send, even with api.debug.
+        		var roWrapped = false;
+        		var wrapRo = () => {
+        			if (roWrapped) { return true; }
+        			if (!ro || typeof ro.executeStep !== "function" || typeof ro.executeFlow !== "function") { return false; }
+        			roWrapped = true;
+        			var running: any[] = [];
+        			var executeFlow = ro.executeFlow;
+        			ro.executeFlow = async function (item: any, executeSubmit: any, parentToken: any) {
+        				if (!guard.on) { return executeFlow.apply(this, arguments); }
+        				// the answers are computed and never sent, whichever tracer is in use
+        				if (tracer.via !== "window.ro") { return executeFlow.call(this, item, false, parentToken); }
+        				var flowId = item && item.flow;
+        				var flow = ((ro.form && ro.form.flows) || []).find((f: any) => f && f.id === flowId) || {};
+        				var entry: any = { flow: String(flow.name || flowId || "").slice(0, 80), steps: 0 };
+        				log.flows.push(entry);
+        				var errors = log.errors.length + log.console.length;
+        				// the answers are computed and never sent
+        				var done = await executeFlow.call(this, item, false, parentToken);
+        				if (done && Array.isArray(done.submit) && done.submit.length) {
+        					budget.left = 4000;
+        					entry.notSent = done.submit.slice(0, 3).map((s: any) => ({ step: String(s && s.name || "").slice(0, 80), actions: shape(s && s.actions, "", 0) }));
         				}
-        			}
-        		};
-        		if (typeof ro.computeVariable === "function") {
-        			var computeVariable = ro.computeVariable;
-        			ro.computeVariable = async function (findVars: any, variables: any) {
-        				var result = await computeVariable.apply(this, arguments);
-        				var step = running[running.length - 1];
-        				if (guard.on && step && findVars && variables && typeof findVars === "object") {
-        					step.vars = step.vars || {};
-        					Object.keys(findVars).slice(0, 12).forEach((k: string) => { if (Object.keys(step.vars).length < 12) { step.vars[k] = variables[k] === undefined ? "(failed)" : said(variables[k], k); } });
-        				}
-        				return result;
+        				if (done === undefined || log.errors.length + log.console.length > errors) { entry.failed = true; }
+        				return done;
         			};
-        		}
+        			var executeStep = ro.executeStep;
+        			ro.executeStep = async function (step: any) {
+        				if (!guard.on || tracer.via !== "window.ro" || !step || log.trace.length >= 60) { return executeStep.apply(this, arguments); }
+        				var item: any = { name: String(step.name || "").slice(0, 80), type: String(step.type || "") };
+        				if (log.flows.length) { log.flows[log.flows.length - 1].steps++; item.flow = log.flows[log.flows.length - 1].flow; }
+        				log.trace.push(item);
+        				running.push(item);
+        				var errors = log.errors.length + log.console.length;
+        				try {
+        					var result = await executeStep.apply(this, arguments);
+        					var action = ro.actions && ro.actions[step.name];
+        					if (action && action.value !== undefined && action.value !== "") { item.value = said(action.value, step.name); }
+        					return result;
+        				} catch (e) {
+        					item.error = String(e && (e as any).message || e).slice(0, 200);
+        					throw e;
+        				} finally {
+        					running.pop();
+        					if (log.errors.length + log.console.length > errors && !item.error) {
+        						var last = log.console.slice(-1)[0] || log.errors.slice(-1)[0];
+        						if (last) { item.error = String(last.text || last.message || "").slice(0, 200); }
+        					}
+        				}
+        			};
+        			if (typeof ro.computeVariable === "function") {
+        				var computeVariable = ro.computeVariable;
+        				ro.computeVariable = async function (findVars: any, variables: any) {
+        					var result = await computeVariable.apply(this, arguments);
+        					var step = running[running.length - 1];
+        					if (guard.on && tracer.via === "window.ro" && step && findVars && variables && typeof findVars === "object") {
+        						step.vars = step.vars || {};
+        						Object.keys(findVars).slice(0, 12).forEach((k: string) => { if (Object.keys(step.vars).length < 12) { step.vars[k] = variables[k] === undefined ? "(failed)" : said(variables[k], k); } });
+        					}
+        					return result;
+        				};
+        			}
+        			return true;
+        		};
+        		// C8Oforms 2.4.1 (#2219): api.debug, in the preview of a draft, tells each step of a flow (start, end with its value or its
+        		// error), each value computed (expr), each flow error, and dry-runs the steps that send or leave (submit, push_page, push_app,
+        		// reload_app, export_page: skipped, a submit still computes what it would send). The viewer installs it each time it is
+        		// entered: it is armed again before each step, and window.ro takes over when it is gone.
+        		var debugOf = () => { var a = w.api || api; var d = a && a.debug; return d && typeof d === "object" && typeof d.trace === "function" && typeof d.dryRun === "function" && typeof d.runFlow === "function" ? d : null; };
+        		var flowName = (id: any) => { var f = ((ro && ro.form && ro.form.flows) || []).find((x: any) => x && x.id === id); return String((f && f.name) || id || "").slice(0, 80); };
+        		var frames: any[] = [];
+        		var current: any = null;
+        		var flowOf = (id: any) => {
+        			if (!current || (!frames.length && current._id !== id)) {
+        				current = { flow: flowName(id), steps: 0 };
+        				Object.defineProperty(current, "_id", { value: id, enumerable: false });
+        				log.flows.push(current);
+        			}
+        			return current;
+        		};
+        		var onEvent = (ev: any) => {
+        			if (!guard.on || tracer.via !== "api.debug" || !ev || typeof ev !== "object") { return; }
+        			var top = frames[frames.length - 1];
+        			if (ev.phase === "start") {
+        				var entry = flowOf(ev.flowId);
+        				entry.steps++;
+        				var item: any = { name: String(ev.name || "").slice(0, 80), type: String(ev.type || ""), flow: flowName(ev.flowId) };
+        				if (log.trace.length < 60) { log.trace.push(item); }
+        				frames.push({ id: ev.stepId, item: item, raw: {}, entry: entry });
+        			} else if (ev.phase === "skipped") {
+        				if (top && top.id === ev.stepId) { top.item.skipped = "dry run"; top.submit = ev.type === "submit"; }
+        			} else if (ev.phase === "expr") {
+        				var key = String(ev.key || "").slice(0, 80);
+        				if (top) {
+        					var vars = top.item.vars = top.item.vars || {};
+        					if (Object.keys(vars).length < 12) { vars[key] = ev.error ? "(failed: " + String(ev.error).slice(0, 120) + ")" : said(ev.value, key); }
+        					if (Object.keys(top.raw).length < 40) { top.raw[key] = ev.value; }
+        				} else if (ev.error && log.trace.length < 60) {
+        					// a formula of the page that fails outside any flow (a calculation on a fill)
+        					log.trace.push({ name: String(ev.name || "").slice(0, 80), type: "formula", key: key, error: String(ev.error).slice(0, 200) });
+        				}
+        			} else if (ev.phase === "end") {
+        				var at = frames.map((f: any) => f.id).lastIndexOf(ev.stepId);
+        				if (at < 0) { return; }
+        				var frame = frames[at];
+        				frames.length = at;
+        				if (ev.value !== undefined && ev.value !== null && ev.value !== "") { frame.item.value = said(ev.value, frame.item.name); }
+        				if (ev.error) { frame.item.error = String(ev.error).slice(0, 200); }
+        				if (frame.submit) {
+        					frame.entry.notSent = frame.entry.notSent || [];
+        					if (frame.entry.notSent.length < 3) { budget.left = 4000; frame.entry.notSent.push({ step: frame.item.name, vars: shape(frame.raw, "", 0) }); }
+        				}
+        			} else if (ev.phase === "flowError") {
+        				var failed = current || flowOf(ev.flowId);
+        				failed.failed = true;
+        				failed.error = String(ev.error || "").slice(0, 200);
+        			}
+        		};
+        		tracer.debug = debugOf;
+        		// before each step: api.debug when the viewer has it (its dry run on), else window.ro
+        		tracer.arm = () => {
+        			current = null;
+        			frames.length = 0;
+        			var hasRo = wrapRo();
+        			var d = debugOf();
+        			if (d) {
+        				try {
+        					d.trace(onEvent);
+        					if (d.dryRun(true) === true) { tracer.via = "api.debug"; tracer.available = true; return; }
+        				} catch (e) {}
+        			}
+        			tracer.via = hasRo ? "window.ro" : "";
+        			tracer.available = hasRo;
+        		};
+        		// what api.debug.runFlow answers: the answers it computed and did not send, its failure
+        		tracer.ran = (done: any) => {
+        			if (!done || typeof done !== "object") { return; }
+        			var entry = log.flows.slice().reverse().find((f: any) => f._id === done.flowId) || flowOf(done.flowId);
+        			var submit = done.submitActions && Array.isArray(done.submitActions.submit) ? done.submitActions.submit : [];
+        			if (submit.length) {
+        				budget.left = 4000;
+        				entry.notSent = submit.slice(0, 3).map((x: any) => ({ step: String(x && x.name || "").slice(0, 80), actions: shape(x && x.actions, "", 0) }));
+        			}
+        			if (done.ok === false) { entry.failed = true; }
+        		};
+        		tracer.stop = () => { var d = debugOf(); if (d) { try { d.trace(null); d.dryRun(false); } catch (e) {} } };
+        		tracer.arm();
         		return tracer;
         	}
         
@@ -3478,6 +3570,7 @@ scriptContent:
         		var lines = (d: any) => String(d.body.innerText || "").split(/\n+/).map(clean).filter(Boolean);
         		var before = lines(doc);
         		var marks = { errors: ctx.log.errors.length + ctx.log.console.length, failed: ctx.log.failed.length, held: ctx.log.held.length, dialogs: ctx.log.dialogs.length, popups: ctx.log.popups.length, trace: ctx.log.trace.length, calls: ctx.log.calls.length, flows: ctx.log.flows.length };
+        		if (ctx.tracer && ctx.tracer.arm) { ctx.tracer.arm(); }
         		var fieldsBefore = ctx.tracer ? ctx.tracer.fields() : null;
         		var CONTROL = /^(button|link|textbox|checkbox|radio|combobox|switch|tab|slider|searchbox|file|menuitem|option)$/;
         		var find = () => {
@@ -3524,20 +3617,30 @@ scriptContent:
         				await ctx.api.router.navigateAtIndex(page.index, true);
         				await ctx.ready(10000);
         			} else if (action === "run") {
-        				// the flow of a button, or a flow by its name, run as a dry run (its page checks are not)
+        				// the flow of a button, or a flow by its name, run as a dry run (its page checks are not): by api.debug.runFlow
+        				// (C8Oforms 2.4.1), else by the viewer page itself
         				var ro = win.ro;
-        				if (!ctx.tracer || !ctx.tracer.available || !ro) { out.error = "This viewer cannot run a flow on its own: click its button instead."; return out; }
+        				var debug = ctx.tracer && ctx.tracer.via === "api.debug" ? ctx.tracer.debug() : null;
+        				if (!ctx.tracer || !ctx.tracer.available || (!ro && !debug)) { out.error = "This viewer cannot run a flow on its own: click its button instead."; return out; }
         				var low = wanted.toLowerCase();
-        				var flows = (ro.form && ro.form.flows) || [];
+        				var flows = (ro && ro.form && ro.form.flows) || [];
         				var label = (it: any) => clean(String((it.config && (it.config.label || it.config.html)) || it.label || "").replace(/<[^>]*>/g, " ")).toLowerCase();
         				var items: any[] = [];
         				var walk = (list: any) => { (Array.isArray(list) ? list : []).forEach((it: any) => { if (it && typeof it === "object") { items.push(it); walk(it.children); walk(it.items); } }); };
-        				walk(ro.form && ro.form.formulaire);
+        				walk(ro && ro.form && ro.form.formulaire);
         				var named = /^e[0-9]{1,4}$/.test(wanted) && ctx.refs[Number(wanted.substring(1))] ? clean(ctx.refs[Number(wanted.substring(1))].innerText).toLowerCase() : low;
         				var button = items.find((it: any) => it.flow && (String(it.name || "").toLowerCase() === named || label(it) === named));
         				var flow = button ? null : flows.find((f: any) => f && (String(f.name || "").toLowerCase() === low || String(f.id) === wanted));
-        				if (!button && !flow) { out.error = "No button with a flow nor flow named " + JSON.stringify(wanted) + " in the application."; return out; }
-        				await ro.executeFlow(button || { flow: flow.id });
+        				var unknown = "No button with a flow nor flow named " + JSON.stringify(wanted) + " in the application.";
+        				if (!button && !flow && !debug) { out.error = unknown; return out; }
+        				if (debug) {
+        					var ran: any;
+        					try { ran = await debug.runFlow(button ? button.flow : flow ? flow.id : wanted); }
+        					catch (e) { if (/no flow/.test(String(e && (e as any).message || e))) { out.error = unknown; return out; } throw e; }
+        					ctx.tracer.ran(ran);
+        				} else {
+        					await ro.executeFlow(button || { flow: flow.id });
+        				}
         			} else if (action !== "wait") {
         				out.error = "Unknown action " + JSON.stringify(action) + ": fill, click, run, page or wait.";
         				return out;
