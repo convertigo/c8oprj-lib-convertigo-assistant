@@ -37,10 +37,14 @@ body { margin: 0; font: 16px sans-serif; } .wide { width: 600px; background: #ee
 <img src="/missing.png" alt="logo" width="40" height="40">
 <button id="send">send</button>
 <div id="msg"></div>
+<div id="scroller" style="position:fixed;left:0;right:0;top:700px;bottom:56px;overflow-y:auto;background:#fff"><div style="height:100px">List</div><button style="width:200px;height:30px">Print</button></div>
+<nav style="position:fixed;left:0;right:0;bottom:0;height:56px;background:#ddd"><button style="width:100%;height:56px">Tab</button></nav>
+<img id="partner" alt="partner" width="40" height="40">
 <script src="app.js" defer></script>
 </body></html>`;
 // The code of the viewer, as the real one loads it: a deferred script (Ionic modules), run after the frame is hooked.
 const APP = `console.error("TypeError: x is undefined");
+document.getElementById("partner").src = "http://localhost:" + location.port + "/partner-logo.png";
 fetch("assets/images/svg/lucide/menu.svg").then(function (r) { document.getElementById("flag").setAttribute("data-icon", String(r.status)); });
 var xhr = new XMLHttpRequest(); xhr.open("GET", "assets/images/svg/lucide/chevron-down.svg"); xhr.send();
 document.getElementById("flag").textContent = "panel:" + sessionStorage.getItem("c8oforms.agentMenuOpen");
@@ -134,6 +138,10 @@ test('the panel inspects a viewer in Chromium: texts, controls, layout, errors, 
     assert.ok(report.failedCalls.some((f) => f.url === '/missing.png' && f.status === 404), JSON.stringify(report.failedCalls));
     // the wrappers of the inspection resolve the viewer's relative URLs against the viewer, never against the panel
     assert.ok(!report.failedCalls.some((f) => /lucide/.test(f.url)), JSON.stringify(report.failedCalls));
+    // a file of another site keeps its host; one of the application its path
+    assert.ok(report.failedCalls.some((f) => /^http:\/\/localhost:\d+\/partner-logo\.png$/.test(f.url)), JSON.stringify(report.failedCalls));
+    // the button scrolled out of its list is not under the tab bar
+    assert.ok(!report.issues.some((i) => i.kind === 'controls_overlap'), JSON.stringify(report.issues.filter((i) => i.kind === 'controls_overlap')));
     assert.ok(!received.some((r) => /lib_ConvertigoAssistant\/.*lucide/.test(r)), received.filter((r) => /lucide/.test(r)).join(' | '));
     assert.equal(received.filter((r) => /C8Oforms\/DisplayObjects\/mobile\/assets\/images\/svg\/lucide\/menu\.svg/.test(r)).length >= 2, true, 'the icon of each load, under the base of the viewer');
     assert.equal(received.filter((r) => /C8Oforms\/DisplayObjects\/mobile\/assets\/images\/svg\/lucide\/chevron-down\.svg/.test(r)).length >= 2, true, 'the XHR of each load, under the base of the viewer');

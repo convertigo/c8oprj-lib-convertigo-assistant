@@ -3013,7 +3013,11 @@ scriptContent:
         					if (seen) { if (!seen.status) { seen.status = Number(r.responseStatus); } } else { log.failed.push({ url: r.name, method: "GET", status: Number(r.responseStatus), kind: String(r.initiatorType || "") }); }
         				});
         			} catch (e) {}
-        			report.failedCalls = log.failed.slice(0, 60).map((f: any) => { try { f.url = new URL(f.url, frame.contentWindow.location.href).pathname; } catch (e) {} return f; });
+        			// a file of the application by its path, a file of another site by its whole address (its host matters)
+        			report.failedCalls = log.failed.slice(0, 60).map((f: any) => {
+        				try { var u = new URL(f.url, frame.contentDocument.baseURI); f.url = u.origin === win().location.origin ? u.pathname : u.origin + u.pathname; } catch (e) {}
+        				return f;
+        			});
         			report.held = log.held.slice(0, 20);
         			report.dialogs = log.dialogs.slice(0, 10);
         			report.popups = log.popups.slice(0, 10);
@@ -3130,13 +3134,30 @@ scriptContent:
         			add(s.textOverflow === "ellipsis" || s.webkitLineClamp && s.webkitLineClamp !== "none" ? "text_shortened" : "content_cut", e,
         				{ hiddenPx: cutX ? e.scrollWidth - e.clientWidth : e.scrollHeight - e.clientHeight, axis: cutX ? "x" : "y" });
         		});
+        		// The part of a control the user can see where it is: its box cut by the boxes that clip it (a list that scrolls,
+        		// the content of a page above its tab bar). A control scrolled out of its list is not under the bar of the page.
+        		var seenBox = (c: any) => {
+        			if (c.seen) { return c.seen; }
+        			var box = { left: c.r.left, top: c.r.top, right: c.r.right, bottom: c.r.bottom };
+        			for (var x = c.e.assignedSlot || c.e.parentElement || hostOf(c.e); x && x !== doc.documentElement; x = x.assignedSlot || x.parentElement || hostOf(x)) {
+        				var st = win.getComputedStyle(x);
+        				if (st.overflowX === "visible" && st.overflowY === "visible") { continue; }
+        				var k = x.getBoundingClientRect();
+        				box = { left: Math.max(box.left, k.left), top: Math.max(box.top, k.top), right: Math.min(box.right, k.right), bottom: Math.min(box.bottom, k.bottom) };
+        			}
+        			box = { left: Math.max(box.left, 0), top: Math.max(box.top, 0), right: Math.min(box.right, viewport.width), bottom: Math.min(box.bottom, viewport.height) };
+        			c.seen = { left: box.left, top: box.top, right: box.right, bottom: box.bottom, area: Math.max(0, box.right - box.left) * Math.max(0, box.bottom - box.top) };
+        			return c.seen;
+        		};
         		for (var a = 0; a < controls.length && a < 150; a++) {
         			for (var b = a + 1; b < controls.length && b < 150; b++) {
         				var p = controls[a], q = controls[b];
         				if (inside(p.e, q.e) || inside(q.e, p.e)) { continue; }
-        				var w = Math.max(0, Math.min(p.r.right, q.r.right) - Math.max(p.r.left, q.r.left));
-        				var h = Math.max(0, Math.min(p.r.bottom, q.r.bottom) - Math.max(p.r.top, q.r.top));
-        				var small = Math.min(p.r.width * p.r.height, q.r.width * q.r.height);
+        				var ps = seenBox(p), qs = seenBox(q);
+        				if (!ps.area || !qs.area) { continue; }
+        				var w = Math.max(0, Math.min(ps.right, qs.right) - Math.max(ps.left, qs.left));
+        				var h = Math.max(0, Math.min(ps.bottom, qs.bottom) - Math.max(ps.top, qs.top));
+        				var small = Math.min(ps.area, qs.area);
         				if (small > 0 && (w * h) / small > 0.3) { add("controls_overlap", p.e, { with: q.node.ref, withName: q.node.name.slice(0, 40) }); }
         			}
         		}
