@@ -105,7 +105,8 @@ const DEBUG = `
   var emit = function (e) { if (typeof local.tracer === "function") { try { local.tracer(e); } catch (x) {} } };
   var top = function () { return stack.length ? stack[stack.length - 1] : null; };
   ro.form.flows[0].elements[0].id = "s11"; ro.form.flows[0].elements[1].id = "s12"; ro.form.flows[1].elements[0].id = "s21";
-  ro.form.flows.push({ id: "f3", name: "Next page", elements: [{ id: "s31", name: "goNext", type: "push_page" }] });
+  ro.form.flows.push({ id: "f3", name: "Next page", elements: [{ id: "s31", name: "goNext", type: "push_page", config: { targetPage: "Done" } }] });
+  ro.form.flows.push({ id: "f4", name: "Go next", elements: [{ id: "s41", name: "goOn", type: "push_page", config: { targetPage: "__c8o_next" } }] });
   var compute = ro.computeVariable, step0 = ro.executeStep;
   ro.computeVariable = async function (findVars, variables, item) {
     var r = await compute.apply(this, arguments);
@@ -296,9 +297,10 @@ test('the panel inspects a viewer in Chromium: texts, controls, layout, errors, 
     // with api.debug (C8Oforms 2.4.1): the same reads from its events, its dry run, runFlow, a formula failing on a fill
     state.debug = true;
     const viaDebug = await inspect([{ action: 'fill', target: 'Quantity', value: '4' }, { action: 'click', target: 'Order' }, { action: 'run', target: 'Send order' },
-      { action: 'run', target: 'Next page' }, { action: 'run', target: 'Keep offline' }, { action: 'run', target: 'Nothing' }, { action: 'fill', target: 'Quantity', value: 'abc' }]);
+      { action: 'run', target: 'Next page' }, { action: 'run', target: 'Keep offline' }, { action: 'run', target: 'Nothing' }, { action: 'fill', target: 'Quantity', value: 'abc' },
+      { action: 'run', target: 'Go next' }]);
     state.debug = false;
-    const [q4, clicked, sendRun, next, kept, none, bad] = viaDebug.steps;
+    const [q4, clicked, sendRun, next, kept, none, bad, goOn] = viaDebug.steps;
     assert.equal(viaDebug.trace, 'flows');
     assert.deepEqual(q4.values, { qty: '4', total: '50' }, JSON.stringify(q4));
     assert.equal(clicked.flows[0].flow, 'Send order', JSON.stringify(clicked));
@@ -314,6 +316,10 @@ test('the panel inspects a viewer in Chromium: texts, controls, layout, errors, 
     assert.equal(sendRun.flows[0].notSent[0].actions['lib_BaseRow.forms_create'].vars.password, '•••');
     assert.equal(next.flowSteps[0].skipped, 'dry run');
     assert.equal(next.page.pageTechName, 'Trip', 'a step that leaves the page is skipped');
+    assert.deepEqual(next.wouldOpen, [{ page: 2, name: 'Thanks', pageTechName: 'Done' }], 'the page it would have opened, read in the step');
+    assert.deepEqual(next.flowSteps[0].opens, { page: 2, name: 'Thanks', pageTechName: 'Done' });
+    assert.deepEqual(goOn.wouldOpen, [{ page: 2, name: 'Thanks', pageTechName: 'Done', relative: 'next' }], 'the next page, from the current one');
+    assert.equal(clicked.wouldOpen, undefined, 'no page for a flow that opens none');
     assert.match(kept.held.join(), /fs:\/\/c8oforms_response_fs\.post/);
     assert.equal(kept.flows[0].failed, true);
     assert.match(kept.flows[0].error, /Not sent: Tigo inspects the preview read-only/);

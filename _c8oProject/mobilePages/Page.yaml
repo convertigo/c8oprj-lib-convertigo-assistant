@@ -3497,7 +3497,11 @@ scriptContent:
         				if (log.trace.length < 60) { log.trace.push(item); }
         				frames.push({ id: ev.stepId, item: item, raw: {}, entry: entry });
         			} else if (ev.phase === "skipped") {
-        				if (top && top.id === ev.stepId) { top.item.skipped = "dry run"; top.submit = ev.type === "submit"; }
+        				if (top && top.id === ev.stepId) {
+        					top.item.skipped = "dry run";
+        					top.submit = ev.type === "submit";
+        					if (ev.type === "push_page") { var def = stepDef(ev.stepId); var opens = def && def.config ? pageOf(def.config.targetPage) : null; if (opens) { top.item.opens = opens; } }
+        				}
         			} else if (ev.phase === "expr") {
         				var key = String(ev.key || "").slice(0, 80);
         				if (top) {
@@ -3524,6 +3528,32 @@ scriptContent:
         				failed.failed = true;
         				failed.error = String(ev.error || "").slice(0, 200);
         			}
+        		};
+        		// the page a skipped push_page would have opened: its target in the step itself (config.targetPage, a pageTechName or
+        		// __c8o_next, __c8o_previous, __c8o_back, __c8o_stay), the event of api.debug does not give it
+        		var stepDef = (stepId: any) => {
+        			var found: any = null, seen = 0;
+        			var walk = (value: any, depth: number) => {
+        				if (found || !value || typeof value !== "object" || depth > 8 || ++seen > 3000) { return; }
+        				if (Array.isArray(value)) { value.forEach((x: any) => walk(x, depth + 1)); return; }
+        				if (value.id === stepId && value.type) { found = value; return; }
+        				Object.keys(value).forEach((k: string) => { if (k !== "config" && value[k] && typeof value[k] === "object") { walk(value[k], depth + 1); } });
+        			};
+        			walk(ro && ro.form && ro.form.flows, 0);
+        			return found;
+        		};
+        		var pageOf = (target: any) => {
+        			var t = String(target == null ? "" : target);
+        			if (!t.length || t === "__c8o_stay") { return null; }
+        			var pages = (api.page && api.page.pages) || [];
+        			var current = api.router ? Number(api.router.currentIndex) : -1;
+        			var at = (i: number) => pages.find((p: any) => p.index === i) || null;
+        			var say = (p: any, how: string) => { var o: any = p ? { page: Number(p.index) + 1, name: String(p.name || "").slice(0, 80), pageTechName: String(p.pageTechName || "") } : { page: null }; if (how) { o.relative = how; } return o; };
+        			if (t === "__c8o_next") { return say(at(current + 1), "next"); }
+        			if (t === "__c8o_previous") { return say(at(current - 1), "previous"); }
+        			if (t === "__c8o_back") { return say(null, "back"); }
+        			var named = pages.find((p: any) => String(p.pageTechName) === t);
+        			return named ? say(named, "") : { page: null, pageTechName: t.slice(0, 80) };
         		};
         		tracer.debug = debugOf;
         		// before each step: api.debug when the viewer has it (its dry run on), else window.ro
@@ -3678,6 +3708,9 @@ scriptContent:
         			}
         			if (ctx.log.flows.length > marks.flows) { out.flows = ctx.log.flows.slice(marks.flows, marks.flows + 5); }
         			if (ctx.log.trace.length > marks.trace) { out.flowSteps = ctx.log.trace.slice(marks.trace, marks.trace + 30); }
+        			// a page a skipped push_page would have opened: a page step goes there
+        			var wouldOpen = ctx.log.trace.slice(marks.trace).filter((x: any) => x.opens).map((x: any) => x.opens).slice(0, 3);
+        			if (wouldOpen.length) { out.wouldOpen = wouldOpen; }
         			if (ctx.log.calls.length > marks.calls) { out.calls = ctx.log.calls.slice(marks.calls, marks.calls + 10); }
         			out.ok = true;
         		} catch (e) {
