@@ -1263,6 +1263,9 @@ test('the Bridge\'s warnings of a lost or missing Convertigo MCP are counted; un
     message: count + ' change(s) not proven after their last change: getCategories, Home' });
   const nudged = proof(17, true);
   assert.equal(nudged.finding.subject, 'bridge:unverified_changes');
+  assert.equal(nudged.kind, 'agent_friction', 'a skipped proof is a friction of the agent, not a failure of the runtime (group 4adedf79)');
+  assert.equal(nudged.finding.area, 'proof');
+  assert.equal(nudged.finding.severity, 'low');
   assert.equal(nudged.finding.template, '<count> change(s) not proven after their last change, nudged: yes');
   assert.equal(nudged.finding.summary, '17 change(s) of the turn not proven after their last change (2 backend, 1 ui, 1 file, of 4 listed); the agent was nudged to prove them.');
   assert.equal(proof(3, true).count, 2, 'another count, the same report');
@@ -1351,4 +1354,69 @@ test('the subtype of a failed Claude Code turn stays readable in its template: a
   F.collectRuntimeError({ provider: 'claude', message: 'Claude Code turn failed: error_during_execution' });
   F.collectRuntimeError({ provider: 'claude', message: 'Claude Code turn failed: error_max_turns' });
   assert.equal(store.pending.size, 2, 'two subtypes, two groups');
+});
+
+test('an answer is an error by its own first-level status only, never by a status deeper in it (groups d8f81006, f667d448)', () => {
+  const { F, store } = feedback({ settings: { mode: 'ask' } });
+  const wrap = answer => JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(answer) }] });
+  const batch = { status: 'ok', message: 'Batch apply completed.', steps: [{ status: 'error', code: '-1', message: 'step 2 failed' }] };
+  const tree = { status: 'ok', tree: { js: 'if (r.failed) return {"status":"error","isError":true,"code":"-1"};' } };
+  for (const answer of [batch, tree]) {
+    assert.equal(F.errorMessage(JSON.stringify(answer), false), '', 'a successful answer');
+    assert.equal(F.errorMessage(wrap(answer), false), '', 'a successful answer in an MCP result');
+    assert.equal(F.errorMessage(wrap(answer).slice(0, 110), false), '', 'a cut result');
+    assert.equal(F.errorMessage(JSON.stringify(answer).slice(0, 70), false), '', 'a cut answer');
+  }
+  assert.equal(F.errorMessage(JSON.stringify({ code: '-1', message: 'boom' }), false), 'boom');
+  assert.equal(F.errorMessage(JSON.stringify({ isError: true, message: 'boom' }), false), 'boom');
+  assert.equal(F.errorMessage(JSON.stringify({ status: 'error', error: { message: 'deep cause' } }).slice(0, -3), false), 'deep cause', 'a cut error answer');
+  // The MCP result says isError itself: its text is the error, JSON or not.
+  assert.equal(F.errorMessage(JSON.stringify({ content: [{ type: 'text', text: 'Unknown page Home' }], isError: true }), false), 'Unknown page Home');
+  assert.equal(F.errorMessage(JSON.stringify({ result: { content: [{ type: 'text', text: 'Unknown page Home' }], isError: true } }), false), 'Unknown page Home');
+  // A turn: the successful batch is no failure of the tool.
+  const events = [{ type: 'tool', toolName: 'mcp__convertigo__batch-call', status: 'completed', detail: wrap(batch) },
+    { type: 'tool', toolName: 'mcp__convertigo__databaseobject-tree-apply', status: 'completed', detail: wrap(tree) }];
+  assert.equal(F.collectTurn(events, 'claude', 'opus'), 0);
+  assert.deepEqual(Array.from(F.turnSummary(events).tools, t => t.failures), [0, 0]);
+  assert.equal(store.pending.size, 0);
+});
+
+test('a requestable run, a named error and a stopped batch are errors, whole or cut; a partial or successful answer is not', () => {
+  const { F } = feedback({ settings: { mode: 'ask' } });
+  const long = 'x'.repeat(400);
+  // As the MCP answers a client that reads errors as results: the text, and the structured copy beside it.
+  const wrap = answer => JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(answer) }], structuredContent: answer, isError: false });
+  // Cut just after the given text, as a preview is cut: inside the details that follow it.
+  const cutAfter = (preview, mark) => preview.slice(0, preview.indexOf(mark) + mark.length + 40);
+  const failures = [
+    // A requestable run: its status and its error are in the "result" envelope.
+    [{ result: { requestable: 'Demo.seq_list', status: 'error', truncated: false, error: { code: '-1', message: 'Step failed in seq_list', details: long } } }, 'Step failed in seq_list', 'details'],
+    // The error object the MCP lifts into a result.
+    [{ error: { code: '-1', message: 'Unknown project Demo', details: long } }, 'Unknown project Demo', 'details'],
+    // A batch that stopped: its own message (filtered by the MCP) before the message of its operation.
+    [{ status: 'failed', message: 'Batch apply stopped on error at op2: Unknown property.', operations: [{ opId: 'op2', status: 'error', message: 'Step detail', details: long }] }, 'Batch apply stopped on error at op2: Unknown property.', 'operations'],
+    [{ status: 'failed', message: 'Batch call stopped on error at c1: Connector not found.', operations: [{ opId: 'c1', status: 'failed', errors: [{ message: 'Other', details: long }] }] }, 'Batch call stopped on error at c1: Connector not found.', 'operations']
+  ];
+  for (const [answer, message, mark] of failures) {
+    const bare = JSON.stringify(answer);
+    assert.equal(F.errorMessage(bare, false), message, 'a bare answer: ' + message);
+    assert.equal(F.errorMessage(wrap(answer), false), message, 'an MCP result: ' + message);
+    assert.equal(F.errorMessage(cutAfter(bare, mark), false), message, 'a cut answer: ' + message);
+    const wrapped = wrap(answer);
+    assert.equal(F.errorMessage(wrapped.slice(0, wrapped.indexOf('structuredContent') - 200), false), message, 'a cut result: ' + message);
+  }
+  const successes = [
+    // A run that succeeded and returns the customer's data, errors and all.
+    { result: { requestable: 'Demo.seq_list', status: 'success', data: { status: 'error', error: { code: '-1', message: 'customer row' } } } },
+    // A partial batch: an operation failed, the call did not.
+    { status: 'partial', message: 'Batch call completed with errors.', operations: [{ opId: 'a', status: 'failed', errors: [{ message: 'X' }] }] },
+    // No error named.
+    { status: 'ok', error: null, result: { status: 'ok', error: {} } }
+  ];
+  for (const answer of successes) {
+    const bare = JSON.stringify(answer);
+    assert.equal(F.errorMessage(bare, false), '', 'a successful answer: ' + bare.slice(0, 60));
+    assert.equal(F.errorMessage(wrap(answer), false), '', 'in an MCP result');
+    assert.equal(F.errorMessage(bare.slice(0, bare.length - 8), false), '', 'cut');
+  }
 });

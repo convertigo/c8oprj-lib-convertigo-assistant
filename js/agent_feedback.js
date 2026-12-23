@@ -133,7 +133,8 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     AGENT_BUILTIN_TOOLS[name] = true;
   });
   // The warnings of the Agent Bridge (bridge-contract.md, Vibe) that tell Tigo lost, or never had, the Convertigo MCP in a
-  // turn, and the changes a turn left unproven: each is a runtime_error report "bridge:<reason>".
+  // turn, and the changes a turn left unproven: each is a report "bridge:<reason>", a runtime_error, or an agent_friction for
+  // the changes left unproven (the agent skipped a proof; nothing failed).
   var BRIDGE_WARNINGS = {
     convertigo_mcp_suspended: true, core_rejected_input: true, mcp_lost_turn_stopped: true, mcp_lost_process_stopped: true,
     mcp_lost_resumed: true, convertigo_mcp_unavailable_at_start: true, convertigo_mcp_restarted: true,
@@ -597,16 +598,174 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     return at < 0 ? text : trim(text.substring(0, at));
   }
 
+  // The first level of a JSON object, read as far as the text goes (a preview may be cut): its scalar fields, the names of
+  // its keys, and its object values, read the same way on demand (childLevel). What an answer says of itself, never a
+  // value deeper in it.
+  function objectLevel(value) {
+    var out = { fields: {}, keys: [], objects: {}, starts: {}, source: "" };
+    for (var name in value) {
+      if (Object.prototype.hasOwnProperty.call(value, name)) {
+        out.keys.push(name);
+        if (value[name] === null || typeof value[name] !== "object") {
+          out.fields[name] = value[name];
+        } else if (!Array.isArray(value[name])) {
+          out.objects[name] = value[name];
+        }
+      }
+    }
+    return out;
+  }
+
+  function firstLevel(text) {
+    var source = trim(text);
+    var out = { fields: {}, keys: [], objects: {}, starts: {}, source: source };
+    if (source.charAt(0) !== "{") {
+      return out;
+    }
+    try {
+      var value = JSON.parse(source);
+      return value && typeof value === "object" && !Array.isArray(value) ? objectLevel(value) : out;
+    } catch (_ignoreCutAnswer) {}
+    var depth = 0;
+    var state = "";
+    var key = "";
+    for (var i = 0; i < source.length; i++) {
+      var ch = source.charAt(i);
+      if (ch === "\"") {
+        var j = i + 1;
+        var piece = "";
+        while (j < source.length && source.charAt(j) !== "\"") {
+          piece += source.charAt(j) === "\\" ? source.substr(j++, 2) : source.charAt(j);
+          j++;
+        }
+        if (j >= source.length) {
+          break;
+        }
+        if (depth === 1 && state === "key") {
+          key = piece;
+          out.keys.push(key);
+          state = "colon";
+        } else if (depth === 1 && state === "value") {
+          try {
+            out.fields[key] = JSON.parse("\"" + piece + "\"");
+          } catch (_ignoreEscape) {
+            out.fields[key] = piece;
+          }
+          state = "next";
+        }
+        i = j;
+      } else if (ch === "{" || ch === "[") {
+        depth++;
+        if (depth === 1) {
+          state = "key";
+        } else if (depth === 2 && state === "value") {
+          if (ch === "{") {
+            out.starts[key] = i;
+          }
+          state = "next";
+        }
+      } else if (ch === "}" || ch === "]") {
+        depth--;
+        if (depth <= 0) {
+          break;
+        }
+      } else if (depth === 1 && ch === ",") {
+        state = "key";
+      } else if (depth === 1 && ch === ":" && state === "colon") {
+        state = "value";
+      } else if (depth === 1 && state === "value" && /[-0-9tfn]/.test(ch)) {
+        var literal = /^(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)/.exec(source.substring(i));
+        if (literal) {
+          out.fields[key] = JSON.parse(literal[0]);
+          i += literal[0].length - 1;
+        }
+        state = "next";
+      }
+    }
+    return out;
+  }
+
+  // The object value of a first-level key, as a level of its own (null when there is none).
+  function childLevel(level, name) {
+    if (level.objects[name]) {
+      return objectLevel(level.objects[name]);
+    }
+    return typeof level.starts[name] === "number" ? firstLevel(level.source.substring(level.starts[name])) : null;
+  }
+
+  // Whether one level of an answer says it failed, and the message it gives: "status":"error" or "failed", "code":"-1",
+  // "isError":true, or an error it names ("error":"..." or a non-empty "error":{...}). The message is that error's, else
+  // the level's own "message" (the MCP's filtered sentence, before the message of a step).
+  function levelFailure(level) {
+    var fields = level.fields;
+    var error = childLevel(level, "error");
+    var errorText = typeof fields.error === "string" ? trim(fields.error) : "";
+    var failed = fields.status === "error" || fields.status === "failed" || String(fields.code) === "-1" || fields.isError === true ||
+      errorText.length > 0 || (error !== null && error.keys.length > 0);
+    if (!failed) {
+      return null;
+    }
+    var message = errorText;
+    if (!message.length && error && typeof error.fields.message === "string") {
+      message = trim(error.fields.message);
+    }
+    if (!message.length && typeof fields.message === "string") {
+      message = trim(fields.message);
+    }
+    return { failed: true, wrapper: false, message: message };
+  }
+
+  // Whether the tool's answer says it failed: by the isError of the MCP result that carries it, or by the first level of
+  // the answer, or of the "result" envelope a requestable's run answers in ({"result":{"requestable":...,"status":"error",
+  // "error":{...}}}). A status deeper in the answer (a step of a batch, a tree, the customer's code the tool returns) is
+  // not the tool's: read anywhere in the text, it made a successful tree-apply or batch-call an error (groups d8f81006,
+  // f667d448).
+  function answerStatus(preview) {
+    var raw = String(preview == null ? "" : preview);
+    var outer = firstLevel(raw);
+    var outerResult = childLevel(outer, "result");
+    var wrapped = outer.keys.indexOf("content") !== -1 || (outerResult !== null && outerResult.keys.indexOf("content") !== -1);
+    var answer = outer;
+    if (wrapped) {
+      if (outer.fields.isError === true || (outerResult && outerResult.fields.isError === true)) {
+        return { failed: true, wrapper: true, message: "" };
+      }
+      var whole = true;
+      try {
+        JSON.parse(raw);
+      } catch (_ignoreCut) {
+        whole = false;
+      }
+      var inner = whole ? F.resultText(raw) : "";
+      if (!whole) {
+        // A cut result: its first text block, unescaped once, as far as it goes.
+        var block = /"text"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(raw);
+        inner = block ? block[1].replace(/\\(u[0-9a-fA-F]{4}|["\\\/bfnrt])/g, function (all, code) {
+          return code.length === 5 ? String.fromCharCode(parseInt(code.substring(1), 16)) : { "\"": "\"", "\\": "\\", "/": "/", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" }[code];
+        }) : "";
+      }
+      answer = firstLevel(withoutPlanSync(inner));
+    }
+    var status = levelFailure(answer);
+    var envelope = childLevel(answer, "result");
+    if (!status && envelope) {
+      status = levelFailure(envelope);
+    }
+    return status || { failed: false, wrapper: false, message: "" };
+  }
+
   F.errorMessage = function (preview, failed) {
     var text = withoutPlanSync(F.resultText(preview));
     if (failed === true && !text.length) {
       return "";
     }
-    var isError = failed === true || /"code"\s*:\s*"-1"/.test(text) || /"status"\s*:\s*"error"/.test(text) || /"isError"\s*:\s*true/.test(text);
-    if (!isError) {
+    var status = failed === true ? { failed: true, wrapper: false, message: "" } : answerStatus(preview);
+    if (!status.failed) {
       return "";
     }
-    var message = namedErrorMessage(text, failed);
+    // The message the failing level gives, else the one the answer names; an MCP result marked isError whose text is no
+    // JSON answer: that text is the error.
+    var message = status.message || namedErrorMessage(text, failed === true || status.wrapper);
     // An agent runtime that could not complete the call says so in one generic sentence: its code names the cause. A call
     // the tool answered with an error (mcp_tool_error) says it in its own text.
     var runtime = message.length ? F.runtimeFailure(text) : null;
@@ -1080,9 +1239,9 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
       return F.add("runtime_error", { subject: subject, template: F.template(message, store().projectNames(), customerNames()) }, options);
     };
 
-    // A warning of the Agent Bridge that tells the agent lost, or never had, the Convertigo MCP, or that the turn ended
-    // with changes it did not prove (BRIDGE_WARNINGS): a runtime_error "bridge:<reason>", one count per warning. The
-    // changes are only counted: their QNames are the customer's and never leave.
+    // A warning of the Agent Bridge that tells the agent lost, or never had, the Convertigo MCP (a runtime_error), or that
+    // the turn ended with changes it did not prove (an agent_friction), under the subject "bridge:<reason>", one count per
+    // warning (BRIDGE_WARNINGS). The changes are only counted: their QNames are the customer's and never leave.
     F.collectBridgeWarning = function (options) {
       options = options || {};
       var reason = trim(options.reason);
@@ -1108,7 +1267,10 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
         finding.summary = count + " change(s) of the turn not proven after their last change"
           + (order.length ? " (" + order.map(function (k) { return kinds[k] + " " + k; }).join(", ") + (count > items.length ? ", of " + items.length + " listed" : "") + ")" : "")
           + "; the agent was " + (options.nudged === true ? "" : "not ") + "nudged to prove them.";
-        return F.add("runtime_error", finding, options);
+        // A turn that left changes unproven did run: the agent skipped a proof, the runtime did not fail (group 4adedf79).
+        finding.area = "proof";
+        finding.severity = "low";
+        return F.add("agent_friction", finding, options);
       }
       // The enum values of a refusal of Vibe's core (invalid_state, reconfigure, running) and the code of a failed call
       // are words of the product: kept in the template and said again in the summary.
