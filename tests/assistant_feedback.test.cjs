@@ -1422,8 +1422,8 @@ test('a requestable run, a named error and a stopped batch are errors, whole or 
     // The error object the MCP lifts into a result.
     [{ error: { code: '-1', message: 'Unknown project Demo', details: long } }, 'Unknown project Demo', 'details'],
     // A batch that stopped: its own message (filtered by the MCP) before the message of its operation.
-    [{ status: 'failed', message: 'Batch apply stopped on error at op2: Unknown property.', operations: [{ opId: 'op2', status: 'error', message: 'Step detail', details: long }] }, 'Batch apply stopped on error at op2: Unknown property.', 'operations'],
-    [{ status: 'failed', message: 'Batch call stopped on error at c1: Connector not found.', operations: [{ opId: 'c1', status: 'failed', errors: [{ message: 'Other', details: long }] }] }, 'Batch call stopped on error at c1: Connector not found.', 'operations']
+    [{ status: 'failed', message: 'Batch apply stopped on error at op2: Unknown property.', operations: [{ opId: 'op2', status: 'error', message: 'Step detail', details: long }] }, 'Batch apply stopped on error at an operation: Unknown property.', 'operations'],
+    [{ status: 'failed', message: 'Batch call stopped on error at c1: Connector not found.', operations: [{ opId: 'c1', status: 'failed', errors: [{ message: 'Other', details: long }] }] }, 'Batch call stopped on error at a call: Connector not found.', 'operations']
   ];
   for (const [answer, message, mark] of failures) {
     const bare = JSON.stringify(answer);
@@ -1648,9 +1648,9 @@ const TRIAL_2 = {
   errorStep: [{ code: '-1', message: 'Client Jean Dupont introuvable a Toulouse', attr: { project: 'R1222', sequence: 'crm', type: 'project' },
     failure: { step: 'R1222.sq:crm.st:Error structure (XMLErrorStep)', cause: 'Client Jean Dupont introuvable a Toulouse' } },
   'error step of the project in XMLErrorStep.'],
-  postgresFr: [{ code: '-1', message: 'Step R1222.sq:crm.st:Insert (SqlTransactionStep) failed: ERREUR: la nouvelle ligne de la relation « clients » viole la contrainte de vérification « ck_cp ». '
+  postgresFr: [{ code: '-1', message: 'Step R1222.sq:crm.st:Insert (TransactionStep) failed: ERREUR: la nouvelle ligne de la relation « clients » viole la contrainte de vérification « ck_cp ». '
     + 'Détail : La ligne en échec contient (12, Jean Dupont, null, 3 rue des Lilas, Toulouse). État SQL : 23514', exception: 'org.postgresql.util.PSQLException' },
-  'database error org.postgresql.util.PSQLException SQLSTATE 23514 in SqlTransactionStep: check constraint violation.'],
+  'database error org.postgresql.util.PSQLException SQLSTATE 23514 in TransactionStep: check constraint violation.'],
   postgresNested: [{ code: '-1', message: 'ERROR: new row for relation "clients" violates check constraint "ck_nom". Detail: Failing row contains (12, Martin (née Dupont (Jeanne)), Toulouse).',
     exception: 'org.postgresql.util.PSQLException' }, 'database error org.postgresql.util.PSQLException: check constraint violation.'],
   sqlServerFr: [{ code: '-1', message: 'Violation de la contrainte PRIMARY KEY « PK_clients ». Impossible d\'insérer une clé en double dans l\'objet « dbo.clients ». Valeur de clé dupliquée : (Jean Dupont, 12).',
@@ -1677,7 +1677,7 @@ test('the error of a run of the project is said only with items of a closed list
   const engine = {
     compile: 'JavaScript engine error in SimpleStep: syntax error.',
     runtime: 'JavaScript engine error TypeError in SimpleStep: cannot read a property of null.',
-    parse: 'JavaScript engine error SyntaxError in SimpleStep.',
+    parse: 'JavaScript engine error SyntaxError in SimpleStep: a JSON text could not be parsed.',
     wrapped: 'Java exception java.net.MalformedURLException in SimpleStep.',
     includer: 'JavaScript engine error in SimpleStep: syntax error.',
     thrower: 'script error the project threw in SimpleStep.',
@@ -1737,7 +1737,7 @@ test('the error of a run of the project is said only with items of a closed list
   // could not complete. They keep their text, masked as our tools' errors are.
   const refusal = { code: '-1', message: 'There is no sequence named rpca_setActive in project R1222.', details: 'A Javascript error has occured: Error: There is no sequence named rpca_setActive in project R1222. (js/util.js#1114)',
     attr: { project: 'lib_ConvertigoMCP', sequence: 'tools_requestable_execute', type: 'c8o' } };
-  assert.equal(F.errorMessage(wrapResult(refusal), false, 'mcp_Convertigo.requestable_execute'), 'There is no sequence named <name> in project R1222.');
+  assert.equal(F.errorMessage(wrapResult(refusal), false, 'mcp_Convertigo.requestable_execute'), 'There is no sequence named <name> in project <name>.');
   const transport = JSON.stringify({ type: 'failure', content: [], error: { code: 'mcp_transport_failed', message: 'The provided tool call failed. Listing the server\'s tools failed before the call, so the tool did not run.', retryable: false } });
   assert.match(F.errorMessage(transport, true, 'mcp_Convertigo.requestable_execute'), /^The provided tool call failed\..*\[mcp_transport_failed\]$/);
   // the report filed says the same
@@ -1756,7 +1756,7 @@ test('a batch with a failed run is reported with the number and the families of 
   const partial = { status: 'partial', message: 'Batch call completed with errors. Runs that answered an error: b (' + run.requestable + '): ' + cause
     + '; c (R1222.crm): TypeError: Impossible de lire la propriété "nom" de null; d (R1222.list): Client Jean Dupont introuvable (+2 more in calls[].errors).', calls: [runFailed] };
   assert.equal(F.errorMessage(wrapResult(partial)),
-    'Batch call completed with errors. Runs that answered an error: 5 (JavaScript engine error TypeError: cannot read a property of null; error).');
+    'Batch call completed with errors. Runs that answered an error: more than 3 (JavaScript engine error TypeError: cannot read a property of null; error).');
   // without the list in its message (a cut answer), its calls say it
   assert.equal(F.errorMessage(wrapResult({ status: 'partial', message: 'Batch call completed with errors.', calls: [runFailed] })), 'Batch call completed with errors.');
   // a partial batch without a failed run: nothing
@@ -1764,10 +1764,10 @@ test('a batch with a failed run is reported with the number and the families of 
   assert.equal(F.errorMessage(wrapResult({ status: 'partial', message: 'Batch call completed with errors. Not applied: a: Unknown property label.' })), '');
   // stopped on a call of a tool that runs the project, or on our own tool
   assert.equal(F.errorMessage(wrapResult({ status: 'failed', message: 'Batch call stopped on error at b (requestable-execute): Client Jean Dupont introuvable a Toulouse.' })),
-    'Batch call stopped on error at b (requestable-execute): error.');
+    'Batch call stopped on error at a call (requestable-execute): error.');
   const stopped = 'Batch call stopped on error at c (databaseobject-tree-apply): Unknown property foo. Runs that answered an error: b (' + run.requestable + '): ' + cause + '.';
   assert.equal(F.errorMessage(wrapResult({ status: 'failed', message: stopped })),
-    'Batch call stopped on error at c (databaseobject-tree-apply): Unknown property foo. Runs that answered an error: 1 (error).');
+    'Batch call stopped on error at a call (databaseobject-tree-apply): Unknown property foo. Runs that answered an error: 1 (error).');
   F.collectToolError({ tool: 'mcp__convertigo__batch-call', message: F.errorMessage(wrapResult(partial)) });
   assert.ok(!LEAKS.test(JSON.stringify(F.pending())));
 });
@@ -1792,7 +1792,7 @@ test('a step of the project relayed by another tool says only its family; our ow
   assert.equal(F.errorMessage(wrapResult({ code: '-1', message: 'target: Database object not found: Client Jean Dupont. QName shape: <Project>.sq:<sequence>' })),
     'target: Database object not found: <name>. QName shape: <Project>.sq:<sequence>');
   assert.equal(F.errorMessage(wrapResult({ status: 'failed', message: "Batch apply stopped on error at op1: Unknown property 'label'." })),
-    "Batch apply stopped on error at op1: Unknown property 'label'.");
+    "Batch apply stopped on error at an operation: Unknown property 'label'.");
 });
 
 test('from the Bridge events to the outbox: every form of the second trial is filed without a word of the project', () => {
@@ -1917,4 +1917,188 @@ test('reports an older version queued are dropped before anything is sent; a rep
   const posted = store.posts.map(p => JSON.parse(p.reports)).flat();
   assert.deepEqual(posted.map(r => r.reportId).sort(), ['old-3', 'report-0001']);
   assert.ok(!/Dupont|Toulouse/.test(JSON.stringify(posted)));
+});
+
+// The rule, rather than its cases: what a report says of a run of the project that failed, of a refusal of the tools that
+// run it, or of the runs of a batch, holds only words of a constant vocabulary (F.reportVocabulary: constant phrases, the
+// Java classes, step kinds and JavaScript error types of the closed lists, a known SQLSTATE), and a numeric code of a
+// database only when the engine gives the run's exception as a database driver's. Checked on texts made to imitate each
+// item of the lists with a customer's data, in every field of a run's error and every shape of the tools' answers, and on
+// the real answers of an engine, their attributes included.
+test('a report of a failed run holds only words of a constant vocabulary, whatever the texts imitate', () => {
+  const { F } = feedback({ settings: { mode: 'ask' } });
+  const V = F.reportVocabulary();
+  const strip = token => token.replace(/^[(]+/, '').replace(/[).,:;]+$/, '');
+  const words = new Set();
+  const constants = V.phrases.concat(['Batch call completed with errors.', 'Batch call completed with warnings.', 'requestable-execute', 'sql-select']);
+  for (const phrase of constants) {
+    for (const token of phrase.split(/\s+/)) {
+      if (strip(token).length) {
+        words.add(strip(token));
+      }
+    }
+  }
+  const classes = new Set(V.javaClasses);
+  const steps = new Set(V.stepKinds);
+  const types = new Set(V.jsErrorTypes);
+  assert.ok(classes.size > 400 && steps.size > 90);
+  assert.ok(!classes.has('java.lang.DupontException') && !steps.has('DupontToulouseStep'));
+  const DATA = /Dupont|Toulouse|Martin|Lilas|Hunter|DUPON|PARIS|23DUP|310005|31000|Mairie|Suivi|Oréal|bloqu|dossier de/i;
+  let reports = 0;
+  const check = (report, where, databaseError) => {
+    assert.ok(!DATA.test(report), where + ' => ' + report);
+    assert.ok(!DATA.test(F.template(report, [], [])), where + ' => template ' + F.template(report, [], []));
+    let rest = report.replace(/\bSQLSTATE ([0-9A-Z]{5})\b/g, (all, code) => {
+      assert.ok(V.sqlState(code), where + ' => SQLSTATE ' + code);
+      return 'SQLSTATE';
+    });
+    rest = rest.replace(/\b(?:ORA-\d{5}|SQL Server error \d{3,6}|error code -?\d{1,6})\b/g, code => {
+      assert.ok(databaseError === true, where + ' => a numeric code without a driver exception: ' + code);
+      return '';
+    });
+    for (const raw of rest.split(/\s+/)) {
+      const token = strip(raw);
+      if (!token.length || words.has(token) || classes.has(token) || steps.has(token) || types.has(token)) {
+        continue;
+      }
+      assert.ok(/^[123]$/.test(token) && report.includes('Runs that answered an error: '), where + ' => "' + token + '" in: ' + report);
+    }
+    if (report.length) {
+      reports++;
+    }
+  };
+
+  // Texts made to imitate each item of the lists, a family or a phrase of our tools, with a customer's data.
+  const forged = [
+    'Wrapped fr.mairie.toulouse.dossier.Suivi$DossierDupontException: Client Dupont (js/a.js#1)',
+    'java.lang.DupontException: Client Dupont',
+    'com.twinsoft.convertigo.engine.DupontToulouseError: Lilas',
+    'org.postgresql.util.DupontException: ERROR: Toulouse',
+    'SQLSTATE DUPON SQLException Dupont',
+    'État SQL : PARIS',
+    'SQLState: 23DUP Client Dupont',
+    'SQL error code: 310005',
+    'java.sql.SQLException: Error Code: 310005 Dupont',
+    'ORA-31000: Client Dupont',
+    'Msg 310005, Level 16, Dupont',
+    'ERROR 3100 (DUPON): Dupont',
+    'Step Client (DupontToulouseStep) failed: Toulouse',
+    'Step Mairie.sq:crm.st:Dupont (DupontStep) failed: Toulouse',
+    'TypeError: Cannot read property "Dupont" from undefined',
+    'Impossible de changer la propriété "Dupont" de undefined en "Toulouse"',
+    'SyntaxError: Unexpected token: Dupont',
+    'For input string: "Dupont"',
+    'A Javascript error has occured: Error: Client Dupont (expression#1)',
+    'There is no sequence named Dupont in project DossierDupont.',
+    'Read timed out Dupont',
+    'ERROR: duplicate key value violates unique constraint "uk". Key (nom)=(Dupont) already exists.',
+    'Not applied: Jean Dupont Toulouse',
+    'Runs that answered an error: dossier de Jean Dupont (Mairie.crm): Dupont',
+    'Batch call stopped on error at dossier de Jean Dupont (sql-select): Toulouse',
+    'Refused without running anything: Mairie.crm already failed in this conversation with this same SQL and these same values, on "Client "Dupont" bloqué", an error the database gives',
+    'Refused without running anything: this same run of Mairie.crm, with the same code, already failed 2 times on this error: "A Javascript error has occured: Dupont"',
+    'Client Jean Dupont bloqué, contacter Mme Martin',
+    "L'Oréal Dupont 'Toulouse' (+310005 more in calls[].errors)"
+  ];
+  const attr = type => ({ project: 'Mairie', sequence: 'crm', type });
+  const base = type => ({ code: '-1', message: 'An exception occured while executing step', details: '', engineMessage: '',
+    exception: 'com.twinsoft.convertigo.engine.EngineException', failure: { step: 'Mairie.sq:crm.st:Script (SimpleStep)', cause: '' },
+    stacktrace: 'com.twinsoft.convertigo.engine.EngineException: An exception occured while executing step', attr: attr(type) });
+  const fields = [
+    ['message', (e, v) => { e.message = v; }], ['details', (e, v) => { e.details = v; }], ['engineMessage', (e, v) => { e.engineMessage = v; }],
+    ['exception', (e, v) => { e.exception = v; }], ['failure.step', (e, v) => { e.failure.step = v; }],
+    ['failure.exception', (e, v) => { e.failure.exception = v; }], ['failure.cause', (e, v) => { e.failure.cause = v; }],
+    ['stacktrace', (e, v) => { e.stacktrace += '\nCaused by: ' + v; }]
+  ];
+  const run = e => ({ result: { requestable: 'Mairie.crm', status: 'error', truncated: false, error: e } });
+  const shapes = [
+    ['requestable-execute', e => wrapResult(run(e))],
+    ['requestable-execute', e => JSON.stringify(run(e))],
+    ['requestable-execute', e => JSON.stringify(run(e)).slice(0, 160)],
+    ['requestable-execute', e => JSON.stringify(run(e)).slice(0, 420)],
+    ['requestable-execute', e => wrapResult({ status: 'error', error: e })],
+    ['requestable-execute', e => wrapResult(e)],
+    ['sql-select', e => wrapResult({ status: 'error', error: e })],
+    ['sql-select', e => wrapResult(e)]
+  ];
+  for (const value of forged) {
+    for (const [field, set] of fields) {
+      for (const type of ['c8o', 'project']) {
+        for (const [tool, shape] of shapes) {
+          const error = base(type);
+          set(error, value);
+          check(F.errorMessage(shape(error), false, 'mcp__convertigo__' + tool), field + ' / ' + tool);
+        }
+      }
+    }
+    for (const tool of ['requestable-execute', 'sql-select']) {
+      // the text of a failed call alone
+      check(F.errorMessage(value, true, 'mcp__convertigo__' + tool), 'text / ' + tool);
+    }
+  }
+
+  // Our tools that run the project: their phrases, with the agent's names and the project's texts in them, as the engine
+  // answers what the MCP threw (its attributes name lib_ConvertigoMCP).
+  const ours = cause => [
+    ['sql-select', 'sql-select: the database refused the statement: ' + cause + ' (nothing was changed; the connection is read-only).'],
+    ['sql-select', 'sql-select: project DossierDupont is not loaded (project-list shows the loaded projects).'],
+    ['sql-select', 'sql-select: connector Dupont is not an SQL connector of DossierDupont (its SQL connectors: Toulouse, Martin).'],
+    ['sql-select', 'sql-select: connector is required: DossierDupont has several SQL connectors (Dupont, Toulouse).'],
+    ['sql-select', 'sql-select: DossierDupont has no SQL connector.'],
+    ['sql-select', 'sql-select: could not connect to the database of connector DossierDupont.Toulouse: ' + cause + '. Calling sql-select again gives the same error: read the data through one of its transactions with requestable-execute (DossierDupont.Toulouse.list), or fix the connection settings of the connector.'],
+    ['sql-select', 'sql-select: could not connect to the database of connector DossierDupont.Toulouse: its password is empty on this Studio (' + cause + '). sql-select signs in with the connector\'s own user and password only.'],
+    ['sql-select', 'sql-select: "DELETE" is not a read: this tool reads data only.'],
+    ['sql-select', cause],
+    ['requestable-execute', 'There is no project named DossierDupont in the workspace.'],
+    ['requestable-execute', 'There is no connector named Toulouse in project DossierDupont. Its connectors: Dupont, Martin.'],
+    ['requestable-execute', 'There is no transaction named Dupont in connector Toulouse of project DossierDupont. Its transactions: Martin.'],
+    ['requestable-execute', 'There is no sequence named Dupont in project DossierDupont.'],
+    ['requestable-execute', 'before[0] Mairie.login answered an error: ' + cause + '. Mairie.crm was not run.'],
+    ['requestable-execute', 'before[1] Mairie.login failed: ' + cause + ' Mairie.crm was not run.'],
+    ['requestable-execute', 'Mairie.init empties or drops tables that hold rows: dupont_clients, toulouse. On an app in use that deletes the user\'s data.'],
+    ['requestable-execute', 'variables must be a JSON object: ' + cause],
+    ['requestable-execute', 'Refused without running anything: Mairie.crm already failed in this conversation with this same SQL and these same values, on "' + cause + '", an error the database gives while it reads the statement: it fails again.'],
+    ['requestable-execute', 'Refused without running anything: this same run of Mairie.crm, with the same code and the same values, already failed 2 times in this conversation on this error, with nothing written since: "' + cause + '". Running it again as it is gives that error.'],
+    ['requestable-execute', 'Refused without running anything: before[0] Mairie.login already answered an error in this conversation with these same values. Mairie.crm was not run.'],
+    ['requestable-execute', cause]
+  ];
+  const own = message => ({ code: '-1', message, details: 'A Javascript error has occured: Error: ' + message + ' (js/util.js#1262)',
+    exception: 'com.twinsoft.convertigo.engine.EngineException', attr: { project: 'lib_ConvertigoMCP', sequence: 'tools_x', type: 'c8o' } });
+  for (const value of forged) {
+    for (const [tool, message] of ours(value)) {
+      const where = 'ours / ' + tool + ': ' + message.slice(0, 60);
+      check(F.errorMessage(wrapResult(own(message)), false, 'mcp__convertigo__' + tool), where);
+      check(F.errorMessage(wrapResult({ status: 'error', error: own(message) }), false, 'mcp__convertigo__' + tool), where);
+      check(F.errorMessage(message, true, 'mcp__convertigo__' + tool), where + ' (text)');
+      // a batch stopped on that call, with an id the agent chose, its runs that answered an error and its changes not applied
+      for (const id of ['dossier de Jean Dupont', 'call_2', 'Dupont: Toulouse']) {
+        const stopped = 'Batch call stopped on error at ' + id + ' (' + tool + '): ' + message.split('\n')[0] + '.';
+        check(F.errorMessage(wrapResult({ status: 'failed', message: stopped }), false, 'mcp__convertigo__batch-call'), 'batch / ' + where);
+        const partial = 'Batch call completed with errors. Runs that answered an error: ' + id + ' (Mairie.crm): ' + value + '; b (Mairie.list): '
+          + value + ' Not applied: ' + id + ': ' + value + '; c: Toulouse.';
+        check(F.errorMessage(wrapResult({ status: 'partial', message: partial, calls: [{ callId: 'b', status: 'failed', errors: [{ code: 'run_failed', message: value }] }] }),
+          false, 'mcp__convertigo__batch-call'), 'batch partial / ' + where);
+      }
+    }
+  }
+
+  // A numeric code is said only when the engine gives the exception of a database driver.
+  const driver = { code: '-1', message: 'ORA-00001: unique constraint (DUPONT.UK) violated', exception: 'java.sql.SQLIntegrityConstraintViolationException', attr: attr('c8o') };
+  const withCode = F.errorMessage(wrapResult(run(driver)), false, 'mcp__convertigo__requestable-execute');
+  assert.equal(withCode, RUN + 'database error java.sql.SQLIntegrityConstraintViolationException ORA-00001: duplicate key.');
+  check(withCode, 'driver', true);
+  const forgedCode = { code: '-1', message: 'ORA-31000: Client Dupont', exception: 'fr.mairie.DupontException', attr: attr('project') };
+  assert.equal(F.errorMessage(wrapResult(run(forgedCode)), false, 'mcp__convertigo__requestable-execute'), RUN + 'database error (a class of the project).');
+
+  // The real answers of a French 8.5 engine and the forms of the second trial, with the attributes the engine gives them.
+  const real = Object.values(R1222.errors).concat(Object.values(TRIAL_2).map(([error]) => error));
+  for (const error of real) {
+    const withAttr = Object.assign({ attr: attr('c8o') }, error);
+    check(F.errorMessage(wrapResult(run(withAttr)), false, 'mcp__convertigo__requestable-execute'), 'real: ' + error.message.slice(0, 60));
+  }
+  check(F.errorMessage(wrapResult(R1222.batchRunPayload), false, 'mcp__convertigo__batch-call'), 'real batch');
+  const refusal = F.errorMessage(wrapResult(own(R1222.refusal)), false, 'mcp__convertigo__requestable-execute');
+  assert.equal(refusal, 'Refused without running anything: the same run, with the same code and values, already failed in this conversation.');
+  check(refusal, 'real refusal');
+  assert.ok(reports > 8000, String(reports));
 });

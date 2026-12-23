@@ -294,9 +294,13 @@ rediscovering the same context.
 - Feedback reports (`js/agent_feedback.js`, docs/tigo-feedback.md "Masking") never send the text of an error of a run of
   the customer's project, whatever its form: `runReport` says it with items of a closed list only (what failed, the
   family, the JavaScript type, the whole Java class, a SQLSTATE, the step kind, a known engine message without its
-  values). Do not add masking patterns for run errors: add a family or a known message. Our own tools' errors keep their
-  text, the names the agent asked for marked. A `partial` batch with a failed run is reported. Reports queued with
-  older rules (`MASKING`) are dropped before a send. Cover with `node --test tests/assistant_feedback.test.cjs`.
+  values). No item is taken for its form: Java classes of `KNOWN_JAVA_CLASSES` (JRE, engine jars, drivers), step kinds
+  of `STEP_KINDS`, a SQLSTATE of a known class, a numeric database code only with a driver exception the engine gives.
+  Do not add masking patterns for run errors: add a family or a known message. The refusals of `requestable-execute`
+  and `sql-select` are constant sentences (`OWN_RUN_REFUSALS`); batches never send a call id or a `Not applied` text.
+  Every word of such a report is in `F.reportVocabulary()` (vocabulary test). Our other tools' errors keep their text,
+  the names the agent asked for marked. A `partial` batch with a failed run is reported. Reports queued with older rules
+  (`MASKING`) are dropped before a send. Cover with `node --test tests/assistant_feedback.test.cjs`.
 
 ## UI Expectations
 

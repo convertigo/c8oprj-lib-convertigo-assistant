@@ -38,7 +38,7 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
   // The version of the rules a waiting report was masked with. A report an older version queued (its error texts read
   // with rules since found to let customer data through) cannot be masked again from its template alone: it is dropped
   // before anything is sent, but a report the user wrote and chose to send (user_report), masked again as always.
-  var MASKING = 2;
+  var MASKING = 3;
   var MAX_PENDING = 100;
   // A server keeps the reports of each of its users: fewer for each.
   var MAX_PENDING_SERVER = 50;
@@ -413,10 +413,18 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     }
     // A loopback address the masking kept (127.0.0.1:<port>).
     text = text.replace(/\b(?:127(?:\.\d{1,3}){3}|0\.0\.0\.0)\b/g, protect);
-    // The items of the closed list a run's error is said with (runReport): a whole Java class, a SQLSTATE or the error
-    // code of a database, in the exact forms the report writes them.
-    text = text.replace(/\b(?:[a-z][a-z0-9_]*\.){2,}[A-Z][A-Za-z0-9_$]*(?:Exception|Error)\b/g, protect);
-    text = text.replace(/\b(?:SQLSTATE [0-9A-Z]{5}|ORA-\d{5}|SQL Server error \d{3,6}|error code -?\d{1,6})\b/g, protect);
+    // The items of the closed lists a run's error is said with (runReport): a Java class of KNOWN_JAVA_CLASSES, a known
+    // SQLSTATE, and the numeric code of a database only where the report writes it, after its family and class.
+    text = text.replace(/\bdatabase error((?: (?:(?:[a-z][a-z0-9_]*\.){2,}[A-Z][A-Za-z0-9_$]*|\(a class of the project\)))?) (ORA-\d{5}|SQL Server error \d{3,6}|error code -?\d{1,6})\b/g,
+      function (all, classPart, code) {
+        return "database error" + classPart + " " + protect(code);
+      });
+    text = text.replace(/\b(?:[a-z][a-z0-9_]*\.){2,}[A-Z][A-Za-z0-9_$]*(?:Exception|Error)\b/g, function (name) {
+      return knownJavaClass(name) ? protect(name) : name;
+    });
+    text = text.replace(/\bSQLSTATE ([0-9A-Z]{5})\b/g, function (all, code) {
+      return knownSqlState(code) ? protect(all) : all;
+    });
     text = text.replace(/'[^']*'|"[^"]*"|`[^`]*`|«[^»]*»|“[^”]*”/g, "…");
     // Nested quotes pair the wrong way and leave what they held between two marks ("…Smith…Paris…"): one value.
     text = text.replace(/…(?:[^\s…]{1,80}…)+/g, "…");
@@ -847,31 +855,284 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
   var THROWN_SCRIPT_ERROR = /A Javascript error has occured: /;
   var ENGINE_SCRIPT_ERROR = /A Javascript (?:runtime|evaluation) error has occured/;
   var JS_ERROR_TYPE = /(?:^|[\s:(])(TypeError|ReferenceError|SyntaxError|RangeError|InternalError|EvalError|URIError)(?=:|\s|$)/;
-  // A Java class, package and all: lower-case package names, then a class ending in Exception or Error.
+  // The families a run's error is said with.
+  var RUN_FAMILIES = {
+    thrown: "script error the project threw",
+    errorStep: "error step of the project",
+    notFound: "requestable not found",
+    accessRefused: "access refused",
+    timeout: "timeout",
+    database: "database error",
+    java: "Java exception",
+    javascript: "JavaScript engine error",
+    engine: "engine error",
+    projectAnswered: "error the project answered",
+    error: "error"
+  };
+  var JS_ERROR_TYPES = ["TypeError", "ReferenceError", "SyntaxError", "RangeError", "InternalError", "EvalError", "URIError"];
+  // What looks like a Java class, package and all: lower-case package names, then a class ending in Exception or Error.
+  // Its form says nothing of whose it is: only a class of KNOWN_JAVA_CLASSES is named.
   var JAVA_CLASS = /\b((?:[a-z][a-z0-9_]*\.){2,}[A-Z][A-Za-z0-9_$]*(?:Exception|Error))\b/g;
   // The engine's own wrappers, which say nothing of the cause; Rhino's say which family it is.
   var GENERIC_CLASSES = /^(?:com\.twinsoft\.convertigo\.engine\.(?:EngineException|ConvertigoException)|java\.lang\.(?:Exception|RuntimeException|Error)|org\.mozilla\.javascript\.[A-Za-z]+)$/;
-  var PROJECT_ERROR_STEPS = /^(?:XMLErrorStep|ErrorStep|JsonErrorStep)$/;
+  // The Java classes a report may name, a closed list by package: the exceptions and errors of the Java runtime (JRE 25),
+  // of the engine and of the libraries and database drivers a Convertigo 8.5 engine ships (read in its jars on
+  // 23/12/2026), and of the drivers it expects without shipping them (MySQL, SQL Server, Oracle, DB2: their published
+  // names). Any other class is the project's or of a library it added: a report says so, never its name.
+  var KNOWN_JAVA_CLASSES = {
+    "com.fasterxml.jackson.core": "JacksonException JsonGenerationException JsonParseException " +
+      "JsonProcessingException",
+    "com.fasterxml.jackson.core.exc": "InputCoercionException StreamConstraintsException StreamReadException " +
+      "StreamWriteException",
+    "com.fasterxml.jackson.core.io": "JsonEOFException",
+    "com.fasterxml.jackson.databind": "DatabindException JsonMappingException RuntimeJsonMappingException",
+    "com.fasterxml.jackson.databind.exc": "IgnoredPropertyException InvalidDefinitionException " +
+      "InvalidFormatException InvalidNullException InvalidTypeIdException MismatchedInputException " +
+      "PropertyBindingException UnrecognizedPropertyException ValueInstantiationException",
+    "com.fasterxml.jackson.dataformat.yaml": "JacksonYAMLParseException",
+    "com.fasterxml.jackson.dataformat.yaml.snakeyaml.error": "MarkedYAMLException YAMLException",
+    "com.ibm.db2.jcc.am": "DisconnectNonTransientConnectionException SqlDataException SqlException " +
+      "SqlIntegrityConstraintViolationException SqlNonTransientConnectionException SqlSyntaxErrorException " +
+      "SqlTransactionRollbackException",
+    "com.microsoft.sqlserver.jdbc": "SQLServerException",
+    "com.mysql.cj.exceptions": "CJCommunicationsException CJException DataConversionException DataReadException " +
+      "UnableToConnectException WrongArgumentException",
+    "com.mysql.cj.jdbc.exceptions": "CommunicationsException MySQLQueryInterruptedException MySQLTimeoutException " +
+      "MySQLTransactionRollbackException MysqlDataTruncation",
+    "com.twinsoft.convertigo.beans": "CheckBeans$Error",
+    "com.twinsoft.convertigo.beans.connectors": "ConnectionException",
+    "com.twinsoft.convertigo.beans.core": "SequenceTimeoutException SourceNotFoundException " +
+      "TransactionTimeoutException",
+    "com.twinsoft.convertigo.beans.steps": "StepException",
+    "com.twinsoft.convertigo.engine": "AuthenticationException ConvertigoError ConvertigoException " +
+      "DatabaseObjectFoundException EngineException InvalidOperationException InvalidSourceException " +
+      "JavelinException KeyExpiredException MaxCvsExceededException MaxNumberOfContextsException " +
+      "ObjectWithSameNameException ProjectInMigrationProcessException ProjectSources$CompilationException " +
+      "RequestableUnavailableException UndefinedSymbolsException VersionException",
+    "com.twinsoft.convertigo.engine.admin.services": "ServiceException",
+    "com.twinsoft.convertigo.engine.billing": "BillingException",
+    "com.twinsoft.convertigo.engine.flow.rows": "RowStreamException",
+    "com.twinsoft.convertigo.engine.providers.couchdb": "CouchClientException",
+    "com.twinsoft.convertigo.engine.sessions": "SessionStoreUnavailableException",
+    "com.twinsoft.convertigo.engine.studio": "StudioPsc$PscException",
+    "com.twinsoft.convertigo.engine.util": "DirClassLoader$MissingClassException RemoteAdminException",
+    "java.io": "CharConversionException EOFException FileNotFoundException IOError IOException " +
+      "InterruptedIOException InvalidClassException InvalidObjectException NotActiveException " +
+      "NotSerializableException ObjectStreamException OptionalDataException StreamCorruptedException " +
+      "SyncFailedException UTFDataFormatException UncheckedIOException UnsupportedEncodingException " +
+      "WriteAbortedException",
+    "java.lang": "AbstractMethodError ArithmeticException ArrayIndexOutOfBoundsException ArrayStoreException " +
+      "AssertionError BootstrapMethodError ClassCastException ClassCircularityError ClassFormatError " +
+      "ClassNotFoundException CloneNotSupportedException EnumConstantNotPresentException Error Exception " +
+      "ExceptionInInitializerError IllegalAccessError IllegalAccessException IllegalArgumentException " +
+      "IllegalCallerException IllegalMonitorStateException IllegalStateException IllegalThreadStateException " +
+      "IncompatibleClassChangeError IndexOutOfBoundsException InstantiationError InstantiationException " +
+      "InternalError InterruptedException LayerInstantiationException LinkageError MatchException " +
+      "NegativeArraySizeException NoClassDefFoundError NoSuchFieldError NoSuchFieldException NoSuchMethodError " +
+      "NoSuchMethodException NullPointerException NumberFormatException OutOfMemoryError " +
+      "ReflectiveOperationException RuntimeException SecurityException StackOverflowError " +
+      "StringIndexOutOfBoundsException TypeNotPresentException UnknownError UnsatisfiedLinkError " +
+      "UnsupportedClassVersionError UnsupportedOperationException VerifyError VirtualMachineError " +
+      "WrongThreadException",
+    "java.lang.reflect": "GenericSignatureFormatError InaccessibleObjectException InvocationTargetException " +
+      "MalformedParameterizedTypeException MalformedParametersException UndeclaredThrowableException",
+    "java.net": "BindException ConnectException HttpRetryException MalformedURLException NoRouteToHostException " +
+      "PortUnreachableException ProtocolException SocketException SocketTimeoutException URISyntaxException " +
+      "UnknownHostException UnknownServiceException",
+    "java.net.http": "HttpConnectTimeoutException HttpTimeoutException WebSocketHandshakeException",
+    "java.nio": "BufferOverflowException BufferUnderflowException InvalidMarkException ReadOnlyBufferException",
+    "java.nio.charset": "CharacterCodingException CoderMalfunctionError IllegalCharsetNameException " +
+      "MalformedInputException UnmappableCharacterException UnsupportedCharsetException",
+    "java.nio.file": "AccessDeniedException AtomicMoveNotSupportedException ClosedDirectoryStreamException " +
+      "ClosedFileSystemException ClosedWatchServiceException DirectoryIteratorException " +
+      "DirectoryNotEmptyException FileAlreadyExistsException FileSystemAlreadyExistsException " +
+      "FileSystemException FileSystemLoopException FileSystemNotFoundException InvalidPathException " +
+      "NoSuchFileException NotDirectoryException NotLinkException ProviderMismatchException " +
+      "ProviderNotFoundException ReadOnlyFileSystemException",
+    "java.security": "AccessControlException DigestException GeneralSecurityException " +
+      "InvalidAlgorithmParameterException InvalidKeyException InvalidParameterException KeyException " +
+      "KeyManagementException KeyStoreException NoSuchAlgorithmException NoSuchProviderException " +
+      "PrivilegedActionException ProviderException SignatureException UnrecoverableEntryException " +
+      "UnrecoverableKeyException",
+    "java.security.cert": "CRLException CertPathBuilderException CertPathValidatorException CertStoreException " +
+      "CertificateEncodingException CertificateException CertificateExpiredException " +
+      "CertificateNotYetValidException CertificateParsingException CertificateRevokedException",
+    "java.security.spec": "InvalidKeySpecException InvalidParameterSpecException",
+    "java.sql": "BatchUpdateException SQLClientInfoException SQLDataException SQLException " +
+      "SQLFeatureNotSupportedException SQLIntegrityConstraintViolationException " +
+      "SQLInvalidAuthorizationSpecException SQLNonTransientConnectionException SQLNonTransientException " +
+      "SQLRecoverableException SQLSyntaxErrorException SQLTimeoutException SQLTransactionRollbackException " +
+      "SQLTransientConnectionException SQLTransientException",
+    "java.text": "ParseException",
+    "java.time": "DateTimeException",
+    "java.time.format": "DateTimeParseException",
+    "java.time.temporal": "UnsupportedTemporalTypeException",
+    "java.time.zone": "ZoneRulesException",
+    "java.util": "ConcurrentModificationException DuplicateFormatFlagsException EmptyStackException " +
+      "FormatFlagsConversionMismatchException FormatterClosedException IllegalFormatArgumentIndexException " +
+      "IllegalFormatCodePointException IllegalFormatConversionException IllegalFormatException " +
+      "IllegalFormatFlagsException IllegalFormatPrecisionException IllegalFormatWidthException " +
+      "IllformedLocaleException InputMismatchException InvalidPropertiesFormatException " +
+      "MissingFormatArgumentException MissingFormatWidthException MissingResourceException " +
+      "NoSuchElementException ServiceConfigurationError TooManyListenersException " +
+      "UnknownFormatConversionException UnknownFormatFlagsException",
+    "java.util.concurrent": "BrokenBarrierException CancellationException CompletionException ExecutionException " +
+      "RejectedExecutionException StructureViolationException TimeoutException",
+    "java.util.regex": "PatternSyntaxException",
+    "java.util.zip": "DataFormatException ZipError ZipException",
+    "javax.crypto": "AEADBadTagException BadPaddingException DecapsulateException ExemptionMechanismException " +
+      "IllegalBlockSizeException NoSuchPaddingException ShortBufferException",
+    "javax.mail": "AuthenticationFailedException FolderClosedException FolderNotFoundException " +
+      "IllegalWriteException MessageRemovedException MessagingException MethodNotSupportedException " +
+      "NoSuchProviderException ReadOnlyFolderException SendFailedException StoreClosedException",
+    "javax.mail.internet": "AddressException ParseException",
+    "javax.mail.search": "SearchException",
+    "javax.naming": "AuthenticationException AuthenticationNotSupportedException CannotProceedException " +
+      "CommunicationException ConfigurationException ContextNotEmptyException InsufficientResourcesException " +
+      "InterruptedNamingException InvalidNameException LimitExceededException LinkException LinkLoopException " +
+      "MalformedLinkException NameAlreadyBoundException NameNotFoundException NamingException " +
+      "NamingSecurityException NoInitialContextException NoPermissionException NotContextException " +
+      "OperationNotSupportedException PartialResultException ReferralException ServiceUnavailableException " +
+      "SizeLimitExceededException TimeLimitExceededException",
+    "javax.naming.directory": "AttributeInUseException AttributeModificationException " +
+      "InvalidAttributeIdentifierException InvalidAttributeValueException InvalidAttributesException " +
+      "InvalidSearchControlsException InvalidSearchFilterException NoSuchAttributeException " +
+      "SchemaViolationException",
+    "javax.net.ssl": "SSLException SSLHandshakeException SSLKeyException SSLPeerUnverifiedException " +
+      "SSLProtocolException",
+    "javax.script": "ScriptException",
+    "javax.security.auth.login": "AccountException AccountExpiredException AccountLockedException " +
+      "AccountNotFoundException CredentialException CredentialExpiredException CredentialNotFoundException " +
+      "FailedLoginException LoginException",
+    "javax.xml.catalog": "CatalogException",
+    "javax.xml.crypto": "KeySelectorException MarshalException NoSuchMechanismException URIReferenceException",
+    "javax.xml.crypto.dsig": "TransformException XMLSignatureException",
+    "javax.xml.datatype": "DatatypeConfigurationException",
+    "javax.xml.parsers": "FactoryConfigurationError ParserConfigurationException",
+    "javax.xml.stream": "FactoryConfigurationError XMLStreamException",
+    "javax.xml.transform": "TransformerConfigurationException TransformerException " +
+      "TransformerFactoryConfigurationError",
+    "javax.xml.validation": "SchemaFactoryConfigurationError",
+    "javax.xml.xpath": "XPathException XPathExpressionException XPathFactoryConfigurationException " +
+      "XPathFunctionException",
+    "net.sourceforge.jtds.jdbc": "ProtocolException",
+    "oracle.jdbc": "OracleDatabaseException",
+    "org.apache.http": "ConnectionClosedException ContentTooLongException HttpException " +
+      "MalformedChunkCodingException MessageConstraintException MethodNotSupportedException " +
+      "NoHttpResponseException ParseException ProtocolException TruncatedChunkException " +
+      "UnsupportedHttpVersionException",
+    "org.apache.http.auth": "AuthenticationException InvalidCredentialsException MalformedChallengeException",
+    "org.apache.http.client": "CircularRedirectException ClientProtocolException HttpResponseException " +
+      "NonRepeatableRequestException RedirectException",
+    "org.apache.http.conn": "ConnectTimeoutException ConnectionPoolTimeoutException HttpHostConnectException " +
+      "UnsupportedSchemeException",
+    "org.apache.http.conn.ssl": "SSLInitializationException",
+    "org.apache.http.cookie": "CookieRestrictionViolationException MalformedCookieException",
+    "org.apache.http.impl.auth": "NTLMEngineException UnsupportedDigestAlgorithmException",
+    "org.apache.http.impl.client": "TunnelRefusedException",
+    "org.apache.http.impl.conn": "ConnectionShutdownException",
+    "org.apache.http.impl.cookie": "DateParseException",
+    "org.apache.http.impl.execchain": "RequestAbortedException TunnelRefusedException",
+    "org.apache.http.ssl": "SSLInitializationException",
+    "org.codehaus.jettison": "JSONSequenceTooLargeException",
+    "org.codehaus.jettison.json": "JSONException",
+    "org.hsqldb": "HsqlException",
+    "org.hsqldb.auth": "DenyException",
+    "org.hsqldb.error": "Error",
+    "org.hsqldb.lib": "AppendableException",
+    "org.hsqldb.lib.tar": "TarMalformatException",
+    "org.hsqldb.persist": "LockFile$BaseException LockFile$FileCanonicalizationException " +
+      "LockFile$FileSecurityException LockFile$LockHeldExternallyException LockFile$UnexpectedEndOfFileException " +
+      "LockFile$UnexpectedFileIOException LockFile$UnexpectedFileNotFoundException LockFile$WrongLengthException " +
+      "LockFile$WrongMagicException",
+    "org.hsqldb.server": "ServerAcl$AclFormatException ServerAcl$InternalException",
+    "org.json.simple.parser": "ParseException",
+    "org.mariadb.jdbc.export": "MaxAllowedPacketException SQLPrepareException",
+    "org.mozilla.javascript": "EcmaError EvaluatorException JavaScriptException NativeError " +
+      "NativeGenerator$GeneratorClosedException Parser$ParserException RhinoException " +
+      "ScriptRuntime$ThrowTypeError WrappedException",
+    "org.mozilla.javascript.json": "JsonParser$ParseException",
+    "org.postgresql.core": "PGBindException",
+    "org.postgresql.ssl": "DbKeyStoreSocketFactory$DbKeyStoreSocketException",
+    "org.postgresql.util": "PSQLException",
+    "org.postgresql.util.internal": "SourceStreamIOException",
+    "org.postgresql.xa": "PGXAException"
+  };
+
+  var JAVA_CLASS_SET = {};
+  (function () {
+    for (var pkg in KNOWN_JAVA_CLASSES) {
+      if (Object.prototype.hasOwnProperty.call(KNOWN_JAVA_CLASSES, pkg)) {
+        var names = KNOWN_JAVA_CLASSES[pkg].split(" ");
+        for (var i = 0; i < names.length; i++) {
+          JAVA_CLASS_SET[pkg + "." + names[i]] = true;
+        }
+      }
+    }
+  })();
+  function knownJavaClass(name) {
+    return Object.prototype.hasOwnProperty.call(JAVA_CLASS_SET, String(name));
+  }
+  // A class of the project, said without its name.
+  var PROJECT_CLASS = "(a class of the project)";
+  // The classes of a database driver or of JDBC: only their errors give a numeric error code.
+  var DATABASE_CLASS = /^(?:java\.sql\.|javax\.sql\.|org\.postgresql\.|org\.hsqldb\.|org\.mariadb\.|com\.mysql\.|com\.microsoft\.sqlserver\.|oracle\.jdbc\.|com\.ibm\.db2\.|net\.sourceforge\.jtds\.)/;
+  var PROJECT_ERROR_STEPS = /^XMLErrorStep$/;
+  // The kinds of step of the engine (the classes of com.twinsoft.convertigo.beans.steps of a Convertigo 8.5 engine): only
+  // they are named.
+  var STEP_KINDS = ("AttributeStep BlockStep BranchStep BreakStep CopyStep CreateDirectoryStep DeleteStep DoWhileStep " +
+    "DuplicateStep ElementStep ElseStep ExceptionStep FunctionStep GenerateHashCodeStep GetAuthenticatedUserStep " +
+    "GetRequestHeaderStep IfExistStep IfExistThenElseStep IfFileExistStep IfFileExistThenElseStep IfStep IfThenElseStep " +
+    "InputVariablesStep IsInStep IsInThenElseStep IteratorStep JsonArrayStep JsonDistinctStep JsonFieldStep " +
+    "JsonFormatCellsStep JsonGroupStep JsonObjectStep JsonReadStep JsonSelectColumnsStep JsonSourceStep JsonStreamRowsStep " +
+    "JsonToXmlStep JsonTransformStep LDAPAuthenticationStep ListDirStep LogStep LoopStep MoveFileStep MoveStep ParallelStep " +
+    "PdfFormStep ProcessExecStep PushNotificationStep ReadCSVStep ReadFileStep ReadJSONStep ReadXMLStep " +
+    "RemoveAuthenticatedUserStep RemoveContextStep RemoveSessionStep RenameStep ReturnStep SequenceStep SerialStep " +
+    "SessionGetObjectStep SessionGetStep SessionRemoveStep SessionSetObjectStep SessionSetStep SetAuthenticatedUserStep " +
+    "SetResponseHeaderStep SetResponseStatusStep SimpleIteratorStep SimpleSourceStep SimpleStep SleepStep SmtpStep " +
+    "SourceStep TestStep ThenStep TransactionStep WhileStep WriteBase64Step WriteCSVStep WriteFileStep WriteJSONStep " +
+    "WriteXMLStep XMLActionStep XMLAttributeStep XMLComplexStep XMLConcatStep XMLCopyStep XMLCountStep XMLDateTimeStep " +
+    "XMLElementStep XMLErrorStep XMLGenerateDatesStep XMLGenerateStep XMLSortStep XMLSplitStep XMLTransformStep").split(" ");
   // The kind of the failed step, where the engine writes it: at the end of its QName ("...st:Script (SimpleStep)"), before
-  // " failed: " in a message that starts with that QName. Never from elsewhere in a text, which may be the project's.
+  // " failed: " in a message that starts with that QName, and one of STEP_KINDS. Never from elsewhere in a text, which may
+  // be the project's.
   var STEP_KIND = /^(?:Step )?[^\n]*?\(([A-Z][A-Za-z0-9]*Step)\)(?: failed: |\s*$)/;
   var NOT_FOUND_REQUESTABLE = /\bThere is no (?:sequence|transaction|connector|project) named\b|\bUnknown (?:sequence|transaction|requestable)\b|\b(?:project|sequence|transaction) (?:\S+ )?(?:not found|does not exist)\b/i;
   var ACCESS_REFUSED = /\b(?:authentication required|access denied|not authori[sz]ed|unauthori[sz]ed|forbidden)\b|\bacc[eè]s refus[eé]\b/i;
   var TIMEOUT = /\btimed? ?out\b|Timeout(?:Exception)?\b|\bd[eé]lai d'attente\b|\bd[eé]lai (?:d[eé]pass[eé]|expir[eé])\b/i;
   var DATABASE = /\bSQL(?:Exception|State|STATE)?\b|\bSQL[A-Z][A-Za-z]*Exception\b|\bjava\.sql\.|\bORA-\d{5}\b|\bduplicate (?:key|entry)\b|\bintegrity constraint\b|\bforeign key\b|\bunique constraint\b|\bFailing row\b|\bligne en [eé]chec\b|\bcl[eé] dupliqu[eé]e\b|\bnot-null\b|\bnull value in column\b|\bsyntax to use near\b|\buser lacks privilege or object not found\b|\brelation "[^"]*" does not exist\b|\bdeadlock\b|\bjdbc\b|\bpostgres|\bmysql\b|\bmariadb\b|\bhsqldb\b|\bsqlserver\b|\boracle\b/i;
-  var SQL_CODES = [
-    [/\bSQL ?STATE\s*[:=\[]?\s*([0-9A-Z]{5})\b/i, "SQLSTATE "],
-    [/(?:^|[^A-Za-z])[EÉ]tat SQL\s*:\s*([0-9A-Z]{5})\b/i, "SQLSTATE "],
-    [/\bERROR (\d{4}) \(([0-9A-Z]{5})\)/, "SQLSTATE ", 2],
+  // A SQLSTATE is said when its class is one of the SQL standard (ISO 9075), of ODBC or of the drivers (PostgreSQL, DB2,
+  // MySQL), and its subclass has two digits at least (23505, 42S02, HY000, P0001): five letters read as a SQLSTATE (DUPON,
+  // PARIS) are not one.
+  var SQLSTATE_CLASSES = ("00 01 02 07 08 09 0A 0B 0D 0E 0F 0K 0L 0M 0N 0P 0S 0T 0U 0V 0W 0X 0Y 0Z 10 20 21 22 23 24 25 26 " +
+    "27 28 2B 2C 2D 2E 2F 2H 30 33 34 35 36 37 38 39 3B 3C 3D 3F 40 42 44 45 46 51 53 54 55 56 57 58 5U 72 F0 HV HW HY HZ IM " +
+    "P0 S0 S1 XX").split(" ");
+  function knownSqlState(code) {
+    code = String(code || "").toUpperCase();
+    return /^[0-9A-Z]{5}$/.test(code) && SQLSTATE_CLASSES.indexOf(code.substring(0, 2)) !== -1
+      && /^(?:\d\d[0-9A-Z]|\d[0-9A-Z]\d|[0-9A-Z]\d\d)$/.test(code.substring(2));
+  }
+  var SQL_STATES = [
+    /\bSQL ?STATE\s*[:=\[]?\s*([0-9A-Z]{5})\b/gi,
+    /(?:^|[^A-Za-z])[EÉ]tat SQL\s*:\s*([0-9A-Z]{5})\b/gi,
+    /\bERROR \d{4} \(([0-9A-Z]{5})\)/g
+  ];
+  // A numeric code of the database, only when the run's error is an exception of a database driver or of JDBC (its class,
+  // given by the engine, not read in a text): the forms the drivers write.
+  var SQL_NUMBERS = [
     [/\b(ORA-\d{5})\b/, ""],
     [/\bMsg (\d{3,6}), Level\b/, "SQL Server error "],
     [/\bError ?Code\s*[:=]\s*(-?\d{1,6})\b/i, "error code "]
   ];
   // Messages of the engine and its database drivers recognized for sure, said without their values.
   var JS_TEMPLATES = [
+    // Rhino's JSON.parse (org.mozilla.javascript.json.JsonParser)
+    [/\bEmpty JSON string\b|\bUnexpected (?:comma|token) in (?:object|array) literal\b|\bMissing comma in (?:object|array) literal\b|\bUnterminated (?:object|array|string)(?: literal)?\b|\bString contains control character\b|\bExpected end of stream at char\b|\bUnexpected token: |\bInvalid character code: |\bUnexpected character in string: |\bUnsupported number format: |\bbut reached end of stream\b/, "a JSON text could not be parsed"],
     [/\bCannot read property .{0,200}? from (null|undefined)\b/, "cannot read a property of $1"],
     [/\bImpossible de lire la propri[eé]t[eé] .{0,200}? de (null|undefined)\b/, "cannot read a property of $1"],
-    [/\bCannot set property .{0,200}? of (null|undefined)\b|\bImpossible de d[eé]finir la propri[eé]t[eé] .{0,200}? de (null|undefined)\b/, "cannot set a property of a missing value"],
+    [/\bCannot set property .{0,200}? of (null|undefined)\b|\bImpossible de d[eé]finir la propri[eé]t[eé] .{0,200}? de (null|undefined)\b|\bImpossible de changer la propri[eé]t[eé] .{0,200}? de (null|undefined) en\b/, "cannot set a property of a missing value"],
+    [/\bCannot set property .{0,200}? that has only a getter\b|\bImpossible de changer la propri[eé]t[eé] .{0,200}? en l.absence de m[eé]thode de d[eé]finition\b|\bCannot modify readonly property\b|\bCannot modify a property of a sealed object\b/, "cannot change a read-only property"],
+    [/\bbecause (?:configurable|writable|extensible) is false\b|\bcar .configurable. est .false.|\bImpossible de changer la propri[eé]t[eé] par (?:donn[eé]e|accesseur)\b/, "cannot change a property that is not configurable"],
     [/\bCannot call method .{0,200}? of (null|undefined)\b/, "cannot call a method of $1"],
     [/\bCannot find function \S|\bImpossible de trouver la fonction \S/, "cannot find a function"],
     [/\bCan't find method \S|\bLa m[eé]thode .{1,300}? est introuvable\b/, "cannot find a Java method"],
@@ -911,7 +1172,7 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
       var match;
       while ((match = JAVA_CLASS.exec(String(text))) !== null) {
         if (!GENERIC_CLASSES.test(match[1])) {
-          return match[1];
+          return knownJavaClass(match[1]) ? match[1] : PROJECT_CLASS;
         }
       }
     }
@@ -932,11 +1193,41 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     return "";
   }
 
-  function sqlCode(text) {
-    for (var i = 0; i < SQL_CODES.length; i++) {
-      var match = SQL_CODES[i][0].exec(text);
-      if (match) {
-        return SQL_CODES[i][1] + match[SQL_CODES[i][2] || 1];
+  // The SQLSTATE of a text, else, when the error is a driver's (databaseError), its numeric code.
+  function sqlCode(text, databaseError) {
+    for (var i = 0; i < SQL_STATES.length; i++) {
+      var match;
+      SQL_STATES[i].lastIndex = 0;
+      while ((match = SQL_STATES[i].exec(text)) !== null) {
+        if (knownSqlState(match[1])) {
+          return "SQLSTATE " + match[1].toUpperCase();
+        }
+      }
+    }
+    if (databaseError === true) {
+      for (var n = 0; n < SQL_NUMBERS.length; n++) {
+        var number = SQL_NUMBERS[n][0].exec(text);
+        if (number) {
+          return SQL_NUMBERS[n][1] + number[1];
+        }
+      }
+    }
+    return "";
+  }
+
+  // A refusal of the MCP to run again a run that already failed (js/repeated_failure.js, js/before_guard.js): no error of
+  // the project, whatever cause it quotes.
+  var REPEAT_REFUSALS = [
+    [/^Refused without running anything: [\s\S]*? already failed in this conversation with this same SQL\b/, "Refused without running anything: the same SQL with the same values already failed in this conversation."],
+    [/^Refused without running anything: (?:this same run of |the engine could not compile the script of )/, "Refused without running anything: the same run, with the same code and values, already failed in this conversation."],
+    [/^Refused without running anything: [\s\S]*? already answered an error\b/, "Refused without running anything: a sign-in with these values already answered an error in this conversation."],
+    [/^Refused without running anything: /, "Refused without running anything."]
+  ];
+
+  function repeatRefusal(text) {
+    for (var i = 0; i < REPEAT_REFUSALS.length; i++) {
+      if (REPEAT_REFUSALS[i][0].test(String(text || ""))) {
+        return REPEAT_REFUSALS[i][1];
       }
     }
     return "";
@@ -952,8 +1243,12 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
       }
     }
     var all = texts.join("\n");
+    var refusal = repeatRefusal(texts[0]);
+    if (refusal.length) {
+      return head + ": " + refusal.charAt(0).toLowerCase() + refusal.substring(1);
+    }
     var kindMatch = STEP_KIND.exec(run.failureStep || "") || (/^Step /.test(texts[0] || "") ? STEP_KIND.exec(texts[0]) : null);
-    var stepKind = kindMatch ? kindMatch[1] : "";
+    var stepKind = kindMatch && STEP_KINDS.indexOf(kindMatch[1]) !== -1 ? kindMatch[1] : "";
     var javaClass = firstJavaClass(texts);
     // the cause the engine's stack names last ("Caused by: java.lang.NumberFormatException: ..."): its class only
     if (!javaClass.length && run.stacktrace) {
@@ -963,25 +1258,37 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
       }
     }
     var exceptions = String(run.exception || "") + "\n" + String(run.failureException || "");
+    // the error is a database driver's when the engine says so: the class it gives as the exception (the whole field), or
+    // as the stack's last cause, never a class read in a message
+    var driverClass = function (name) {
+      name = trim(name);
+      return knownJavaClass(name) && DATABASE_CLASS.test(name);
+    };
+    var lastCause = "";
+    if (run.stacktrace) {
+      var stackCauses = String(run.stacktrace).match(/\nCaused by: (?:[a-z][a-z0-9_]*\.){2,}[A-Z][A-Za-z0-9_$]*(?:Exception|Error)(?=: |\n|$)/g) || [];
+      lastCause = stackCauses.length ? stackCauses[stackCauses.length - 1].substring(11) : "";
+    }
+    var databaseError = driverClass(run.exception) || driverClass(run.failureException) || driverClass(lastCause);
     var family;
     var detail = [];
     var template = "";
     if (THROWN_SCRIPT_ERROR.test(all) || /JavaScriptException\b/.test(exceptions)) {
-      family = "script error the project threw";
+      family = RUN_FAMILIES.thrown;
     } else if (PROJECT_ERROR_STEPS.test(stepKind)) {
-      family = "error step of the project";
+      family = RUN_FAMILIES.errorStep;
     } else if (NOT_FOUND_REQUESTABLE.test(all)) {
-      family = "requestable not found";
+      family = RUN_FAMILIES.notFound;
     } else if (ACCESS_REFUSED.test(all)) {
-      family = "access refused";
+      family = RUN_FAMILIES.accessRefused;
     } else if (TIMEOUT.test(all) && !ENGINE_SCRIPT_ERROR.test(all)) {
-      family = "timeout";
+      family = RUN_FAMILIES.timeout;
       if (javaClass.length) {
         detail.push(javaClass);
       }
     } else if (DATABASE.test(all) && !ENGINE_SCRIPT_ERROR.test(all)) {
-      family = "database error";
-      var code = sqlCode(all);
+      family = RUN_FAMILIES.database;
+      var code = sqlCode(all, databaseError);
       if (javaClass.length) {
         detail.push(javaClass);
       }
@@ -991,27 +1298,27 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
       template = knownTemplate(DATABASE_TEMPLATES, texts);
     } else if (/^Wrapped /m.test(all) && javaClass.length) {
       // a Java exception the script ran into: its class says what failed, its message may hold the data it read
-      family = "Java exception";
+      family = RUN_FAMILIES.java;
       detail.push(javaClass);
     } else if (ENGINE_SCRIPT_ERROR.test(all) || JS_ERROR_TYPE.test(all) || /\berreur de syntaxe\b|\bsyntax error\b/i.test(all)) {
-      family = "JavaScript engine error";
+      family = RUN_FAMILIES.javascript;
       var type = JS_ERROR_TYPE.exec(all);
       if (type) {
         detail.push(type[1]);
       }
       template = knownTemplate(JS_TEMPLATES, texts);
     } else if (javaClass.length) {
-      family = "Java exception";
+      family = RUN_FAMILIES.java;
       detail.push(javaClass);
       template = knownTemplate(ENGINE_TEMPLATES, texts);
     } else if (knownTemplate(ENGINE_TEMPLATES, texts).length) {
-      family = "engine error";
+      family = RUN_FAMILIES.engine;
       template = knownTemplate(ENGINE_TEMPLATES, texts);
     } else if (trim(run.errorType) === "project") {
       // the engine says the project answered it (an Error structure step, a transaction): no more is known
-      family = "error the project answered";
+      family = RUN_FAMILIES.projectAnswered;
     } else {
-      family = "error";
+      family = RUN_FAMILIES.error;
     }
     return head + ": " + family + (detail.length ? " " + detail.join(" ") : "") + (stepKind.length ? " in " + stepKind : "")
       + (template.length ? ": " + template : "") + ".";
@@ -1024,40 +1331,89 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
   var OWN_PROJECTS = /^(?:lib_ConvertigoAssistant|lib_ConvertigoAgentBridge|lib_ConvertigoMCP|lib_flow_engine|lib_flow_mcp)$/;
   var PROJECT_STEP_FAILED = /\bStep ([A-Za-z0-9_-]+)\.([^\n]*?) failed: /g;
   // batch-call (MCP fe85904) lists the runs that answered an error with their causes: "Runs that answered an error:
-  // <call> (<requestable>): <cause>; ... (+N more in calls[].errors)." Only their number and their families are sent.
-  var BATCH_RUN_ERRORS = /( ?)Runs that answered an error: ([\s\S]*?)(?= Not applied: |$)/;
+  // <call> (<requestable>): <cause>; ... (+N more in calls[].errors).", then the changes it did not apply: "Not applied:
+  // <call>: <text>; ...". The call ids are the agent's (any text), the causes and texts the project's: only the number of
+  // the runs and their families are sent, and that some changes were not applied.
   var SEGMENT_BOUNDARY = / Runs that answered an error: | Not applied: /;
-  var LISTED_RUN = /(?:^|; )[^;\s()]+ \([^()\s]+\): /g;
+  var LISTED_RUN = /(?:^|; )[^;]*? \([A-Za-z0-9_.:-]+\): /g;
+  var BATCH_PHRASES = {
+    runs: "Runs that answered an error:",
+    moreThanThree: "more than 3",
+    notApplied: "Not applied: changes of the calls (their texts are not sent).",
+    stoppedCall: "Batch call stopped on error at a call",
+    stoppedOperation: "Batch apply stopped on error at an operation"
+  };
+  var BATCH_CALL_STOPPED = /^Batch call stopped on error at ([\s\S]*?) \(([a-z][a-z0-9_-]{1,60})\): /;
+  var BATCH_APPLY_STOPPED = /^Batch apply stopped on error at ([\s\S]*?) \(([a-z][A-Za-z0-9_-]{0,60})(?: [^()]*(?:\([^()]*\)[^()]*)*)?\): /;
 
-  function withoutBatchRunCauses(message) {
-    return message.replace(BATCH_RUN_ERRORS, function (all, space, list) {
-      var starts = [];
-      var match;
-      LISTED_RUN.lastIndex = 0;
-      while ((match = LISTED_RUN.exec(list)) !== null) {
-        starts.push({ at: match.index, end: match.index + match[0].length });
-      }
-      var more = /\(\+(\d+) more in calls\[\]\.errors\)/.exec(list);
-      var families = [];
-      for (var i = 0; i < starts.length; i++) {
-        var cause = list.substring(starts[i].end, i + 1 < starts.length ? starts[i + 1].at : list.length);
-        var family = runReport({ texts: [cause] }, "x").replace(/^x: /, "").replace(/\.$/, "");
-        if (families.indexOf(family) === -1) {
-          families.push(family);
-        }
-      }
-      var runs = Math.max(1, starts.length) + (more ? Number(more[1]) : 0);
-      return space + "Runs that answered an error: " + runs + (families.length ? " (" + families.sort().join("; ") + ")" : "") + ".";
-    });
+  function runFamily(cause) {
+    return runReport({ texts: [cause] }, "x").replace(/^x: /, "").replace(/\.$/, "");
   }
 
-  // A batch stopped on a call of a tool that runs the project (its type in parentheses): the cause is that run's.
-  var STOPPED_ON_RUN = /^(Batch call stopped on error at [^\s()]+ \((?:requestable-execute|requestable_execute|sql-select|sql_select)\): )([\s\S]*?)(?=\. Runs that answered an error: |\. Not applied: |\.?$)/;
+  function batchRuns(list) {
+    var starts = [];
+    var match;
+    LISTED_RUN.lastIndex = 0;
+    while ((match = LISTED_RUN.exec(list)) !== null) {
+      starts.push({ at: match.index, end: match.index + match[0].length });
+      if (LISTED_RUN.lastIndex === match.index) {
+        LISTED_RUN.lastIndex++;
+      }
+    }
+    // the MCP lists three runs at most, then "(+N more ...)": a number a cause could end with too, so only "more than 3"
+    var more = starts.length >= 3 && /\(\+\d{1,6} more in calls\[\]\.errors\)\.?\s*$/.test(list);
+    var families = [];
+    for (var i = 0; i < starts.length; i++) {
+      var family = runFamily(list.substring(starts[i].end, i + 1 < starts.length ? starts[i + 1].at : list.length));
+      if (families.indexOf(family) === -1) {
+        families.push(family);
+      }
+    }
+    var runs = more ? BATCH_PHRASES.moreThanThree : String(Math.max(1, Math.min(starts.length, 3)));
+    return BATCH_PHRASES.runs + " " + runs + (families.length ? " (" + families.sort().join("; ") + ")" : "") + ".";
+  }
 
-  function withoutStoppedRunCause(message) {
-    return message.replace(STOPPED_ON_RUN, function (all, head, cause) {
-      return head + runReport({ texts: [cause] }, "x").replace(/^x: /, "").replace(/\.$/, "");
-    });
+  // A batch's message: the call or operation it stopped at said without its id, the cause of a call that runs the project
+  // said as the tool's own error is (runToolMessage), the runs that answered an error by their number and families, the
+  // changes not applied without their texts. The rest is the message of our tool.
+  function withoutBatchTexts(message, text) {
+    // the stop first, on the whole message: its id may hold anything, the phrases of the tail included
+    var prefix = "";
+    var from = 0;
+    var stopTool = "";
+    var stopped = BATCH_CALL_STOPPED.exec(message);
+    var applied = stopped ? null : BATCH_APPLY_STOPPED.exec(message);
+    var untyped = stopped || applied ? null : /^Batch (call|apply) stopped on error at [\s\S]*?: /.exec(message);
+    if (stopped) {
+      stopTool = stopped[2];
+      prefix = BATCH_PHRASES.stoppedCall + " (" + stopped[2] + "): ";
+      from = stopped[0].length;
+    } else if (applied) {
+      prefix = BATCH_PHRASES.stoppedOperation + " (" + applied[2] + "): ";
+      from = applied[0].length;
+    } else if (untyped) {
+      prefix = (untyped[1] === "call" ? BATCH_PHRASES.stoppedCall : BATCH_PHRASES.stoppedOperation) + ": ";
+      from = untyped[0].length;
+    }
+    var runsAt = message.indexOf(" " + BATCH_PHRASES.runs + " ", from);
+    var notAppliedAt = message.indexOf(" Not applied: ", from);
+    var tailAt = runsAt === -1 ? notAppliedAt : (notAppliedAt === -1 ? runsAt : Math.min(runsAt, notAppliedAt));
+    var head = message.substring(from, tailAt === -1 ? message.length : tailAt);
+    var tail = "";
+    if (runsAt !== -1) {
+      var runsEnd = message.lastIndexOf(" Not applied: ");
+      tail += " " + batchRuns(message.substring(runsAt + BATCH_PHRASES.runs.length + 2, runsEnd > runsAt ? runsEnd : message.length));
+    }
+    if (notAppliedAt !== -1) {
+      tail += " " + BATCH_PHRASES.notApplied;
+    }
+    if (stopTool.length) {
+      var cause = head.replace(/\.$/, "");
+      var tool = stopTool.replace(/_/g, "-");
+      var said = RUN_TOOLS.test(tool) ? runToolMessage(cause, tool, "", null) : withoutAskedNames(withoutProjectStepTexts(cause, text));
+      head = said.replace(/^(?:Run of a requestable failed|Query of the project failed): /, "").replace(/\.$/, "") + ".";
+    }
+    return prefix + head + tail;
   }
 
   function withoutProjectStepTexts(message, whole) {
@@ -1105,6 +1461,109 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
   // tool that runs the project, thrown before any run.
   var ATTR_PROJECT = /\\*"attr\\*"\s*:\s*\{[^{}]*?\\*"project\\*"\s*:\s*\\*"([A-Za-z0-9_-]+)\\*"/;
 
+  // The refusals and errors of the tools that run the project, by their fixed phrases (MCP js/util.js, js/before_guard.js,
+  // js/repeated_failure.js, js/tools_sql_select.js): each is said with a constant sentence, never with the names the agent
+  // typed nor the texts of the project or of its database they quote. A cause of the project they relay is said as a
+  // run's error is (runReport). A refusal not in this list is said with its tool's generic sentence.
+  var OWN_RUN_REFUSALS = [
+    [/^before\[\d+\] needs a requestable\b/, "A before item needs a requestable."],
+    [/^before\[\d+\] [\s\S]*? (?:failed|answered an error): ([\s\S]*?)(?:\.? \S+ was not run\.[\s\S]*)?$/, "A requestable of before failed: $family. The requestable was not run."],
+    [/^There is no project named /, "There is no project named <name>."],
+    [/^There is no connector named /, "There is no connector named <name> in project <name>."],
+    [/^There is no transaction named /, "There is no transaction named <name> in connector <name> of project <name>."],
+    [/^There is no sequence named /, "There is no sequence named <name> in project <name>."],
+    [/^Unable to resolve project /, "Unable to resolve the project."],
+    [/^Project directory is not available /, "The project directory is not available."],
+    [/^requestable is required$/, "requestable is required."],
+    [/^requestable must be <project>\[\.<connector>\]\.<requestable>$/, "requestable must be <project>[.<connector>].<requestable>."],
+    [/^requestable name is missing$/, "requestable name is missing."],
+    [/^connector is required for transactions$/, "connector is required for transactions."],
+    [/^Execution plan is missing$/, "Execution plan is missing."],
+    [/^CallSequence step not found$/, "CallSequence step not found."],
+    [/^CallTransaction step not found$/, "CallTransaction step not found."],
+    [/ must be a JSON object\b/, "An argument of the call must be a JSON object."],
+    [/^\S+ is required$/, "An argument of the call is required."],
+    [/^\S+ empties or drops tables that hold rows: /, "Refused: the run empties or drops tables that hold rows."],
+    [/^sql-select: project is required\b/, "sql-select: project is required."],
+    [/^sql-select: sql is required\b/, "sql-select: sql is required."],
+    [/^sql-select: one statement only\b/, "sql-select: one statement only."],
+    [/^sql-select: a SELECT only\b/, "sql-select: a SELECT only."],
+    [/^sql-select: "[A-Za-z]+" (?:makes a write or a lock|is not a read)\b/, "sql-select: a word of the statement makes a write or is not a read."],
+    [/^sql-select: no \{variable\} here\b/, "sql-select: no {variable} in the SQL."],
+    [/^sql-select: project [\s\S]*? is not loaded\b/, "sql-select: the project is not loaded."],
+    [/^sql-select: connector is required: /, "sql-select: the project has several SQL connectors: connector is required."],
+    [/^sql-select: connector [\s\S]*? is not an SQL connector of /, "sql-select: the connector is not an SQL connector of the project."],
+    [/^sql-select: [\s\S]*? has no SQL connector\.?$/, "sql-select: the project has no SQL connector."],
+    [/^sql-select: could not connect to the database of connector [\s\S]*?: its password is empty on this Studio\b/, "sql-select: could not connect to the database of the connector: its password is empty on this Studio."],
+    [/^sql-select: could not connect to the database of connector [\s\S]*?: ([\s\S]*?)\. Calling sql-select again gives the same error\b[\s\S]*$/, "sql-select: could not connect to the database of the connector: $family."],
+    [/^sql-select: the database refused the statement: ([\s\S]*?)(?: \(nothing was changed; the connection is read-only\)\.?)?$/, "Query of the project failed: $family."]
+  ];
+  var RUN_TOOL_REFUSED = {
+    "requestable-execute": "requestable-execute refused the call before running it.",
+    "sql-select": "sql-select refused the query before running it."
+  };
+  var RUN_HEADS = {
+    "requestable-execute": "Run of a requestable failed",
+    "sql-select": "Query of the project failed"
+  };
+
+  // The error of a tool that runs the project (RUN_TOOLS) that is no run's answer: a refusal of the MCP, a database error
+  // it relays, else the text of a run lifted out of its envelope. own: the MCP threw it (its attributes say so).
+  function runToolMessage(message, toolName, text, own) {
+    var refusal = repeatRefusal(message);
+    if (refusal.length) {
+      return refusal;
+    }
+    for (var i = 0; i < OWN_RUN_REFUSALS.length; i++) {
+      var match = OWN_RUN_REFUSALS[i][0].exec(message);
+      if (match) {
+        return OWN_RUN_REFUSALS[i][1].replace("$family", match[1] !== undefined ? runFamily(match[1]) : "error");
+      }
+    }
+    if (own === true) {
+      return RUN_TOOL_REFUSED[toolName];
+    }
+    return runReport({ texts: [message, text] }, RUN_HEADS[toolName]);
+  }
+
+  // The vocabulary of what a report says of a run of the project, of the refusals of the tools that run it and of the
+  // runs of a batch: its constant phrases, the Java classes, step kinds and JavaScript error types of the closed lists,
+  // and the test of a SQLSTATE. Every word such a report holds is one of them (tests/assistant_feedback.test.cjs).
+  F.reportVocabulary = function () {
+    var phrases = [PROJECT_CLASS, "A step of the project failed", "in", "SQLSTATE", "ORA-", "SQL Server error", "error code"];
+    var add = function (values) {
+      for (var i = 0; i < values.length; i++) {
+        phrases.push(String(values[i]).replace("$family", "").replace("$1", "null undefined"));
+      }
+    };
+    var second = function (list) {
+      return list.map(function (item) {
+        return item[1];
+      });
+    };
+    var values = function (object) {
+      return Object.keys(object).map(function (key) {
+        return object[key];
+      });
+    };
+    add(values(RUN_FAMILIES));
+    add(values(RUN_HEADS));
+    add(values(RUN_TOOL_REFUSED));
+    add(values(BATCH_PHRASES));
+    add(second(REPEAT_REFUSALS));
+    add(second(OWN_RUN_REFUSALS));
+    add(second(JS_TEMPLATES));
+    add(second(ENGINE_TEMPLATES));
+    add(second(DATABASE_TEMPLATES));
+    return {
+      phrases: phrases,
+      javaClasses: Object.keys(JAVA_CLASS_SET),
+      stepKinds: STEP_KINDS.slice(),
+      jsErrorTypes: JS_ERROR_TYPES.slice(),
+      sqlState: knownSqlState
+    };
+  };
+
   F.errorMessage = function (preview, failed, tool) {
     var text = withoutPlanSync(F.resultText(preview));
     if (failed === true && !text.length) {
@@ -1126,13 +1585,20 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     }
     // The run of a customer's requestable: never its text, whatever its form; a tool that runs them, the same when its
     // answer has no run envelope (an error lifted to the first level, a cut answer).
-    var attrProject = ATTR_PROJECT.exec(text);
-    var ownRefusal = !status.run && attrProject && OWN_PROJECTS.test(attrProject[1]);
-    if (status.run || (RUN_TOOLS.test(F.convertigoTool(tool)) && !byRuntime && !ownRefusal)) {
-      var run = status.run && status.run.read ? status.run : { texts: [message, text] };
-      return runReport(run, F.convertigoTool(tool) === "sql-select" ? "Query of the project failed" : "Run of a requestable failed");
+    var toolName = F.convertigoTool(tool);
+    if (status.run) {
+      return runReport(status.run.read ? status.run : { texts: [message, text] }, RUN_HEADS[toolName] || RUN_HEADS["requestable-execute"]);
     }
-    message = withoutAskedNames(withoutProjectStepTexts(withoutBatchRunCauses(withoutStoppedRunCause(message)), text));
+    if (RUN_TOOLS.test(toolName) && !byRuntime) {
+      var attrProject = ATTR_PROJECT.exec(text);
+      return runToolMessage(message, toolName, text, !!(attrProject && OWN_PROJECTS.test(attrProject[1])));
+    }
+    // a refusal to run again a run that failed, relayed by another tool
+    var refusal = repeatRefusal(message);
+    if (refusal.length) {
+      return refusal;
+    }
+    message = withoutAskedNames(withoutProjectStepTexts(withoutBatchTexts(message, text), text));
     // An agent runtime that could not complete the call says so in one generic sentence: its code names the cause. A call
     // the tool answered with an error (mcp_tool_error) says it in its own text.
     var runtime = message.length ? F.runtimeFailure(text) : null;

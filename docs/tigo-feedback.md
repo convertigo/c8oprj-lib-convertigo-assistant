@@ -92,13 +92,12 @@ marks (`…Smith…Paris…`) is one value.
 
 Free text of the customer's project cannot be masked safely, so the error of a run of the project is never sent as text,
 whatever its form. A run of the project is the `result` envelope `{requestable, status: "error", error}` of
-`requestable-execute`, an error `requestable-execute` or `sql-select` answers without that envelope (unless its
-attributes name a library of the Tigo stack: a refusal our MCP threw before any run), a run `batch-call` lists as having
-answered an error, the cause of a batch stopped on a `requestable-execute` call, and a failed step of a project that is
-not a library of the Tigo stack (`lib_ConvertigoAssistant`, `lib_ConvertigoAgentBridge`, `lib_ConvertigoMCP`,
-`lib_flow_*`), `Step <project>.<...> failed: <text>`, wherever it sits (lifted without its run, inside `crud-proof`).
-Its report is made of items of a closed list only, read from the error's texts by their exact form, never a piece of
-them:
+`requestable-execute`, any error `requestable-execute` or `sql-select` answers without that envelope, a run `batch-call`
+lists as having answered an error, the cause of a batch stopped on a `requestable-execute` or `sql-select` call, and a
+failed step of a project that is not a library of the Tigo stack (`lib_ConvertigoAssistant`, `lib_ConvertigoAgentBridge`,
+`lib_ConvertigoMCP`, `lib_flow_*`), `Step <project>.<...> failed: <text>`, wherever it sits (lifted without its run,
+inside `crud-proof`). Its report is made of items of closed lists only, never a piece of the error's texts. No item is
+taken for its form alone: a text of the customer can have the form of any of them.
 
 - what failed: `Run of a requestable failed`, `Query of the project failed`, `A step of the project failed`, or the
   batch's own sentence;
@@ -106,26 +105,52 @@ them:
   error step of the project (`XMLErrorStep`), a requestable not found, an access refused, a timeout, a database error,
   a Java exception, a JavaScript engine error (Rhino's runtime and evaluation errors), an engine error, an error the
   project answered (`attr.type` `project`, nothing else known), else an error;
-- the JavaScript error type (`TypeError`...), the whole Java class (`java.net.MalformedURLException`, the error's own or
-  the last `Caused by:` of its stack; the engine's generic wrappers aside), a `SQLSTATE`, an `ORA-` code or a database
-  error code in their exact forms, and the kind of the failed step where the engine writes it (at the end of the
-  step's QName);
+- the JavaScript error type (`TypeError`...);
+- a Java class (the error's own or the last `Caused by:` of its stack; the engine's generic wrappers aside) only when it
+  is one of `KNOWN_JAVA_CLASSES`: about 440 exceptions and errors of the Java runtime (JRE 25), of the engine, of the
+  libraries and database drivers a Convertigo 8.5 engine ships (read in its jars), and of the drivers it expects without
+  shipping them (MySQL, SQL Server, Oracle, DB2). Any other class, `java.lang.DupontException` included, is said `(a
+  class of the project)`;
+- the kind of the failed step where the engine writes it (at the end of the step's QName), only when it is one of the
+  94 step classes of the engine (`STEP_KINDS`);
+- a `SQLSTATE` whose class is one of the SQL standard, of ODBC or of the drivers and whose subclass has two digits at
+  least (`23505`, `42S02`, `HY000`, `P0001`; not `DUPON`); a numeric code of the database (`ORA-00001`, a SQL Server
+  error, an error code) only when the engine gives the run's exception as a database driver's or JDBC's (the whole
+  `exception` field, or the stack's last cause), never from a class read in a message;
 - a known message of the engine or its database drivers, without its values, when it is recognized for sure: `cannot
-  read a property of null`, `a value is not a function`, `a name is not defined`, `syntax error`, `duplicate key`,
-  `foreign key violation`, `null value not allowed`, `check constraint violation`, `object not found`, `a Java method was
-  called on null`, `a text is not a number`, `the source of a step is missing`... Otherwise nothing.
+  read a property of null`, `cannot set a property of a missing value` (`Impossible de changer la propriété ... de
+  undefined en ...` too), `a value is not a function`, `a name is not defined`, `a JSON text could not be parsed`
+  (Rhino's `JSON.parse`), `syntax error`, `duplicate key`, `foreign key violation`, `null value not allowed`, `check
+  constraint violation`, `object not found`, `a Java method was called on null`, `a text is not a number`, `the source
+  of a step is missing`... Otherwise nothing.
 
-For example `Run of a requestable failed: database error org.postgresql.util.PSQLException SQLSTATE 23514 in
-SqlTransactionStep: check constraint violation.` or `Batch call completed with errors. Runs that answered an error: N
-(error).` A `partial` batch is reported when one of its runs answered an error (its message lists them, its calls carry
-`run_failed`); a `partial` batch without one is not. The errors of our own tools (`databaseobject-tree-apply`, refused
-arguments) keep their text, masked as above, but the names the agent asked for, which they quote back (`There is no
-sequence named <name>`, `Database object not found: <name>`), become a mark.
+The refusals and errors of the tools that run the project (`requestable-execute`, `sql-select`) are said with constant
+sentences by their fixed phrases (`OWN_RUN_REFUSALS`), never with the names the agent typed nor the texts they quote:
+`There is no sequence named <name> in project <name>.`, `sql-select: the project is not loaded.`, `A requestable of
+before failed: error. The requestable was not run.`; the database's text that `sql-select` relays is a run's error
+(`Query of the project failed: database error SQLSTATE 42601: SQL syntax error.`). A refusal of our MCP to run again a
+run that failed (`Refused without running anything: ...`) is said as such, whatever cause it quotes, never as an error
+of the project. A refusal not in that list is said with its tool's generic sentence.
 
-Over the 50 turns of the December test round (327 reports), the distinct templates went from 69 to 72 (counted per tool):
-97 reports of runs say their family instead of the engine's generic `An exception occured while executing step` or
-of the database's message, and lose the table, constraint and column names that message quoted; 10 errors of
-`databaseobject-tree-get` mark the names the agent asked for.
+A batch is said without the id of the call or operation it stopped at (`Batch call stopped on error at a call
+(sql-select): ...`), the runs that answered an error by their number (1 to 3, else `more than 3`) and their families, and
+the changes it did not apply without their texts (`Not applied: changes of the calls (their texts are not sent).`).
+
+`F.reportVocabulary()` gives the constant phrases and the closed lists. A test checks that every word of a report of a
+failed run, of a refusal of those tools or of the runs of a batch is one of them, on texts made to imitate each item
+(forged classes, step kinds, SQLSTATEs and codes, call ids with spaces, `Not applied:` in a cause, quotes in a repeated
+cause, names typed in `sql-select`), in every field of a run's error and every shape of the answers, and on the real
+answers of an 8.5 engine with their attributes.
+
+The errors of our other tools (`databaseobject-tree-apply`, refused arguments) keep their text, masked as above, but the
+names the agent asked for, which they quote back (`There is no sequence named <name>`, `Database object not found:
+<name>`), become a mark. A `partial` batch is reported when one of its runs answered an error (its message lists them,
+its calls carry `run_failed`); a `partial` batch without one is not.
+
+Over the 50 turns of the December test round (327 reports), the distinct templates went from 69 to 72 (counted per tool)
+with the closed list: 97 reports of runs say their family instead of the engine's generic `An exception occured while
+executing step` or of the database's message. The closed vocabularies of 23/12 changed 4 of them (the project name an
+agent typed in a requestable not found, now a mark).
 
 Reports waiting in the outbox carry the version of the masking rules they were made with (`masking`, not sent). A
 report an older version queued is dropped before anything is read or sent (counted with the reports a full outbox
