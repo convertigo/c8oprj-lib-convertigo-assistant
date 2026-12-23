@@ -298,7 +298,8 @@ rediscovering the same context.
   of `STEP_KINDS`, a SQLSTATE of a known class, a numeric database code only with a driver exception the engine gives.
   Do not add masking patterns for run errors: add a family or a known message. The refusals of `requestable-execute`
   and `sql-select` are constant sentences (`OWN_RUN_REFUSALS`); batches never send a call id or a `Not applied` text.
-  Every word of such a report is in `F.reportVocabulary()` (vocabulary test). Our other tools' errors keep their text,
+  Every word of such a report is in `F.reportVocabulary()` (vocabulary test). An answer's error is read at its first level
+  (or its `result` envelope, or an MCP result's text) only, never deeper (`namedErrorMessage`, `levelFailure`). Our other tools' errors keep their text,
   the names the agent asked for marked. A `partial` batch with a failed run is reported. Reports queued with older rules
   (`MASKING`) are dropped before a send. Cover with `node --test tests/assistant_feedback.test.cjs`.
 

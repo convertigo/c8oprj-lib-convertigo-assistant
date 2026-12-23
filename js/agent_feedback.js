@@ -668,7 +668,8 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
   }
 
   function firstLevel(text) {
-    var source = trim(text);
+    // trimmed at its start only: a cut answer keeps the end of the text it ends in
+    var source = String(text == null ? "" : text).replace(/^\s+/, "");
     var out = { fields: {}, keys: [], objects: {}, starts: {}, source: source };
     if (source.charAt(0) !== "{") {
       return out;
@@ -690,6 +691,15 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
           j++;
         }
         if (j >= source.length) {
+          // a first-level text the cut ends in: what is there of it
+          if (depth === 1 && state === "value") {
+            var raw = piece.replace(/\\u?[0-9a-fA-F]{0,3}$|\\$/, "");
+            try {
+              out.cut = { key: key, text: JSON.parse("\"" + raw + "\"") };
+            } catch (_ignoreCutEscape) {
+              out.cut = { key: key, text: raw };
+            }
+          }
           break;
         }
         if (depth === 1 && state === "key") {
@@ -760,8 +770,15 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     if (!message.length && error && typeof error.fields.message === "string") {
       message = trim(error.fields.message);
     }
+    if (!message.length && error && error.cut && error.cut.key === "message") {
+      message = trim(error.cut.text).length ? String(error.cut.text) : "";
+    }
     if (!message.length && typeof fields.message === "string") {
       message = trim(fields.message);
+    }
+    // a cut answer: what is there of the first-level text the cut ends in
+    if (!message.length && level.cut && (level.cut.key === "message" || level.cut.key === "error")) {
+      message = trim(level.cut.text).length ? String(level.cut.text) : "";
     }
     return { failed: true, wrapper: false, message: message };
   }
@@ -771,6 +788,14 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
   // "error":{...}}}). A status deeper in the answer (a step of a batch, a tree, the customer's code the tool returns) is
   // not the tool's: read anywhere in the text, it made a successful tree-apply or batch-call an error (groups d8f81006,
   // f667d448).
+  // A cut MCP result: its first text block, unescaped once, as far as it goes.
+  function cutTextBlock(raw) {
+    var block = /"text"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(raw);
+    return block ? block[1].replace(/\\(u[0-9a-fA-F]{4}|["\\\/bfnrt])/g, function (all, code) {
+      return code.length === 5 ? String.fromCharCode(parseInt(code.substring(1), 16)) : { "\"": "\"", "\\": "\\", "/": "/", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" }[code];
+    }) : "";
+  }
+
   function answerStatus(preview) {
     var raw = String(preview == null ? "" : preview);
     var outer = firstLevel(raw);
@@ -790,11 +815,7 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
       }
       inner = whole ? F.resultText(raw) : "";
       if (!whole) {
-        // A cut result: its first text block, unescaped once, as far as it goes.
-        var block = /"text"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(raw);
-        inner = block ? block[1].replace(/\\(u[0-9a-fA-F]{4}|["\\\/bfnrt])/g, function (all, code) {
-          return code.length === 5 ? String.fromCharCode(parseInt(code.substring(1), 16)) : { "\"": "\"", "\\": "\\", "/": "/", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" }[code];
-        }) : "";
+        inner = cutTextBlock(raw);
       }
       answer = firstLevel(withoutPlanSync(inner));
     }
@@ -1377,6 +1398,10 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
   // said as the tool's own error is (runToolMessage), the runs that answered an error by their number and families, the
   // changes not applied without their texts. The rest is the message of our tool.
   function withoutBatchTexts(message, text) {
+    var at = message.search(/Batch (?:call|apply) stopped on error at /);
+    if (at > 0 && !/Batch (?:call|apply) |Runs that answered an error|Not applied/.test(message.substring(0, at))) {
+      return message.substring(0, at) + withoutBatchTexts(message.substring(at), text);
+    }
     // the stop first, on the whole message: its id may hold anything, the phrases of the tail included
     var prefix = "";
     var from = 0;
@@ -1509,6 +1534,22 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
 
   // The error of a tool that runs the project (RUN_TOOLS) that is no run's answer: a refusal of the MCP, a database error
   // it relays, else the text of a run lifted out of its envelope. own: the MCP threw it (its attributes say so).
+  // Errors of our other tools that end with a text of the project they relay: their fixed part only.
+  var RELAYED_PROJECT_TEXTS = [
+    [/^signInAs [\s\S]*? failed \(([a-z_]{1,40})\): [\s\S]*$/, "signInAs failed ($1): the message of the sign-in is not sent."],
+    [/^visualiseur arrêté: dev\.ensure did not make the application ready\.[\s\S]*$/, "visualiseur arrêté: dev.ensure did not make the application ready."]
+  ];
+
+  function withoutRelayedProjectTexts(message) {
+    for (var i = 0; i < RELAYED_PROJECT_TEXTS.length; i++) {
+      var match = RELAYED_PROJECT_TEXTS[i][0].exec(message);
+      if (match) {
+        return RELAYED_PROJECT_TEXTS[i][1].replace("$1", match[1] || "");
+      }
+    }
+    return message;
+  }
+
   function runToolMessage(message, toolName, text, own) {
     var refusal = repeatRefusal(message);
     if (refusal.length) {
@@ -1598,36 +1639,65 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     if (refusal.length) {
       return refusal;
     }
-    message = withoutAskedNames(withoutProjectStepTexts(withoutBatchTexts(message, text), text));
+    message = withoutAskedNames(withoutProjectStepTexts(withoutBatchTexts(withoutRelayedProjectTexts(message), text), text));
     // An agent runtime that could not complete the call says so in one generic sentence: its code names the cause. A call
     // the tool answered with an error (mcp_tool_error) says it in its own text.
     var runtime = message.length ? F.runtimeFailure(text) : null;
     return runtime && !TOOL_ANSWER_CODES[runtime.code] && message.indexOf(runtime.code) < 0 ? message + " [" + runtime.code + "]" : message;
   };
 
+  // The error an answer names, read at its first level or in its "result" envelope only: an error or a message deeper in
+  // the answer is a step of it (a call of a batch, a run kept in calls[].result, a tree), often the project's own, and is
+  // never quoted. error before message: an earlier "message" can be a step of the answer (schema-apply listed "Table
+  // already exists." before its error, friction 3615a606fb3f). A cut answer gives what is there of a first-level text the
+  // cut ends in. A text that is no JSON answer is the error itself, when the call failed.
   function namedErrorMessage(text, failed) {
-    // An answer that names its error says it there: an earlier "message" can be a step of the answer (schema-apply
-    // listed "Table already exists." before its error, friction 3615a606fb3f). A cut preview ends inside the message:
-    // take what is there.
-    var named = null;
-    try {
-      named = JSON.parse(text).error;
-    } catch (_ignoreCutPreview) {}
-    if (typeof named === "string" && trim(named).length) {
-      return named;
+    var source = trim(text);
+    if (source.charAt(0) !== "{" && source.charAt(0) !== "[") {
+      // a failure text that goes on with the tool's answer ("Error: {...}"): its own words, then that answer's first level
+      var json = /\{\s*"/.exec(source);
+      if (failed === true && json) {
+        var before = trim(source.substring(0, json.index));
+        var inner = namedErrorMessage(source.substring(json.index), false);
+        return trim(before + (before.length && inner.length ? " " : "") + inner);
+      }
+      return failed === true ? text : "";
     }
-    if (named && typeof named === "object" && typeof named.message === "string" && trim(named.message).length) {
-      return named.message;
+    var level = firstLevel(source);
+    // an MCP result F.resultText could not read (a cut one): the error is in its first text block
+    if (level.keys.indexOf("content") !== -1 && level.keys.indexOf("error") === -1 && level.keys.indexOf("message") === -1) {
+      var block = cutTextBlock(source);
+      return block.length && trim(block) !== source ? namedErrorMessage(block, failed) : "";
     }
-    var match = /"error"\s*:\s*\{[^{}]*?"message"\s*:\s*"((?:[^"\\]|\\.)+)(?:"|$)/.exec(text) || /"message"\s*:\s*"((?:[^"\\]|\\.)+)(?:"|$)/.exec(text);
-    if (match) {
-      try {
-        return JSON.parse("\"" + match[1] + "\"");
-      } catch (_ignoreEscape) {
-        return match[1];
+    var levels = [level];
+    var envelope = childLevel(level, "result");
+    if (envelope) {
+      levels.push(envelope);
+    }
+    var filled = function (value) {
+      return typeof value === "string" && trim(value).length > 0;
+    };
+    for (var i = 0; i < levels.length; i++) {
+      if (filled(levels[i].fields.error)) {
+        return levels[i].fields.error;
+      }
+      var error = childLevel(levels[i], "error");
+      if (error && filled(error.fields.message)) {
+        return error.fields.message;
+      }
+      if (error && error.cut && error.cut.key === "message" && filled(error.cut.text)) {
+        return error.cut.text;
       }
     }
-    return failed === true ? text : "";
+    for (var m = 0; m < levels.length; m++) {
+      if (filled(levels[m].fields.message)) {
+        return levels[m].fields.message;
+      }
+      if (levels[m].cut && (levels[m].cut.key === "message" || levels[m].cut.key === "error") && filled(levels[m].cut.text)) {
+        return levels[m].cut.text;
+      }
+    }
+    return "";
   }
 
   // TigoAccess's submitFeedback: HTTPS, except a loopback test server (localhost, 127.0.0.1, *.localhost) in plain HTTP.

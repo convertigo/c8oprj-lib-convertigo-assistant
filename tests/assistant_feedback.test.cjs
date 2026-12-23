@@ -2101,4 +2101,70 @@ test('a report of a failed run holds only words of a constant vocabulary, whatev
   assert.equal(refusal, 'Refused without running anything: the same run, with the same code and values, already failed in this conversation.');
   check(refusal, 'real refusal');
   assert.ok(reports > 8000, String(reports));
+
+  // A run of the project kept deeper in an answer (a call of a batch, the proof of crud-proof, seed-proof or upsert-crud,
+  // a step of browser-verify, the check of business-sequence-create): only the first level of the answer, or of its
+  // "result" envelope, is ever read, whether the call is marked failed or not, wrapped in an MCP result marked isError or
+  // not, whole or cut. What a report says is then the tool's own first-level message, in the vocabulary of the reports or
+  // of that message, and never a word of the run.
+  const listed = ' Runs that answered an error: b (Mairie.crm): ';
+  const nested = (v, e) => [
+    ['batch-call', 'Batch call completed with errors.', { status: 'partial', message: 'Batch call completed with errors.' + listed + v + '.',
+      calls: [{ index: 0, callId: 'b', tool: 'requestable-execute', status: 'failed', phase: 'requestable_run', errors: [{ code: 'run_failed', message: 'Mairie.crm: ' + v }], result: run(e) }] }],
+    ['batch-call', 'Batch call completed with errors.', { status: 'partial', message: 'Batch call completed with errors.' + listed + v + '.',
+      calls: [{ callId: 'b', status: 'failed', errors: [{ code: 'run_failed', message: v }], payload: run(e).result }] }],
+    ['batch-call', 'Batch call stopped on error at a call (databaseobject-tree-apply): Unknown property foo.', { status: 'failed',
+      message: 'Batch call stopped on error at c (databaseobject-tree-apply): Unknown property foo.' + listed + v + '.',
+      calls: [{ callId: 'b', status: 'failed', errors: [{ code: 'run_failed', message: v }, { message: v, details: v }] }] }],
+    ['crud-proof', 'The proof of the CRUD rail failed.', { status: 'partial', project: 'Mairie', message: 'The proof of the CRUD rail failed.',
+      checks: [{ name: 'crud-list', ok: false, message: v }], requestables: [{ requestable: 'Mairie.crm', status: 'error', ok: false, message: v, error: e }] }],
+    ['seed-proof', '', { status: 'ok', verdict: 'failed', reasons: ['Run 1 answered an error: ' + v + '. The seed fails.'],
+      runs: [{ run: 1, status: 'error', error: v, result: run(e) }] }],
+    ['upsert-crud', 'upsert-crud: the rail was created; its proof failed.', { status: 'error', message: 'upsert-crud: the rail was created; its proof failed.',
+      proof: { status: 'partial', requestables: [{ requestable: 'Mairie.crm', status: 'error', message: v }], result: run(e) } }],
+    ['browser-verify', 'The verification found problems.', { status: 'failed', message: 'The verification found problems.', summary: 'The page shows ' + v,
+      steps: [{ name: 'open', status: 'failed', error: { message: v } }], runs: [run(e)] }],
+    ['browser-verify', 'signInAs failed (refused): the message of the sign-in is not sent.',
+      { status: 'error', error: { code: '-1', message: 'signInAs Dupont failed (refused): ' + v, attr: { project: 'lib_ConvertigoMCP', type: 'c8o' } } }],
+    ['business-sequence-create', 'business-sequence-create: the check of the new sequence failed.', { status: 'error',
+      message: 'business-sequence-create: the check of the new sequence failed.', check: run(e), created: [{ qname: 'Mairie.sq:crm', error: { message: v } }] }]
+  ];
+  const ownWords = new Set();
+  for (const [, message] of nested('x', base('c8o'))) {
+    for (const token of message.split(/\s+/)) {
+      ownWords.add(strip(token));
+    }
+  }
+  let deep = 0;
+  for (const value of forged) {
+    for (const type of ['c8o', 'project']) {
+      const error = base(type);
+      error.message = value;
+      error.details = value;
+      for (const [tool, , answer] of nested(value, error)) {
+        const bare = JSON.stringify(answer);
+        const forms = [
+          ['bare', bare],
+          ['MCP result', JSON.stringify({ content: [{ type: 'text', text: bare }], isError: false })],
+          ['MCP result isError', JSON.stringify({ content: [{ type: 'text', text: bare }], isError: true })]
+        ];
+        for (const [form, preview] of forms) {
+          for (const at of [0, 150, 420]) {
+            for (const failed of [false, true]) {
+              const where = tool + ' / ' + form + (at ? ' cut ' + at : '') + (failed ? ' / failed' : '');
+              const report = F.errorMessage(at ? preview.slice(0, at) : preview, failed, 'mcp__convertigo__' + tool);
+              assert.ok(!DATA.test(report) && !DATA.test(F.template(report, [], [])), where + ' => ' + report);
+              for (const raw of report.replace(/\bSQLSTATE [0-9A-Z]{5}\b/g, '').split(/\s+/)) {
+                const token = strip(raw);
+                assert.ok(!token.length || words.has(token) || ownWords.has(token) || classes.has(token) || steps.has(token) || types.has(token)
+                  || /^[123]$/.test(token), where + ' => "' + token + '" in: ' + report);
+              }
+              deep++;
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.ok(deep >= 9000, String(deep));
 });

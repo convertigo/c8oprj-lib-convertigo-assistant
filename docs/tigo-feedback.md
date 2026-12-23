@@ -90,6 +90,14 @@ statement MySQL quotes after `near`, whose quotes are nested: `near <sql> at lin
 digits and two letters, as a customer reference is (`<data>`). In a template, what nested quotes leave between two
 marks (`…Smith…Paris…`) is one value.
 
+The error of a tool's answer is read at the first level of the answer only, or of its `result` envelope, or in the text
+of an MCP result: `error` (a text, or the `message` of an object), then `message`. Whatever is deeper (a call of a
+batch with its run kept in `calls[].result` or `payload`, the proofs of `crud-proof`, `seed-proof` or `upsert-crud`,
+the steps of `browser-verify`) is never quoted, whether the call is marked failed or not. A cut answer gives what is
+there of a first-level text the cut ends in, else nothing. A failed call whose text goes on with its JSON answer gives
+its own words and that answer's first level. Errors of our tools that end with a text of the project they relay keep
+their fixed part only (`signInAs <user> failed (<status>): ...` of `browser-verify`).
+
 Free text of the customer's project cannot be masked safely, so the error of a run of the project is never sent as text,
 whatever its form. A run of the project is the `result` envelope `{requestable, status: "error", error}` of
 `requestable-execute`, any error `requestable-execute` or `sql-select` answers without that envelope, a run `batch-call`
