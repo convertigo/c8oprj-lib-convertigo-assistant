@@ -3374,6 +3374,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   // What the panel may say of a refused turn, in its own language (fr, en, it, es: Page.yaml tigoRefusalText): a closed
   // list of reasons, never shown as such. "" for anything else, where the panel keeps its generic sentence.
   function panelRefusalReason(code) {
+    var studioCode = trim(code).indexOf(STUDIO_TIGO_ACCESS_PREFIX) === 0 ? trim(code).substring(STUDIO_TIGO_ACCESS_PREFIX.length) : null;
+    if (studioCode !== null) {
+      return studioTigoAccessRefusal(studioCode).reason;
+    }
     switch (trim(code)) {
       case "":
         return "";
@@ -3533,8 +3537,46 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
 
   // The code of a start or prompt the Bridge refused for the user's key, the isolation of agents or the budget, "" for
   // anything else.
+  // A Studio turn of the Convertigo agent refreshes its TigoAccess key first (refreshTigoAccess); a refusal stops the send
+  // with "TigoAccess (<code>): <message>". Its code says what the user can do: the service out of reach, an access
+  // suspended by a team's administrator or revoked, a Studio without its PSC or signed out, a key not saved locally.
+  var STUDIO_TIGO_ACCESS_PREFIX = "tigo_access:";
+  var STUDIO_TIGO_ACCESS_ERROR = /(?:^|[^A-Za-z])TigoAccess \(([A-Za-z0-9_]{1,64})\)/;
+
+  function studioTigoAccessCode(text) {
+    var match = STUDIO_TIGO_ACCESS_ERROR.exec(String(text || ""));
+    return match ? match[1].toLowerCase() : "";
+  }
+
+  // {reason, text}: the panel's reason (Page.yaml tigoRefusalText) and the key of this client's sentence.
+  function studioTigoAccessRefusal(code) {
+    switch (trim(code)) {
+      case "service_unavailable":
+        return { reason: "tigo_access_unreachable", text: "tigoAccessUnreachable" };
+      case "member_blocked":
+      case "key_revoked":
+        return { reason: "tigo_account_blocked", text: "tigoAccountBlocked" };
+      case "psc_required":
+        return { reason: "studio_not_registered", text: "studioNotRegistered" };
+      case "authentication_required":
+        return { reason: "studio_signed_out", text: "studioSignedOut" };
+      case "local_installation_failed":
+        return { reason: "tigo_key_not_saved", text: "tigoKeyNotSaved" };
+      case "user_budget_migration_required":
+        return { reason: "tigo_migration_required", text: "tigoMigrationRequired" };
+      case "budget_exceeded":
+        return { reason: "budget_exceeded", text: "budgetExhausted" };
+      default:
+        return { reason: "tigo_access_refused", text: "tigoAccessRefused" };
+    }
+  }
+
   function bridgeRefusalCode(text) {
     text = String(text || "");
+    var studioCode = studioTigoAccessCode(text);
+    if (studioCode.length) {
+      return STUDIO_TIGO_ACCESS_PREFIX + studioCode;
+    }
     if (isBudgetError(text)) {
       return "budget_exceeded";
     }
@@ -3551,6 +3593,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   // anything else.
   function bridgeRefusalAnswer(state, text) {
     text = String(text || "");
+    var studioCode = studioTigoAccessCode(text);
+    if (studioCode.length) {
+      return lang(state)[studioTigoAccessRefusal(studioCode).text];
+    }
     if (isBudgetError(text)) {
       return budgetErrorAnswer(state, { scope: (/"scope"\s*:\s*"([a-z]+)"/.exec(text) || [])[1] || "unknown" });
     }
@@ -7128,6 +7174,13 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       userKeyTeamFull: "L'\u00e9quipe Tigo de ce serveur est compl\u00e8te. Un administrateur du No Code Studio peut l'agrandir.",
       agentIsolationUnavailable: "Cet agent ne peut pas fonctionner sur ce serveur avec des cl\u00e9s Tigo par utilisateur : il n'y serait pas isol\u00e9 des agents des autres utilisateurs. Un administrateur peut choisir l'agent Convertigo.",
       conversationNotOwned: "Cette conversation appartient \u00e0 un autre compte. Commencez une nouvelle conversation.",
+      tigoAccessUnreachable: "Le Studio n\u2019a pas pu joindre le service d\u2019acc\u00e8s Tigo de Convertigo. V\u00e9rifiez l\u2019acc\u00e8s \u00e0 Internet de cet ordinateur (ou son proxy), puis renvoyez votre message.",
+      tigoAccountBlocked: "Votre acc\u00e8s Tigo a \u00e9t\u00e9 suspendu. Si vous faites partie d\u2019une \u00e9quipe Tigo, demandez \u00e0 son administrateur de le r\u00e9tablir ; sinon, contactez Convertigo.",
+      studioNotRegistered: "Ce Studio n\u2019est pas enregistr\u00e9 : Tigo a besoin de sa configuration personnelle (PSC). Enregistrez le Studio, puis renvoyez votre message.",
+      studioSignedOut: "Votre session du Studio a expir\u00e9. Reconnectez-vous au Studio, puis renvoyez votre message.",
+      tigoKeyNotSaved: "La cl\u00e9 Tigo a \u00e9t\u00e9 obtenue, mais n\u2019a pas pu \u00eatre enregistr\u00e9e sur cet ordinateur. V\u00e9rifiez les droits du dossier des agents du Studio, puis renvoyez votre message.",
+      tigoMigrationRequired: "Votre acc\u00e8s personnel doit \u00eatre migr\u00e9 par Convertigo avant d\u2019utiliser le budget de votre \u00e9quipe. Contactez Convertigo.",
+      tigoAccessRefused: "L\u2019acc\u00e8s Tigo n\u2019a pas pu \u00eatre activ\u00e9 pour votre compte. V\u00e9rifiez votre compte dans R\u00e9glages, onglet Compte, ou r\u00e9essayez dans un instant.",
       userKeyExpired: "La cl\u00e9 Tigo de votre compte avait expir\u00e9. Renvoyez votre message : une cl\u00e9 renouvel\u00e9e sera utilis\u00e9e.",
       turnBusy: "Tigo terminait encore un tour pr\u00e9c\u00e9dent de cette conversation : votre message n'a pas \u00e9t\u00e9 envoy\u00e9. Renvoyez-le dans un instant.",
       startFailed: "Je n'ai pas pu d\u00e9marrer le traitement.",
@@ -7193,6 +7246,13 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       userKeyTeamFull: "The Tigo team of this server is full. An administrator of the No Code Studio can extend it.",
       agentIsolationUnavailable: "This agent cannot run on this server with per-user Tigo keys: it would not be isolated from the other users' agents. An administrator can choose the Convertigo agent.",
       conversationNotOwned: "This conversation belongs to another account. Start a new conversation.",
+      tigoAccessUnreachable: "The Studio could not reach Convertigo\u2019s Tigo access service. Check this computer\u2019s Internet access (or its proxy), then send your message again.",
+      tigoAccountBlocked: "Your Tigo access has been suspended. If you belong to a Tigo team, ask its administrator to restore it; otherwise, contact Convertigo.",
+      studioNotRegistered: "This Studio is not registered: Tigo needs its Personal Studio Configuration (PSC). Register the Studio, then send your message again.",
+      studioSignedOut: "Your Studio session has expired. Sign in to the Studio, then send your message again.",
+      tigoKeyNotSaved: "The Tigo key was obtained but could not be saved on this computer. Check the permissions of the Studio\u2019s agents folder, then send your message again.",
+      tigoMigrationRequired: "Your personal access has to be migrated by Convertigo before you can use your team\u2019s budget. Contact Convertigo.",
+      tigoAccessRefused: "Tigo access could not be activated for your account. Check your account in Settings, Account tab, or try again in a moment.",
       userKeyExpired: "The Tigo key of your account had expired. Send your message again: a renewed key will be used.",
       turnBusy: "Tigo was still finishing a previous turn of this conversation, so your message was not sent. Send it again in a moment.",
       startFailed: "I could not start the task.",

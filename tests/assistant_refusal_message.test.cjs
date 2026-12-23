@@ -29,17 +29,19 @@ const BRIDGE_B56 = {
 };
 const SECRET = 'sk-user-' + 'a'.repeat(32);
 const HELPERS = ['runningTurnOf', 'turnRunningResponse', 'acceptedBridgeAnswer', 'bridgeRefusalCode', 'panelRefusalReason', 'bridgeRefusalAnswer',
-  'isBudgetError', 'budgetErrorAnswer', 'userKeyRefusalMessage', 'lang'];
+  'isBudgetError', 'budgetErrorAnswer', 'userKeyRefusalMessage', 'lang', 'studioTigoAccessCode', 'studioTigoAccessRefusal'];
+const HELPER_CONSTANTS = ['TRANSLATIONS', 'STUDIO_TIGO_ACCESS_PREFIX', 'STUDIO_TIGO_ACCESS_ERROR'];
 
 // a No Code send whose Bridge start answers `start`, as the send of a new conversation does
-function sendWith(start) {
+function sendWith(start, studioAccess) {
   const saved = [];
   const state = { threadid: 'agent-1', handle: 'agent-1', status: 'completed', runid: 'run-1', cursor: 0, provider: 'convertigo', language: 'fr',
     updatedAt: 990000, conversationFile: '/ws/agent-1/conversation.json', skillProfile: 'nocode' };
   const sandbox = {
-    Engine: { isStudioMode: () => false }, C8O: { assistantAgentBridge: {} }, JSON,
+    // a Studio turn of the Convertigo agent refreshes its TigoAccess key first (studioAccess: what the refresh answers)
+    Engine: { isStudioMode: () => !!studioAccess }, C8O: { assistantAgentBridge: { refreshTigoAccess: () => studioAccess } }, JSON,
     trim: v => String(v ?? '').trim(), normalizeProvider: v => v, normalizeModel: (_p, m) => m, normalizeReasoningEffort: v => v,
-    normalizeSkillProfile: () => 'nocode',
+    normalizeSkillProfile: () => (studioAccess ? 'generalist' : 'nocode'),
     optionsWithRequestFallbacks: v => v, enrichNoCodePrompt: v => v, extractUserMessage: v => v, buildSequencePrompt: v => v,
     normalizeThreadId: v => v, readState: () => state, createState: () => state, ensureState: v => v,
     clearCancellationRequested() {}, firstOptionValue: () => '', noCodeConversationContext: () => null, conversationTitleFromText: v => v,
@@ -63,7 +65,7 @@ function sendWith(start) {
     takePrewarmedConversation: () => '', prewarmNoCodeConversation() {}, withCallerUserId: o => o, restoreQueuedMessages() {},
     declareNoCodeProjectMode: () => {}, confirmNoCodeProjectLines: () => {}
   };
-  vm.runInNewContext(backendParts(HELPERS, ['TRANSLATIONS']) + '\nvar sendMessage = ' + send + ';', sandbox);
+  vm.runInNewContext(backendParts(HELPERS, HELPER_CONSTANTS) + '\nvar sendMessage = ' + send + ';', sandbox);
   return sandbox.sendMessage({ threadid: 'agent-1', Question: 'Combien de formulaires ?', provider: 'convertigo', model: 'mistral-large-4' });
 }
 
@@ -114,7 +116,7 @@ test('the send answers a Bridge b.56 refusal with its code and a reason the pane
 test('every refusal of the user key, the right, the isolation or the budget gets a reason; codes outside the list get the key one', () => {
   const { sandbox } = (() => {
     const sandbox = { trim: v => String(v ?? '').trim() };
-    vm.runInNewContext(backendParts(['panelRefusalReason', 'convertigoTurnRefusalResponse']), sandbox);
+    vm.runInNewContext(backendParts(['panelRefusalReason', 'convertigoTurnRefusalResponse', 'studioTigoAccessRefusal'], ['STUDIO_TIGO_ACCESS_PREFIX']), sandbox);
     return { sandbox };
   })();
   const table = {
@@ -152,7 +154,9 @@ test('the panel says the refusal in its language, with what to do next, instead 
 
 test('every reason has its sentence in the four languages, none shows a code, a key or an id', async () => {
   const reasons = ['user_key_unavailable', 'server_not_registered', 'tigo_revoked', 'team_full', 'email_missing', 'tigo_not_allowed',
-    'tigo_access_unavailable', 'agent_not_isolated', 'conversation_not_owned', 'budget_exceeded'];
+    'tigo_access_unavailable', 'agent_not_isolated', 'conversation_not_owned', 'budget_exceeded',
+    'tigo_access_unreachable', 'tigo_account_blocked', 'studio_not_registered', 'studio_signed_out', 'tigo_key_not_saved',
+    'tigo_migration_required', 'tigo_access_refused'];
   for (const language of ['fr', 'en', 'it', 'es']) {
     const seen = new Set();
     for (const reason of reasons) {
@@ -182,4 +186,30 @@ test('anything else keeps the generic sentence: no reason, an unknown reason, a 
     GENERIC_SERVER, 'an Assistant b.70 answer (no reason) keeps the panel as it was');
   assert.equal(await panelSays('fr', { result: { error: { reason: 'constructor', message: 'x' } } }), GENERIC_SERVER, 'only the listed reasons');
   assert.equal(await panelSays('fr', { result: { error: { reason: 'toString' } } }), GENERIC_SERVER);
+});
+
+test('in the Studio, a refusal of TigoAccess when the turn refreshes its key is named: out of reach, suspended, no PSC, signed out, key not saved', async () => {
+  // as TigoAccessBootstrap answers them (its error is in the panel's French whatever the panel language)
+  const refusals = {
+    service_unavailable: ['tigo_access_unreachable', /^Le Studio n’a pas pu joindre le service d’accès Tigo de Convertigo\./],
+    member_blocked: ['tigo_account_blocked', /^Votre accès Tigo a été suspendu\./],
+    key_revoked: ['tigo_account_blocked', /^Votre accès Tigo a été suspendu\./],
+    psc_required: ['studio_not_registered', /^Ce Studio n’est pas enregistré/],
+    authentication_required: ['studio_signed_out', /^Votre session du Studio a expiré/],
+    local_installation_failed: ['tigo_key_not_saved', /^La clé Tigo a été obtenue, mais/],
+    user_budget_migration_required: ['tigo_migration_required', /^Votre accès personnel doit être migré/],
+    some_new_code: ['tigo_access_refused', /^L’accès Tigo n’a pas pu être activé pour votre compte\./]
+  };
+  for (const [code, [reason, sentence]] of Object.entries(refusals)) {
+    const response = sendWith(null, { status: 'error', code, error: 'L’accès Tigo n’a pas pu être activé. Vérifiez votre compte ou réessayez.' });
+    assert.equal(response.ok, false, code);
+    assert.equal(response.error.reason, reason, code);
+    assert.match(response.error.message, sentence, code);
+    assert.doesNotMatch(response.error.message, /TigoAccess \(|Error:/, code + ': not the raw error');
+  }
+  // the panel says it in its own language
+  const blocked = { result: { ok: false, status: 'failed', error: { code: 'tigo_access:member_blocked', reason: 'tigo_account_blocked', message: 'x' } } };
+  assert.equal(await panelSays('en', blocked), 'Your Tigo access has been suspended. If you belong to a Tigo team, ask its administrator to restore it; otherwise, contact Convertigo.');
+  assert.equal(await panelSays('es', { result: { error: { reason: 'tigo_access_unreachable' } } }),
+    'El Studio no pudo contactar con el servicio de acceso Tigo de Convertigo. Compruebe el acceso a Internet de este equipo (o su proxy) y vuelva a enviar su mensaje.');
 });

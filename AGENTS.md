@@ -1100,7 +1100,12 @@ rediscovering the same context.
   (`convertigoTurnRefusalResponse`), the access check (`noCodeAgentRefusal`) and a start or prompt the Bridge refused
   (`bridgeRefusalCode`, the Bridge's own codes as b.56 answers them) set it. `Page.yaml` `tigoRefusalText` says it in
   the panel's language (fr, en, it, es) with what to do next; anything else keeps the generic sentence. The panel never
-  shows a code, a key or a server detail. Cover with `node --test tests/assistant_refusal_message.test.cjs`.
+  shows a code, a key or a server detail. In the Studio, a turn of the Convertigo agent refreshes its TigoAccess key
+  first and stops on a refusal with "TigoAccess (<code>): ..."; `bridgeRefusalCode` reads that code
+  (`studioTigoAccessCode`, code `tigo_access:<code>`) and `studioTigoAccessRefusal` names it: `tigo_access_unreachable`
+  (service_unavailable), `tigo_account_blocked` (member_blocked, key_revoked), `studio_not_registered` (psc_required),
+  `studio_signed_out`, `tigo_key_not_saved` (local_installation_failed), `tigo_migration_required`, else
+  `tigo_access_refused`. Cover with `node --test tests/assistant_refusal_message.test.cjs`.
 - A turn the gateway stopped (`budget_exceeded`, or a gateway rate limit while the quota reads zero) ends with
   `budgetErrorAnswer`: the quota is read again for the level and the reset date, or the generic sentence if that read
   fails. `AgentQuota` serves No Code through `noCodeTigoQuota`, in the shape of the Studio's TigoAccess quota. On a
