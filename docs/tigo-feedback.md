@@ -51,7 +51,7 @@ signed-in user chooses for themselves.
 | --- | --- | --- |
 | `agent_friction` | the agent, with the MCP tool `report-create` (listed only with consent) | area, subject, severity, summary, suggestion |
 | `agent_friction` (`missing-capability:*`) | Tigo, after a completed No Code or Studio turn whose answer or comments tell the user a capability is missing, when the agent filed no friction itself | the capability (subject), the product's fixed sentences for it, and as template a short masked excerpt of the agent's clause that told it |
-| `tool_error` | a Convertigo MCP tool that fails or answers an error: the MCP result says `isError`, or the first level of the answer, or of the `result` envelope a requestable run answers in, has `status` `error` or `failed`, `code` `-1`, `isError` or a non-empty `error`; a status deeper in the answer (a step of a batch, a returned tree, the customer's data) is not the tool's, and a `partial` batch is no error | tool, error template; for a call the agent runtime could not complete, its code, whether it retries it, the duration of the call and what the code means |
+| `tool_error` | a Convertigo MCP tool that fails or answers an error: the MCP result says `isError`, or the first level of the answer, or of the `result` envelope a requestable run answers in, has `status` `error` or `failed`, `code` `-1`, `isError` or a non-empty `error`; a status deeper in the answer (a step of a batch, a returned tree, the customer's data) is not the tool's, and a `partial` batch is an error only when one of its runs answered an error | tool, error template; for a call the agent runtime could not complete, its code, whether it retries it, the duration of the call and what the code means |
 | `tool_error` (`<server>:<tool>`) | a failed call to another MCP server of the agent (`playwright:browser_click`, `convertigo-flow:<tool>`...); a server Tigo does not know (an MCP connection the user added) is `custom-mcp`, its name and tool left out | the masked line of the error that tells it (`Error: async initializeServer: connect ECONNREFUSED 127.0.0.1:<port>`), the runtime code in brackets for a call the runtime could not complete, and the same summary as above |
 | `runtime_error` | a turn that fails (agent process, gateway, protocol) | provider, error template |
 | `runtime_error` (`bridge:<reason>`) | a warning of the Agent Bridge that the agent lost or never had the Convertigo MCP: `convertigo_mcp_suspended`, `core_rejected_input`, `mcp_lost_turn_stopped`, `mcp_lost_process_stopped`, `mcp_lost_resumed`, `convertigo_mcp_unavailable_at_start`, `convertigo_mcp_restarted`, `convertigo_mcp_unreachable`, `mcp_token_expired` (its MCP token ended: the Bridge asks the panel for a new one) | the masked template of the warning's message (the runtime code and the enum values of a refusal of Vibe's core kept), and those values in the summary |
@@ -90,25 +90,46 @@ statement MySQL quotes after `near`, whose quotes are nested: `near <sql> at lin
 digits and two letters, as a customer reference is (`<data>`). In a template, what nested quotes leave between two
 marks (`…Smith…Paris…`) is one value.
 
-Free text the customer's project raised cannot be masked safely. A script error the project threw (the engine's
-`A Javascript error has occured: <text>`, as opposed to its runtime and evaluation errors, which are Rhino's own
-messages) in the run of a requestable of the project (the `result` envelope `{requestable, status: "error", error}` of
-`requestable-execute`), or wrapped by the engine around a step (`Step: "<name>"`), is recognized by that form, never by
-its words. Its report says only what the engine and our tools say: `A step of the run threw a script error (SimpleStep):
-project text not sent.` A preview cut before the error's details, where the message is one our tools lifted from a step
-(`<text> (step <name>)`, `Step <qname> failed: <text>.`), is taken for project text. An error our own tool threw keeps
-its text. Over the 50 turns of the December test round, the distinct templates were 50 before and after this rule.
+Free text of the customer's project cannot be masked safely, so the error of a run of the project is never sent as text,
+whatever its form. A run of the project is the `result` envelope `{requestable, status: "error", error}` of
+`requestable-execute`, an error `requestable-execute` or `sql-select` answers without that envelope (unless its
+attributes name a library of the Tigo stack: a refusal our MCP threw before any run), a run `batch-call` lists as having
+answered an error, the cause of a batch stopped on a `requestable-execute` call, and a failed step of a project that is
+not a library of the Tigo stack (`lib_ConvertigoAssistant`, `lib_ConvertigoAgentBridge`, `lib_ConvertigoMCP`,
+`lib_flow_*`), `Step <project>.<...> failed: <text>`, wherever it sits (lifted without its run, inside `crud-proof`).
+Its report is made of items of a closed list only, read from the error's texts by their exact form, never a piece of
+them:
 
-The QName of a failed step says whose text follows it. `Step <project>.<...> failed: <text>`, wherever it sits in a
-message (lifted without its run, inside `crud-proof` or a batch), gives the project's own text when the project is not a
-library of the Tigo stack (`lib_ConvertigoAssistant`, `lib_ConvertigoAgentBridge`, `lib_ConvertigoMCP`, `lib_flow_*`):
-it becomes `A step of the project failed (SimpleStep): project text not sent.` An engine error of that step (Rhino's
-`TypeError`, a syntax error) keeps its text, masked as usual, unless the answer says the project threw it; a Java
-exception the script ran into keeps its class only (`Wrapped java.net.MalformedURLException (message not sent).`), its
-message may hold the data it read. `batch-call` lists the runs that answered an error with their causes (`Runs that
-answered an error: <call> (<requestable>): <cause>; ...`): only their number is sent (`Runs that answered an error: 2
-(project text not sent).`); the error of the operation that stopped the batch, before that list, stays. Replaying the 50
-turns changed no message (327 reports, 62 distinct templates counting every failed tool event).
+- what failed: `Run of a requestable failed`, `Query of the project failed`, `A step of the project failed`, or the
+  batch's own sentence;
+- the family: a script error the project threw (`A Javascript error has occured: ...`, a `JavaScriptException`), an
+  error step of the project (`XMLErrorStep`), a requestable not found, an access refused, a timeout, a database error,
+  a Java exception, a JavaScript engine error (Rhino's runtime and evaluation errors), an engine error, an error the
+  project answered (`attr.type` `project`, nothing else known), else an error;
+- the JavaScript error type (`TypeError`...), the whole Java class (`java.net.MalformedURLException`, the error's own or
+  the last `Caused by:` of its stack; the engine's generic wrappers aside), a `SQLSTATE`, an `ORA-` code or a database
+  error code in their exact forms, and the kind of the failed step where the engine writes it (at the end of the
+  step's QName);
+- a known message of the engine or its database drivers, without its values, when it is recognized for sure: `cannot
+  read a property of null`, `a value is not a function`, `a name is not defined`, `syntax error`, `duplicate key`,
+  `foreign key violation`, `null value not allowed`, `check constraint violation`, `object not found`, `a Java method was
+  called on null`, `a text is not a number`, `the source of a step is missing`... Otherwise nothing.
+
+For example `Run of a requestable failed: database error org.postgresql.util.PSQLException SQLSTATE 23514 in
+SqlTransactionStep: check constraint violation.` or `Batch call completed with errors. Runs that answered an error: N
+(error).` A `partial` batch is reported when one of its runs answered an error (its message lists them, its calls carry
+`run_failed`); a `partial` batch without one is not. The errors of our own tools (`databaseobject-tree-apply`, refused
+arguments) keep their text, masked as above, but the names the agent asked for, which they quote back (`There is no
+sequence named <name>`, `Database object not found: <name>`), become a mark.
+
+Over the 50 turns of the December test round (327 reports), the distinct templates went from 69 to 72 (counted per tool):
+97 reports of runs say their family instead of the engine's generic `An exception occured while executing step` or
+of the database's message, and lose the table, constraint and column names that message quoted; 10 errors of
+`databaseobject-tree-get` mark the names the agent asked for.
+
+Reports waiting in the outbox carry the version of the masking rules they were made with (`masking`, not sent). A
+report an older version queued is dropped before anything is read or sent (counted with the reports a full outbox
+dropped): its template cannot be masked again by the current rules. A report the user wrote is masked again and kept.
 
 The excerpt of a missing capability is the agent's own text, so it is masked further. It is the one clause that told the
 capability (sentences and clauses split at a mark followed by a space, so that an email or a URL stays whole), masked

@@ -10121,10 +10121,11 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       // code -1, isError, a named error, or those of the result envelope of a requestable run). A filter here that knew
       // only "status":"error" dropped every failed databaseobject-tree-apply and batch-call ("status":"failed").
       var preview = eventToolResultPreview(data);
-      var message = feedback.errorMessage(preview, failed);
+      var message = feedback.errorMessage(preview, failed, title);
       // A failure with no readable result: the message the Bridge passes with it.
       if (!message.length && failed) {
-        message = trim(data && data.failure && data.failure.message);
+        // read by the same rules: the failure of a run of the project says the run's error
+        message = feedback.errorMessage(trim(data && data.failure && data.failure.message), true, title);
       }
       if (!message.length) {
         return;

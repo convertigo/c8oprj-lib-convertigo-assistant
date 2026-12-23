@@ -288,6 +288,12 @@ rediscovering the same context.
 - A failed call whose result carries its error as an object (`{"error": {"code", "message"}}`, the Convertigo agent's
   harness) says its message (`toolViewErrorText`), never "[object Object]". Cover with
   `node --test tests/assistant_conversation_format.test.cjs`.
+- Feedback reports (`js/agent_feedback.js`, docs/tigo-feedback.md "Masking") never send the text of an error of a run of
+  the customer's project, whatever its form: `runReport` says it with items of a closed list only (what failed, the
+  family, the JavaScript type, the whole Java class, a SQLSTATE, the step kind, a known engine message without its
+  values). Do not add masking patterns for run errors: add a family or a known message. Our own tools' errors keep their
+  text, the names the agent asked for marked. A `partial` batch with a failed run is reported. Reports queued with
+  older rules (`MASKING`) are dropped before a send. Cover with `node --test tests/assistant_feedback.test.cjs`.
 
 ## UI Expectations
 

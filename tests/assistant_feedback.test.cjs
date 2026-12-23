@@ -77,20 +77,21 @@ test('an error template keeps the shape of an error, so the same error with othe
   assert.equal(F.errorMessage('{"status":"ok","rows":[]}', false), '');
   // A Vibe result: the MCP error is the escaped text of a content block, or a cut preview of it.
   const result = JSON.stringify({ type: 'success', content: [{ type: 'text', text: JSON.stringify({ code: '-1', message: 'Database object not found: PfDelta.sq:nexistepas. QName shape: ...' }) }] });
-  assert.equal(F.errorMessage(result, false), 'Database object not found: PfDelta.sq:nexistepas. QName shape: ...');
-  assert.match(F.errorMessage(result.slice(0, 120), false), /^Database object not found: PfDelta\.sq/);
+  // the QName the agent asked for is its own: a mark in its place
+  assert.equal(F.errorMessage(result, false), 'Database object not found: <name>. QName shape: ...');
+  assert.match(F.errorMessage(result.slice(0, 120), false), /^Database object not found: <name>/);
   assert.equal(F.errorMessage('raw failure', true), 'raw failure');
   // A cut preview of a Vibe result holds the MCP answer escaped twice: its message keeps its quoted names (4 frictions on
   // backend-apps stopped at "Objects named \\" and "There is no sequence named \\").
   const named = { code: '-1', message: 'target: Database object not found: Pf.sq:x. Objects named "Q3" exist under: Pf.pg:Home' };
   const vibeResult = JSON.stringify({ type: 'success', content: [{ type: 'text', text: JSON.stringify(named) }] });
   for (const cutAt of [3, 5]) {
-    assert.equal(F.errorMessage(vibeResult.slice(0, vibeResult.length - cutAt), false), named.message, 'cut ' + cutAt + ' characters before the end');
+    assert.equal(F.errorMessage(vibeResult.slice(0, vibeResult.length - cutAt), false), 'target: Database object not found: <name>. Objects named <name> exist under: Pf.pg:Home', 'cut ' + cutAt + ' characters before the end');
   }
   const sequence = { code: '-1', message: "lib_BaseRow: There is no sequence named 'TableGetData' in project \"lib_BaseRow\"\nat line 3" };
   const sequenceResult = JSON.stringify({ type: 'success', content: [{ type: 'text', text: JSON.stringify(sequence) }] });
-  assert.equal(F.errorMessage(sequenceResult.slice(0, -4), false), sequence.message, 'quotes, a newline and \\u-escapes undone once');
-  assert.equal(F.template(F.errorMessage(vibeResult.slice(0, -5), false), [], []), 'target: Database object not found: <name>. Objects named … exist under: <name>');
+  assert.equal(F.errorMessage(sequenceResult.slice(0, -4), false), sequence.message.replace("'TableGetData'", '<name>'), 'quotes, a newline and \\u-escapes undone once');
+  assert.equal(F.template(F.errorMessage(vibeResult.slice(0, -5), false), [], []), 'target: Database object not found: <name>. Objects named <name> exist under: <name>');
   // The plan sync reminder the Bridge appends to a result is never the error (frictions b71cde44, fe4bc4a6).
   const reminder = '[Convertigo plan sync] 12 tool calls since your last `todo` write. The Convertigo assistant shows the user only your `todo` list as the plan.\n\nCall `todo` now (action "write", the full list).';
   assert.equal(F.errorMessage(reminder, true), '', 'a failed call whose only text is the reminder is not collected');
@@ -1417,7 +1418,7 @@ test('a requestable run, a named error and a stopped batch are errors, whole or 
   const cutAfter = (preview, mark) => preview.slice(0, preview.indexOf(mark) + mark.length + 40);
   const failures = [
     // A requestable run: its status and its error are in the "result" envelope.
-    [{ result: { requestable: 'Demo.seq_list', status: 'error', truncated: false, error: { code: '-1', message: 'Step failed in seq_list', details: long } } }, 'Step failed in seq_list', 'details'],
+    [{ result: { requestable: 'Demo.seq_list', status: 'error', truncated: false, error: { code: '-1', message: 'Step failed in seq_list', details: long } } }, 'Run of a requestable failed: error.', 'details'],
     // The error object the MCP lifts into a result.
     [{ error: { code: '-1', message: 'Unknown project Demo', details: long } }, 'Unknown project Demo', 'details'],
     // A batch that stopped: its own message (filtered by the MCP) before the message of its operation.
@@ -1554,23 +1555,10 @@ test('in a Studio the capabilities the agent told it lacked are filed too, under
 // A turn read from the Bridge (readResponseOf on an agent_events answer) to the reports in the outbox: one rule decides
 // which tool answers are errors, the feedback module's. A filter of the client that knew only "status":"error" dropped
 // every failed databaseobject-tree-apply and batch-call, which answer "status":"failed" (essai de la ronde, 23/12).
-test('from the Bridge events to the outbox: a failed tree-apply, batch-call and requestable run are reported, a partial batch is not', () => {
-  const { F } = feedback({ settings: { mode: 'auto', decidedAt: 1 } });
+// The client's read of a turn (readResponseOf) on the given Bridge events, with the feedback module F: what it files in
+// the outbox is what the page would send.
+function bridgeToOutbox(F, events) {
   const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
-  const answer = value => ({ content: [{ type: 'text', text: JSON.stringify(value) }], isError: false });
-  const call = (id, tool, value) => [
-    { type: 'tool/start', data: { toolCallId: id, title: 'mcp_Convertigo.' + tool, status: 'in_progress' } },
-    { type: 'tool/update', data: { toolCallId: id, title: '', status: 'completed', update: { rawOutput: answer(value) } } }
-  ];
-  const events = [].concat(
-    call('c1', 'databaseobject_tree_apply', { status: 'failed', message: 'Batch apply stopped on error at op1: Unknown property \'label\'.', operations: [{ opId: 'op1', status: 'error' }] }),
-    call('c2', 'batch_call', { status: 'failed', message: 'Batch call stopped on error at b1: Unknown requestable.', operations: [{ opId: 'b1', status: 'failed' }] }),
-    call('c3', 'requestable_execute', { result: { requestable: 'Demo.list', status: 'error', error: { code: '-1', message: 'An exception occured while executing step' } } }),
-    call('c4', 'batch_call', { status: 'partial', message: 'Batch call completed with errors.', operations: [{ opId: 'b1', status: 'failed' }] }),
-    call('c5', 'databaseobject_tree_apply', { status: 'ok', message: 'Batch apply completed.', operations: [{ opId: 'op1', status: 'ok', note: '{"status":"error"}' }] }),
-    // The same call read again by a later update counts once.
-    call('c1', 'databaseobject_tree_apply', { status: 'failed', message: 'Batch apply stopped on error at op1: Unknown property \'label\'.' })
-  ).map((event, index) => ({ seq: index + 1, ...event }));
   let store = { threadid: 'agent-demo', runid: 'run-1', status: 'in_progress', provider: 'vibe', model: 'demo-model', answer: '', progressLog: '',
     progressEvents: [], warnings: [], toolCalls: {}, cursor: 0, userKey: 'studio' };
   const noop = () => {};
@@ -1595,12 +1583,32 @@ test('from the Bridge events to the outbox: a failed tree-apply, batch-call and 
     'rememberRunErrorRequest', 'collectFeedbackToolError', 'feedbackModule', 'eventToolStatus', 'eventToolTitle', 'toolNameFromData', 'isOpaqueCallId',
     'toolCallId', 'eventToolResultPreview'], ['MAX_TRANSIENT_READ_ERRORS', 'INSTANCE_RELEASED_ATTRIBUTE']), sandbox);
   sandbox.readResponseOf({ threadid: 'agent-demo', runid: 'run-1' });
+}
+
+test('from the Bridge events to the outbox: a failed tree-apply, batch-call and requestable run are reported, a partial batch without a failed run is not', () => {
+  const { F } = feedback({ settings: { mode: 'auto', decidedAt: 1 } });
+  const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
+  const answer = value => ({ content: [{ type: 'text', text: JSON.stringify(value) }], isError: false });
+  const call = (id, tool, value) => [
+    { type: 'tool/start', data: { toolCallId: id, title: 'mcp_Convertigo.' + tool, status: 'in_progress' } },
+    { type: 'tool/update', data: { toolCallId: id, title: '', status: 'completed', update: { rawOutput: answer(value) } } }
+  ];
+  const events = [].concat(
+    call('c1', 'databaseobject_tree_apply', { status: 'failed', message: 'Batch apply stopped on error at op1: Unknown property \'label\'.', operations: [{ opId: 'op1', status: 'error' }] }),
+    call('c2', 'batch_call', { status: 'failed', message: 'Batch call stopped on error at b1: Unknown requestable.', operations: [{ opId: 'b1', status: 'failed' }] }),
+    call('c3', 'requestable_execute', { result: { requestable: 'Demo.list', status: 'error', error: { code: '-1', message: 'An exception occured while executing step' } } }),
+    call('c4', 'batch_call', { status: 'partial', message: 'Batch call completed with errors.', operations: [{ opId: 'b1', status: 'failed' }] }),
+    call('c5', 'databaseobject_tree_apply', { status: 'ok', message: 'Batch apply completed.', operations: [{ opId: 'op1', status: 'ok', note: '{"status":"error"}' }] }),
+    // The same call read again by a later update counts once.
+    call('c1', 'databaseobject_tree_apply', { status: 'failed', message: 'Batch apply stopped on error at op1: Unknown property \'label\'.' })
+  ).map((event, index) => ({ seq: index + 1, ...event }));
+  bridgeToOutbox(F, events);
   const reports = F.pending().map(r => [r.finding.subject, r.finding.template, r.count]).sort((a, b) => a[0].localeCompare(b[0]));
   assert.deepEqual(reports.map(r => r[0]), ['batch-call', 'databaseobject-tree-apply', 'requestable-execute']);
   assert.ok(reports.every(r => r[2] === 1), 'one count per call: ' + JSON.stringify(reports));
   assert.match(reports[0][1], /^Batch call stopped on error at /);
   assert.match(reports[1][1], /^Batch apply stopped on error at /);
-  assert.equal(reports[2][1], 'An exception occured while executing step');
+  assert.equal(reports[2][1], 'Run of a requestable failed: error.');
 });
 
 test('a database error keeps its form, not the values it quotes; an IBAN, a phone number and a reference are masked', () => {
@@ -1628,89 +1636,285 @@ test('a database error keeps its form, not the values it quotes; an IBAN, a phon
   assert.equal(F.redact('Convertigo 8.4.6, offset +1200, port 18080, C8Oforms 2.4.0'), 'Convertigo 8.4.6, offset +1200, port 18080, C8Oforms 2.4.0');
 });
 
-test('a script error the project threw is reported without its text: only that a step of the run threw, and its kind', () => {
-  const { F } = feedback({ settings: { mode: 'ask' } });
-  const thrown = 'Unable to evaluate step expression code for \'expression\' property or variable.\nStep: "logic (priority:1793393900247)"\n'
-    + 'A Javascript error has occured: Error: Client Jean Dupont introuvable, tel 06 12 34 56 78, IBAN FR7630006000011234567890189 (expression#4)';
-  const runtime = thrown.replace(/A Javascript error has occured: [^\n]*/, 'A Javascript runtime error has occured at line 4, column 0: TypeError: Cannot find function sendMail. (expression#4)');
-  const answer = (error) => JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ result: { requestable: 'PcaUpdateTracker.notify', status: 'error', truncated: false, error } }) }], isError: false });
-  const project = 'A step of the run threw a script error: project text not sent.';
-  // requestable-execute up to MCP 0.2.27 ("<text> (step <name>)"), from 0.2.28 ("Step <qname> failed: <text>.", with the
-  // kind of the step), and the engine's generic message alone with its details
-  assert.equal(F.errorMessage(answer({ code: '-1', message: 'Client Jean Dupont introuvable (step logic)', details: thrown })), project);
-  assert.equal(F.errorMessage(answer({ code: '-1', message: 'Step PcaUpdateTracker.sq:notify.st:logic (SimpleStep) failed: Client Jean Dupont introuvable.',
-    details: thrown, failure: { step: 'PcaUpdateTracker.sq:notify.st:logic (SimpleStep)', cause: 'Client Jean Dupont introuvable' } })),
-    'A step of the run threw a script error (SimpleStep): project text not sent.');
-  assert.equal(F.errorMessage(answer({ code: '-1', message: 'An exception occured while executing step', details: thrown })), project);
-  // thrown in Java terms, and a preview cut before the details
-  assert.equal(F.errorMessage(answer({ code: '-1', message: 'Client Jean Dupont introuvable', exception: 'org.mozilla.javascript.JavaScriptException' })), project);
-  const cut = answer({ code: '-1', message: 'Client Jean Dupont introuvable (step logic)', details: thrown });
-  assert.equal(F.errorMessage(cut.substring(0, cut.indexOf('details') + 20)), project);
-  // the engine's wrapper of a step around a thrown error, in any answer
-  assert.equal(F.errorMessage(JSON.stringify({ status: 'error', message: thrown })), project);
-  // What the engine says stays: a runtime error of Rhino (masked as usual), an SQL cause, a refusal of the engine.
-  assert.equal(F.template(F.errorMessage(answer({ code: '-1', message: 'Step PcaUpdateTracker.sq:notify.st:logic (SimpleStep) failed: TypeError: Cannot find function sendMail.', details: runtime })), ['PcaUpdateTracker'], []),
-    'Step <name> (SimpleStep) failed: TypeError: Cannot find function <name>.');
-  assert.equal(F.errorMessage(answer({ code: '-1', message: 'Authentication required', details: '' })), 'Authentication required');
-  assert.equal(F.template(F.errorMessage(answer({ code: '-1', message: 'Could not execute the SQL query. Cause: Key (email)=(jean@example.org) already exists.' })), [], []),
-    'Could not execute the SQL query. Cause: Key (email)=(<values>) already exists.');
-  // An error our own tool threw keeps its text: it is not the run of a requestable of the project.
-  assert.equal(F.errorMessage(JSON.stringify({ code: '-1', message: 'A Javascript error has occured: Error: business-sequence-create: invalid spec, nothing was created.' })),
-    'A Javascript error has occured: Error: business-sequence-create: invalid spec, nothing was created.');
-  // The report filed for it says nothing of the project's text.
-  F.collectToolError({ tool: 'mcp__convertigo__requestable-execute', message: F.errorMessage(answer({ code: '-1', message: 'Client Jean Dupont introuvable (step logic)', details: thrown })) });
-  const pending = F.pending();
-  assert.equal(pending.length, 1);
-  assert.equal(pending[0].finding.template, project);
-  assert.ok(!/Dupont|introuvable|FR76|logic/.test(JSON.stringify(pending)));
-});
-
 // Real answers of a French Convertigo 8.5 engine (copied from lib_ConvertigoMCP tests/fixtures/engine-errors, 23/12).
 const R1222 = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'engine-errors', 'r1222-8.5-fr.json'), 'utf8'));
+const wrapResult = o => JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(o) }], isError: false });
+const runAnswer = error => wrapResult({ result: { requestable: 'R1222.crm', status: 'error', truncated: false, error } });
+const RUN = 'Run of a requestable failed: ';
 
-test('a batch stopped after a failed run sends the error that stopped it and the number of failed runs, never their causes', () => {
+// What the engine answered on the forms of the second trial on an engine (rapport-2 of 23/12, defects 5 to 7), and the
+// report each one gets.
+const TRIAL_2 = {
+  errorStep: [{ code: '-1', message: 'Client Jean Dupont introuvable a Toulouse', attr: { project: 'R1222', sequence: 'crm', type: 'project' },
+    failure: { step: 'R1222.sq:crm.st:Error structure (XMLErrorStep)', cause: 'Client Jean Dupont introuvable a Toulouse' } },
+  'error step of the project in XMLErrorStep.'],
+  postgresFr: [{ code: '-1', message: 'Step R1222.sq:crm.st:Insert (SqlTransactionStep) failed: ERREUR: la nouvelle ligne de la relation « clients » viole la contrainte de vérification « ck_cp ». '
+    + 'Détail : La ligne en échec contient (12, Jean Dupont, null, 3 rue des Lilas, Toulouse). État SQL : 23514', exception: 'org.postgresql.util.PSQLException' },
+  'database error org.postgresql.util.PSQLException SQLSTATE 23514 in SqlTransactionStep: check constraint violation.'],
+  postgresNested: [{ code: '-1', message: 'ERROR: new row for relation "clients" violates check constraint "ck_nom". Detail: Failing row contains (12, Martin (née Dupont (Jeanne)), Toulouse).',
+    exception: 'org.postgresql.util.PSQLException' }, 'database error org.postgresql.util.PSQLException: check constraint violation.'],
+  sqlServerFr: [{ code: '-1', message: 'Violation de la contrainte PRIMARY KEY « PK_clients ». Impossible d\'insérer une clé en double dans l\'objet « dbo.clients ». Valeur de clé dupliquée : (Jean Dupont, 12).',
+    exception: 'com.microsoft.sqlserver.jdbc.SQLServerException' }, 'database error com.microsoft.sqlserver.jdbc.SQLServerException: duplicate key.'],
+  mysqlApostrophe: [{ code: '-1', message: "Duplicate entry 'L'Oréal Paris-12' for key 'clients.uk_nom'", exception: 'java.sql.SQLIntegrityConstraintViolationException' },
+    'database error java.sql.SQLIntegrityConstraintViolationException: duplicate key.'],
+  mariaDbFr: [{ code: '-1', message: "(conn=12) Erreur de syntaxe près de 'Jean Dupont', 'Saint Denis')' à la ligne 1", exception: 'java.sql.SQLSyntaxErrorException' },
+    'database error java.sql.SQLSyntaxErrorException: SQL syntax error.'],
+  hsqldb: [{ code: '-1', message: 'user lacks privilege or object not found: Jean Dupont', exception: 'java.sql.SQLSyntaxErrorException' },
+    'database error java.sql.SQLSyntaxErrorException: object not found.'],
+  trigger: [{ code: '-1', message: 'Client Jean Dupont bloqué, merci de contacter Mme Martin au 05 61 00 00 00', exception: 'java.sql.SQLException' },
+    'database error java.sql.SQLException.'],
+  typeErrorValue: [{ code: '-1', message: 'Step R1222.sq:crm.st:Script (SimpleStep) failed: TypeError: Jean Dupont, 3 rue des Lilas 31000 Toulouse n\'est pas une fonction, mais un string.',
+    details: 'A Javascript runtime error has occured at line 1, column 0: TypeError: Jean Dupont, 3 rue des Lilas 31000 Toulouse n\'est pas une fonction, mais un string. (expression#1)' },
+  'JavaScript engine error TypeError in SimpleStep: a value is not a function.'],
+  typeErrorEnglish: [{ code: '-1', message: 'Step R1222.sq:crm.st:Script (SimpleStep) failed: TypeError: Jean Dupont, 3 rue des Lilas is not a function, it is string.' },
+    'JavaScript engine error TypeError in SimpleStep: a value is not a function.']
+};
+const LEAKS = /Jean|Dupont|Toulouse|Lilas|Martin|Oréal|Denis|05 61|Hunter2|introuvable|bloqué|clients|ck_|uk_nom|PK_/i;
+
+test('the error of a run of the project is said only with items of a closed list, never with its text', () => {
   const { F } = feedback({ settings: { mode: 'ask' } });
-  const wrap = o => JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(o) }], isError: false });
-  // batch-call (MCP fe85904) lists each failed run with the cause requestable-execute gave: here the real thrower's
-  const run = R1222.batchRunPayload.result;
-  const listed = 'b (' + run.requestable + '): ' + run.error.failure.cause;
-  const stopped = 'Batch call stopped on error at c (databaseobject-tree-apply): Unknown property foo. Runs that answered an error: ' + listed + '.';
-  assert.equal(F.errorMessage(wrap({ status: 'failed', message: stopped })),
-    'Batch call stopped on error at c (databaseobject-tree-apply): Unknown property foo. Runs that answered an error: 1 (project text not sent).');
-  // several runs, more than the three listed, and what was not applied after them
-  const many = 'Batch call completed with errors. Runs that answered an error: a (R1222.thrower): ' + run.error.failure.cause + '; b (R1222.crm): Client Jean Dupont introuvable; '
-    + 'c (R1222.compile): erreur de syntaxe (+2 more in calls[].errors). Not applied: d: Connector X not found.';
-  assert.equal(F.errorMessage(wrap({ status: 'failed', message: many })),
-    'Batch call completed with errors. Runs that answered an error: 5 (project text not sent). Not applied: d: Connector X not found.');
-  F.collectToolError({ tool: 'mcp__convertigo__batch-call', message: F.errorMessage(wrap({ status: 'failed', message: stopped })) });
-  assert.ok(!/Dupont|Hunter2|introuvable/.test(JSON.stringify(F.pending())));
+  // the nine real errors of a French 8.5 engine
+  const engine = {
+    compile: 'JavaScript engine error in SimpleStep: syntax error.',
+    runtime: 'JavaScript engine error TypeError in SimpleStep: cannot read a property of null.',
+    parse: 'JavaScript engine error SyntaxError in SimpleStep.',
+    wrapped: 'Java exception java.net.MalformedURLException in SimpleStep.',
+    includer: 'JavaScript engine error in SimpleStep: syntax error.',
+    thrower: 'script error the project threw in SimpleStep.',
+    inobject: 'JavaScript engine error TypeError in SimpleStep: cannot find a function.',
+    unknownSequence: 'requestable not found.',
+    newFunction: 'JavaScript engine error SyntaxError in SimpleStep: syntax error.'
+  };
+  assert.deepEqual(Object.keys(engine).sort(), Object.keys(R1222.errors).sort());
+  const all = Object.entries(engine).map(([kind, report]) => [R1222.errors[kind], report])
+    .concat(Object.values(TRIAL_2));
+  for (const [error, report] of all) {
+    assert.equal(F.errorMessage(runAnswer(error)), RUN + report, error.message);
+    // bare, and cut as a preview is cut: still nothing but the closed list
+    const bare = JSON.stringify({ result: { requestable: 'R1222.crm', status: 'error', truncated: false, error } });
+    assert.equal(F.errorMessage(bare), RUN + report);
+    for (const at of [60, 90, 140, 200]) {
+      const cut = F.errorMessage(bare.slice(0, at));
+      assert.ok(cut === '' || cut.startsWith(RUN), cut);
+      assert.ok(!LEAKS.test(cut), cut);
+    }
+  }
+  // the real thrower of a batch, with its secret
+  assert.equal(F.errorMessage(wrapResult(R1222.batchRunPayload)), RUN + 'script error the project threw in SimpleStep.');
+  // a tool that runs the project: its error, lifted without the run's envelope or as the only text of a failed call
+  assert.equal(F.errorMessage(wrapResult({ code: '-1', message: 'Client Jean Dupont introuvable' }), false, 'mcp_Convertigo.requestable_execute'), RUN + 'error.');
+  assert.equal(F.errorMessage('Client Jean Dupont introuvable', true, 'mcp__convertigo__requestable-execute'), RUN + 'error.');
+  assert.equal(F.errorMessage('ERROR: duplicate key value. Key (nom)=(Dupont) already exists. SQLState: 23505', true, 'mcp_Convertigo.sql_select'),
+    'Query of the project failed: database error SQLSTATE 23505: duplicate key.');
+  // timeouts, refusals and requestables not found are named, with no name
+  assert.equal(F.errorMessage(runAnswer({ code: '-1', message: 'Read timed out', exception: 'java.net.SocketTimeoutException' })), RUN + 'timeout java.net.SocketTimeoutException.');
+  assert.equal(F.errorMessage(runAnswer({ code: '-1', message: 'Authentication required' })), RUN + 'access refused.');
+  assert.equal(F.errorMessage(runAnswer({ code: '-1', message: "There is no sequence named 'Dupont' in project R1222" })), RUN + 'requestable not found.');
+  // Forms of the 50 turns of the December round. A transaction's SQL error is tagged as the project's too: the database
+  // decides. Messages of the engine outside a script are known by their form; the stack's last cause gives the class.
+  const stack = cause => 'com.twinsoft.convertigo.engine.EngineException: An exception occured while executing step\n\tat com.twinsoft.convertigo.beans.core.Step.execute(Step.java:662)'
+    + (cause ? '\nCaused by: ' + cause + '\n\tat x.y(Z.java:1)' : '');
+  const round = [
+    [{ code: '-1', message: 'integrity constraint violation: NOT NULL check constraint ; SYS_CT_14595 table: CLIENT column: NOM_DUPONT', exception: 'java.sql.SQLIntegrityConstraintViolationException',
+      attr: { connector: 'appdb', project: 'R1222', transaction: 'w_insert', type: 'project' } }, 'database error java.sql.SQLIntegrityConstraintViolationException: null value not allowed.'],
+    [{ code: '-1', message: 'An unexpected error occured while executing transaction. Could not execute the SQL query. Cause: type not found or user lacks privilege: DUPONT',
+      details: 'CREATE TABLE t (nom VARCHAR(20) NOT NULL)' }, 'database error: object not found.'],
+    [{ code: '-1', message: 'An exception occured while executing step', details: 'Cannot invoke "org.w3c.dom.Element.setAttribute(String, String)" because "dupont" is null',
+      exception: 'com.twinsoft.convertigo.engine.EngineException', stacktrace: stack('') }, 'engine error: a Java method was called on null.'],
+    [{ code: '-1', message: 'An exception occured while executing step', details: 'For input string: "Dupont"', exception: 'com.twinsoft.convertigo.engine.EngineException',
+      stacktrace: stack('java.lang.NumberFormatException: For input string: "Dupont"') }, 'Java exception java.lang.NumberFormatException: a text is not a number.'],
+    [{ code: '-1', message: 'An exception occured while executing step', details: 'Did not find source (1793311500000) for step "src_dupont"',
+      stacktrace: stack('com.twinsoft.convertigo.beans.core.SourceNotFoundException: Did not find source') }, 'Java exception com.twinsoft.convertigo.beans.core.SourceNotFoundException: the source of a step is missing.'],
+    [{ code: '-1', message: 'An exception occured while executing step', details: 'Unable to evaluate step expression code for \'expression\' property or variable.\nStep: "out2 (priority:1)"\n'
+      + "A Javascript evaluation error has occured: il manque ';' avant une instruction (expression#2)" }, 'JavaScript engine error: syntax error.']
+  ];
+  for (const [error, report] of round) {
+    const message = F.errorMessage(runAnswer(error));
+    assert.equal(message, RUN + report, error.message);
+    assert.ok(!/Dupont|NOM_|CLIENT|src_/i.test(F.template(message, [], [])), message);
+  }
+  // Not a run of the project: a refusal our MCP threw before any run (its attributes name it), a call the agent runtime
+  // could not complete. They keep their text, masked as our tools' errors are.
+  const refusal = { code: '-1', message: 'There is no sequence named rpca_setActive in project R1222.', details: 'A Javascript error has occured: Error: There is no sequence named rpca_setActive in project R1222. (js/util.js#1114)',
+    attr: { project: 'lib_ConvertigoMCP', sequence: 'tools_requestable_execute', type: 'c8o' } };
+  assert.equal(F.errorMessage(wrapResult(refusal), false, 'mcp_Convertigo.requestable_execute'), 'There is no sequence named <name> in project R1222.');
+  const transport = JSON.stringify({ type: 'failure', content: [], error: { code: 'mcp_transport_failed', message: 'The provided tool call failed. Listing the server\'s tools failed before the call, so the tool did not run.', retryable: false } });
+  assert.match(F.errorMessage(transport, true, 'mcp_Convertigo.requestable_execute'), /^The provided tool call failed\..*\[mcp_transport_failed\]$/);
+  // the report filed says the same
+  F.collectToolError({ tool: 'mcp__convertigo__requestable-execute', message: F.errorMessage(runAnswer(TRIAL_2.errorStep[0])) });
+  const pending = F.pending();
+  assert.equal(pending[0].finding.template, RUN + 'error step of the project in XMLErrorStep.');
+  assert.ok(!LEAKS.test(JSON.stringify(pending)));
 });
 
-test('the text of a failed step of the project is not sent wherever it sits; our libraries and the engine keep theirs', () => {
+test('a batch with a failed run is reported with the number and the families of its failed runs; a partial batch without one is not', () => {
+  const { F } = feedback({ settings: { mode: 'ask' } });
+  const run = R1222.batchRunPayload.result;
+  const cause = run.error.failure.cause;
+  const runFailed = { callId: 'b', status: 'failed', phase: 'requestable_run', errors: [{ code: 'run_failed', message: run.requestable + ': ' + cause }] };
+  // partial: the batch went on after its failed runs (MCP fe85904); the published version reported those
+  const partial = { status: 'partial', message: 'Batch call completed with errors. Runs that answered an error: b (' + run.requestable + '): ' + cause
+    + '; c (R1222.crm): TypeError: Impossible de lire la propriété "nom" de null; d (R1222.list): Client Jean Dupont introuvable (+2 more in calls[].errors).', calls: [runFailed] };
+  assert.equal(F.errorMessage(wrapResult(partial)),
+    'Batch call completed with errors. Runs that answered an error: 5 (JavaScript engine error TypeError: cannot read a property of null; error).');
+  // without the list in its message (a cut answer), its calls say it
+  assert.equal(F.errorMessage(wrapResult({ status: 'partial', message: 'Batch call completed with errors.', calls: [runFailed] })), 'Batch call completed with errors.');
+  // a partial batch without a failed run: nothing
+  assert.equal(F.errorMessage(wrapResult({ status: 'partial', message: 'Batch call completed with warnings.', calls: [{ callId: 'a', status: 'partial' }] })), '');
+  assert.equal(F.errorMessage(wrapResult({ status: 'partial', message: 'Batch call completed with errors. Not applied: a: Unknown property label.' })), '');
+  // stopped on a call of a tool that runs the project, or on our own tool
+  assert.equal(F.errorMessage(wrapResult({ status: 'failed', message: 'Batch call stopped on error at b (requestable-execute): Client Jean Dupont introuvable a Toulouse.' })),
+    'Batch call stopped on error at b (requestable-execute): error.');
+  const stopped = 'Batch call stopped on error at c (databaseobject-tree-apply): Unknown property foo. Runs that answered an error: b (' + run.requestable + '): ' + cause + '.';
+  assert.equal(F.errorMessage(wrapResult({ status: 'failed', message: stopped })),
+    'Batch call stopped on error at c (databaseobject-tree-apply): Unknown property foo. Runs that answered an error: 1 (error).');
+  F.collectToolError({ tool: 'mcp__convertigo__batch-call', message: F.errorMessage(wrapResult(partial)) });
+  assert.ok(!LEAKS.test(JSON.stringify(F.pending())));
+});
+
+test('a step of the project relayed by another tool says only its family; our own tools keep their text, the names the agent asked for marked', () => {
   const { F } = feedback();
-  const wrap = o => JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(o) }], isError: false });
   const step = 'Step R.crm:pay.st:Script (SimpleStep) failed: Client Jean Dupont introuvable';
-  const masked = 'A step of the project failed (SimpleStep): project text not sent.';
-  // lifted without the "requestable" key: as a message, inside another tool's message, as an error with the engine's details
-  assert.equal(F.errorMessage(wrap({ status: 'error', message: step })), masked);
-  assert.equal(F.errorMessage(wrap({ status: 'failed', message: 'crud-proof failed at list: ' + step })), 'crud-proof failed at list: ' + masked);
-  assert.equal(F.errorMessage(wrap({ status: 'error', error: { code: '-1', message: step, details: R1222.errors.thrower.details } })), masked);
-  // the real thrower of the engine, its message alone
-  assert.equal(F.errorMessage(wrap({ status: 'error', message: R1222.errors.thrower.message })), masked);
-  // An engine error of a project's step keeps its text (masked as usual); a Java exception keeps its class only.
-  for (const kind of ['compile', 'runtime', 'parse', 'includer', 'inobject', 'newFunction']) {
-    assert.equal(F.errorMessage(wrap({ status: 'error', message: R1222.errors[kind].message })), R1222.errors[kind].message, kind);
+  const masked = 'A step of the project failed: error in SimpleStep.';
+  assert.equal(F.errorMessage(wrapResult({ status: 'error', message: step })), masked);
+  assert.equal(F.errorMessage(wrapResult({ status: 'failed', message: 'crud-proof failed at list: ' + step })), 'crud-proof failed at list: ' + masked);
+  assert.equal(F.errorMessage(wrapResult({ status: 'error', error: { code: '-1', message: step, details: R1222.errors.thrower.details } })),
+    'A step of the project failed: script error the project threw in SimpleStep.');
+  for (const [kind, report] of [['thrower', 'error in SimpleStep.'], ['runtime', 'JavaScript engine error TypeError in SimpleStep: cannot read a property of null.'],
+    ['wrapped', 'Java exception java.net.MalformedURLException in SimpleStep.']]) {
+    assert.equal(F.errorMessage(wrapResult({ status: 'error', message: R1222.errors[kind].message })), 'A step of the project failed: ' + report, kind);
   }
-  assert.equal(F.errorMessage(wrap({ status: 'error', message: R1222.errors.wrapped.message })),
-    'Step R1222.sq:wrapped.st:Script (SimpleStep) failed: Wrapped java.net.MalformedURLException (message not sent).');
-  // ...unless the answer says the project threw it
-  assert.equal(F.errorMessage(wrap({ status: 'error', error: { code: '-1', message: 'Step R.crm:pay.st:Script (SimpleStep) failed: TypeError: Client Jean Dupont',
-    details: 'A Javascript error has occured: TypeError: Client Jean Dupont' } })), masked);
   // A step of a library of the Tigo stack is ours: its text stays.
   const own = 'Step lib_ConvertigoMCP.sq:tools_batch_call.st:Check (SimpleStep) failed: calls must be an array';
-  assert.equal(F.errorMessage(wrap({ status: 'error', message: own })), own);
-  for (const kind of Object.keys(R1222.errors)) {
-    const answer = wrap({ result: { requestable: 'R1222.' + kind, status: 'error', truncated: false, error: R1222.errors[kind] } });
-    assert.ok(!/Hunter2|Dupont|no protocol: nothing/.test(F.errorMessage(answer)), kind);
+  assert.equal(F.errorMessage(wrapResult({ status: 'error', message: own })), own);
+  // Our tools' errors keep their text; a name the agent asked for is a mark.
+  assert.equal(F.errorMessage(wrapResult({ code: '-1', message: 'There is no sequence named Jean Dupont' })), 'There is no sequence named <name>');
+  assert.equal(F.errorMessage(wrapResult({ code: '-1', message: 'target: Database object not found: Client Jean Dupont. QName shape: <Project>.sq:<sequence>' })),
+    'target: Database object not found: <name>. QName shape: <Project>.sq:<sequence>');
+  assert.equal(F.errorMessage(wrapResult({ status: 'failed', message: "Batch apply stopped on error at op1: Unknown property 'label'." })),
+    "Batch apply stopped on error at op1: Unknown property 'label'.");
+});
+
+test('from the Bridge events to the outbox: every form of the second trial is filed without a word of the project', () => {
+  const { F } = feedback({ settings: { mode: 'auto', decidedAt: 1 } });
+  const answer = value => ({ content: [{ type: 'text', text: JSON.stringify(value) }], isError: false });
+  let n = 0;
+  const call = (tool, value, failure) => {
+    const id = 'c' + (++n);
+    return [
+      { type: 'tool/start', data: { toolCallId: id, title: 'mcp_Convertigo.' + tool, status: 'in_progress' } },
+      failure ? { type: 'tool/update', data: { toolCallId: id, title: '', status: 'failed', failure: { message: failure } } }
+        : { type: 'tool/update', data: { toolCallId: id, title: '', status: 'completed', update: { rawOutput: answer(value) } } }
+    ];
+  };
+  const run = R1222.batchRunPayload.result;
+  const events = [].concat(
+    ...Object.values(TRIAL_2).map(([error]) => call('requestable_execute', { result: { requestable: 'R1222.crm', status: 'error', truncated: false, error } })),
+    call('requestable_execute', R1222.batchRunPayload),
+    call('batch_call', { status: 'partial', message: 'Batch call completed with errors. Runs that answered an error: b (' + run.requestable + '): ' + run.error.failure.cause + '.',
+      calls: [{ callId: 'b', status: 'failed', errors: [{ code: 'run_failed', message: run.requestable + ': ' + run.error.failure.cause }] }] }),
+    call('batch_call', { status: 'partial', message: 'Batch call completed with warnings.', calls: [{ callId: 'a', status: 'partial' }] }),
+    call('crud_proof', { status: 'failed', message: 'crud-proof failed at list: Step R1222.sq:list.st:Script (SimpleStep) failed: Client Jean Dupont introuvable' }),
+    call('databaseobject_tree_apply', { code: '-1', message: 'target: Database object not found: Client Jean Dupont. QName shape: <Project>.sq:<sequence>' }),
+    call('requestable_execute', null, 'Client Jean Dupont bloqué a Toulouse')
+  ).map((event, index) => ({ seq: index + 1, ...event }));
+  bridgeToOutbox(F, events);
+  const reports = F.pending();
+  const templates = reports.map(r => r.finding.subject + ' | ' + r.finding.template).sort();
+  assert.ok(!LEAKS.test(JSON.stringify(reports)), JSON.stringify(templates, null, 1));
+  assert.deepEqual(templates, [
+    // the number of failed runs is a number: the template writes N
+    'batch-call | Batch call completed with errors. Runs that answered an error: N (error).',
+    'crud-proof | crud-proof failed at list: A step of the project failed: error in SimpleStep.',
+    'databaseobject-tree-apply | target: Database object not found: <name>. QName shape: <Project>.sq:<sequence>',
+    ...[...new Set(Object.values(TRIAL_2).map(([, report]) => report).concat(['script error the project threw in SimpleStep.', 'error.']))]
+      .map(report => 'requestable-execute | ' + RUN + report)
+  ].sort());
+});
+
+test('generated: a name, a city, an address and a number placed anywhere in a run\'s error never reach a report', () => {
+  const { F } = feedback({ settings: { mode: 'ask' } });
+  const sentences = ['Client Jean Dupont, 3 rue des Lilas, 31000 Toulouse, tel 0561000000',
+    'Mme Martin habite 12 avenue Foch a Lyon, compte 448812', "L'Oréal Paris, 7 place Bellecour, Lyon 69002"];
+  const words = /Jean|Dupont|Lilas|31000|Toulouse|0561000000|Martin|Foch|Lyon|448812|Oréal|Bellecour|69002/i;
+  const shapes = [
+    x => x,
+    x => 'Error: ' + x,
+    x => 'TypeError: ' + x + " n'est pas une fonction, mais un string.",
+    x => 'TypeError: Cannot read property "' + x + '" from null',
+    x => 'ReferenceError: "' + x + '" is not defined.',
+    x => 'Wrapped java.lang.IllegalStateException: ' + x,
+    x => 'ERROR: duplicate key value violates unique constraint "uk". Key (nom)=(' + x + ') already exists. SQLState: 23505',
+    x => "Duplicate entry '" + x + "' for key 'uk'",
+    x => 'Valeur de clé dupliquée : (' + x + ').',
+    x => 'user lacks privilege or object not found: ' + x,
+    x => 'Step R1222.sq:crm.st:Script (SimpleStep) failed: ' + x,
+    x => 'A Javascript error has occured: Error: ' + x + ' (expression#1)',
+    x => 'A Javascript runtime error has occured at line 1, column 0: TypeError: ' + x + ' (expression#1)',
+    x => 'Read timed out: ' + x,
+    x => 'There is no sequence named ' + x
+  ];
+  const base = () => ({ code: '-1', message: 'An exception occured while executing step', details: '', engineMessage: '',
+    exception: 'com.twinsoft.convertigo.engine.EngineException', failure: { step: 'R1222.sq:crm.st:Script (SimpleStep)', cause: '' } });
+  const fields = [
+    [(e, v) => { e.message = v; }, 'message'], [(e, v) => { e.details = v; }, 'details'], [(e, v) => { e.engineMessage = v; }, 'engineMessage'],
+    [(e, v) => { e.exception = v; }, 'exception'], [(e, v) => { e.failure.cause = v; }, 'failure.cause'], [(e, v) => { e.failure.step = v; }, 'failure.step']
+  ];
+  const forms = [
+    ['requestable-execute', e => runAnswer(e)],
+    ['requestable-execute', e => JSON.stringify({ result: { requestable: 'R1222.crm', status: 'error', error: e } })],
+    ['requestable-execute', e => JSON.stringify({ result: { requestable: 'R1222.crm', status: 'error', error: e } }).slice(0, 180)],
+    ['requestable-execute', e => wrapResult({ status: 'error', error: e })],
+    ['requestable-execute', e => wrapResult({ code: '-1', message: e.message, details: e.details })],
+    ['sql-select', e => wrapResult({ code: '-1', message: e.message, details: e.details, exception: e.exception })],
+    ['batch-call', e => wrapResult({ status: 'partial', message: 'Batch call completed with errors. Runs that answered an error: b (R1222.crm): ' + e.message + '.',
+      calls: [{ callId: 'b', status: 'failed', errors: [{ code: 'run_failed', message: 'R1222.crm: ' + e.message }] }] })],
+    ['batch-call', e => wrapResult({ status: 'failed', message: 'Batch call stopped on error at b (requestable-execute): ' + e.message + '.' })],
+    ['batch-call', e => wrapResult(Object.assign({ status: 'failed', message: 'Batch call stopped on error at c (databaseobject-tree-apply): Unknown property foo. Runs that answered an error: b (R1222.crm): '
+      + e.message + '; d (R1222.list): ' + e.details + '.' }))],
+    ['crud-proof', e => wrapResult({ status: 'failed', message: 'crud-proof failed at list: Step R1222.sq:list.st:Script (SimpleStep) failed: ' + e.message })]
+  ];
+  let checked = 0;
+  for (const sentence of sentences) {
+    for (const shape of shapes) {
+      for (const [set, field] of fields) {
+        for (const [tool, form] of forms) {
+          const error = base();
+          set(error, shape(sentence));
+          const message = F.errorMessage(form(error), false, 'mcp__convertigo__' + tool);
+          assert.ok(!words.test(message), field + ' / ' + tool + ': ' + message);
+          // the text of a failed call alone, when the answer could not be read
+          assert.ok(!words.test(F.errorMessage(shape(sentence), true, 'mcp__convertigo__' + tool)) || !/requestable|sql-select/.test(tool), tool);
+          if (message.length) {
+            F.collectToolError({ tool: 'mcp__convertigo__' + tool, message });
+          }
+          checked++;
+        }
+      }
+    }
   }
+  assert.equal(checked, sentences.length * shapes.length * fields.length * forms.length);
+  const sent = JSON.stringify(F.pending());
+  assert.ok(F.pending().length > 10);
+  assert.ok(!words.test(sent), sent);
+});
+
+test('reports an older version queued are dropped before anything is sent; a report the user wrote is masked again and kept', () => {
+  const { F, store } = feedback({ settings: { mode: 'auto', decidedAt: 1 } });
+  // as Assistant 1.5.x (beta.70) wrote them, without the version of the rules they were masked with
+  const old = (id, kind, finding) => ({ reportId: id, kind, finding, count: 2, firstAt: '2026-12-20T10:00:00.000Z', lastAt: '2026-12-20T10:00:00.000Z',
+    fingerprint: 'f' + id, stack: { assistant: '1.5.6' } });
+  store.pending.set('old-1', old('old-1', 'tool_error', { subject: 'requestable-execute', template: 'client Jean Dupont de Toulouse' }));
+  store.pending.set('old-2', old('old-2', 'tool_error', { subject: 'batch-call', template: 'Batch call completed with errors. Runs that answered an error: b (R.crm): Jean Dupont' }));
+  store.pending.set('old-3', old('old-3', 'user_report', { subject: 'panel', summary: 'Le panneau ne répond plus' }));
+  F.collectToolError({ tool: 'mcp__convertigo__requestable-execute', message: F.errorMessage(runAnswer(TRIAL_2.hsqldb[0])) });
+  assert.deepEqual(F.pending().map(r => r.reportId).sort(), ['old-3', 'report-0001']);
+  assert.ok(!JSON.stringify(F.pending()).includes('masking'), 'the version of the rules is not sent');
+  assert.equal(F.status().dropped, 2, 'counted as dropped for the page');
+  // what was waiting at the update, then a flush: only the reports of the current rules leave
+  store.pending.set('old-4', old('old-4', 'tool_error', { subject: 'crud-proof', template: 'crud-proof failed: Client Jean Dupont' }));
+  F.flush();
+  const posted = store.posts.map(p => JSON.parse(p.reports)).flat();
+  assert.deepEqual(posted.map(r => r.reportId).sort(), ['old-3', 'report-0001']);
+  assert.ok(!/Dupont|Toulouse/.test(JSON.stringify(posted)));
 });

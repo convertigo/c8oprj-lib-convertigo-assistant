@@ -35,6 +35,10 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
   var CHANNELS = { dev: true, release: true };
   // Where Tigo ran: a Studio, the No Code Studio of a server, or Tigo on a server for its administrators.
   var SURFACES = { studio: true, nocode: true, server: true };
+  // The version of the rules a waiting report was masked with. A report an older version queued (its error texts read
+  // with rules since found to let customer data through) cannot be masked again from its template alone: it is dropped
+  // before anything is sent, but a report the user wrote and chose to send (user_report), masked again as always.
+  var MASKING = 2;
   var MAX_PENDING = 100;
   // A server keeps the reports of each of its users: fewer for each.
   var MAX_PENDING_SERVER = 50;
@@ -409,6 +413,10 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     }
     // A loopback address the masking kept (127.0.0.1:<port>).
     text = text.replace(/\b(?:127(?:\.\d{1,3}){3}|0\.0\.0\.0)\b/g, protect);
+    // The items of the closed list a run's error is said with (runReport): a whole Java class, a SQLSTATE or the error
+    // code of a database, in the exact forms the report writes them.
+    text = text.replace(/\b(?:[a-z][a-z0-9_]*\.){2,}[A-Z][A-Za-z0-9_$]*(?:Exception|Error)\b/g, protect);
+    text = text.replace(/\b(?:SQLSTATE [0-9A-Z]{5}|ORA-\d{5}|SQL Server error \d{3,6}|error code -?\d{1,6})\b/g, protect);
     text = text.replace(/'[^']*'|"[^"]*"|`[^`]*`|«[^»]*»|“[^”]*”/g, "…");
     // Nested quotes pair the wrong way and leave what they held between two marks ("…Smith…Paris…"): one value.
     text = text.replace(/…(?:[^\s…]{1,80}…)+/g, "…");
@@ -761,6 +769,7 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     var outerResult = childLevel(outer, "result");
     var wrapped = outer.keys.indexOf("content") !== -1 || (outerResult !== null && outerResult.keys.indexOf("content") !== -1);
     var answer = outer;
+    var inner = raw;
     if (wrapped) {
       if (outer.fields.isError === true || (outerResult && outerResult.fields.isError === true)) {
         return { failed: true, wrapper: true, message: "" };
@@ -771,7 +780,7 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
       } catch (_ignoreCut) {
         whole = false;
       }
-      var inner = whole ? F.resultText(raw) : "";
+      inner = whole ? F.resultText(raw) : "";
       if (!whole) {
         // A cut result: its first text block, unescaped once, as far as it goes.
         var block = /"text"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(raw);
@@ -791,132 +800,320 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     if (status && level.keys.indexOf("requestable") !== -1) {
       status.run = runError(level);
     }
+    // A partial batch is no failed call, unless a run of it answered an error (MCP fe85904: its message lists them, its
+    // calls carry run_failed): the published version reported those, the engine errors of a batch stay visible.
+    if (!status && answer.fields.status === "partial" && typeof answer.fields.message === "string"
+      && (answer.fields.message.indexOf("Runs that answered an error:") !== -1 || /\\?"code\\?"\s*:\s*\\?"run_failed\\?"/.test(inner))) {
+      status = { failed: true, wrapper: false, message: trim(answer.fields.message) };
+    }
     return status || { failed: false, wrapper: false, message: "" };
   }
 
   // The error of a run of the customer's own requestable, as requestable-execute answers it ({"requestable":...,
-  // "status":"error","error":{message, details, exception, failure: {step, exception}}}): what the engine and our tools
-  // say of it. Its texts may be the project's own.
+  // "status":"error","error":{message, details, exception, attr: {type}, failure: {step, exception}}}). Every text of it
+  // may be the project's own (a message it threw, an Error structure step, the values of its data in a database or
+  // Rhino message): none of them is ever sent, only what runReport reads from them.
   function runError(level) {
     var error = childLevel(level, "error");
     if (!error) {
-      return { read: false };
+      return { read: false, texts: [] };
     }
     var failure = childLevel(error, "failure");
+    var attr = childLevel(error, "attr");
     var field = function (from, name) {
       return from && typeof from.fields[name] === "string" ? from.fields[name] : null;
     };
-    return {
+    var run = {
       read: true,
       message: field(error, "message"),
       details: field(error, "details"),
       engineMessage: field(error, "engineMessage"),
       exception: field(error, "exception"),
       failureStep: field(failure, "step"),
-      failureException: field(failure, "exception")
+      failureException: field(failure, "exception"),
+      failureCause: field(failure, "cause"),
+      errorType: field(attr, "type"),
+      stacktrace: field(error, "stacktrace")
     };
+    run.texts = [run.message, run.details, run.engineMessage, run.exception, run.failureStep, run.failureException, run.failureCause];
+    return run;
   }
 
-  // A script error the project threw (throw new Error("..."), throw "..."): the engine gives it as "A Javascript error
-  // has occured: <the project's text>", its runtime and evaluation errors as "A Javascript runtime|evaluation error has
-  // occured" with Rhino's own message. Wrapped by the engine around a step ('Step: "<name>"'), or the error of a run of the
-  // customer's requestable, that text is the project's: free text, which no masking can make safe.
+  // What a report says of the error of a customer's run: only items of a closed list, read from its texts by their exact
+  // form, never a piece of them. The family (a script error the project threw, an error step of the project, a requestable
+  // not found, an access refused, a timeout, a database error, a JavaScript engine error, a Java exception, else an
+  // error), the JavaScript error type, the whole Java class, the SQLSTATE or the database's error code, the kind of the
+  // step, and a known engine message without its values when it is recognized for sure. Nothing else.
   var THROWN_SCRIPT_ERROR = /A Javascript error has occured: /;
-  var STEP_WRAPPER = /\bStep: "[^"\n]+"/;
-  // How our tools give that text once lifted from the details: "<text> (step <name>)" (MCP up to 0.2.27) or "Step <qname>
-  // failed: <text>." (MCP 0.2.28).
-  var LIFTED_STEP_MESSAGE = /^Step \S[\s\S]* failed: |\(step [^()]+\)\.?$/;
+  var ENGINE_SCRIPT_ERROR = /A Javascript (?:runtime|evaluation) error has occured/;
+  var JS_ERROR_TYPE = /(?:^|[\s:(])(TypeError|ReferenceError|SyntaxError|RangeError|InternalError|EvalError|URIError)(?=:|\s|$)/;
+  // A Java class, package and all: lower-case package names, then a class ending in Exception or Error.
+  var JAVA_CLASS = /\b((?:[a-z][a-z0-9_]*\.){2,}[A-Z][A-Za-z0-9_$]*(?:Exception|Error))\b/g;
+  // The engine's own wrappers, which say nothing of the cause; Rhino's say which family it is.
+  var GENERIC_CLASSES = /^(?:com\.twinsoft\.convertigo\.engine\.(?:EngineException|ConvertigoException)|java\.lang\.(?:Exception|RuntimeException|Error)|org\.mozilla\.javascript\.[A-Za-z]+)$/;
+  var PROJECT_ERROR_STEPS = /^(?:XMLErrorStep|ErrorStep|JsonErrorStep)$/;
+  // The kind of the failed step, where the engine writes it: at the end of its QName ("...st:Script (SimpleStep)"), before
+  // " failed: " in a message that starts with that QName. Never from elsewhere in a text, which may be the project's.
+  var STEP_KIND = /^(?:Step )?[^\n]*?\(([A-Z][A-Za-z0-9]*Step)\)(?: failed: |\s*$)/;
+  var NOT_FOUND_REQUESTABLE = /\bThere is no (?:sequence|transaction|connector|project) named\b|\bUnknown (?:sequence|transaction|requestable)\b|\b(?:project|sequence|transaction) (?:\S+ )?(?:not found|does not exist)\b/i;
+  var ACCESS_REFUSED = /\b(?:authentication required|access denied|not authori[sz]ed|unauthori[sz]ed|forbidden)\b|\bacc[eè]s refus[eé]\b/i;
+  var TIMEOUT = /\btimed? ?out\b|Timeout(?:Exception)?\b|\bd[eé]lai d'attente\b|\bd[eé]lai (?:d[eé]pass[eé]|expir[eé])\b/i;
+  var DATABASE = /\bSQL(?:Exception|State|STATE)?\b|\bSQL[A-Z][A-Za-z]*Exception\b|\bjava\.sql\.|\bORA-\d{5}\b|\bduplicate (?:key|entry)\b|\bintegrity constraint\b|\bforeign key\b|\bunique constraint\b|\bFailing row\b|\bligne en [eé]chec\b|\bcl[eé] dupliqu[eé]e\b|\bnot-null\b|\bnull value in column\b|\bsyntax to use near\b|\buser lacks privilege or object not found\b|\brelation "[^"]*" does not exist\b|\bdeadlock\b|\bjdbc\b|\bpostgres|\bmysql\b|\bmariadb\b|\bhsqldb\b|\bsqlserver\b|\boracle\b/i;
+  var SQL_CODES = [
+    [/\bSQL ?STATE\s*[:=\[]?\s*([0-9A-Z]{5})\b/i, "SQLSTATE "],
+    [/(?:^|[^A-Za-z])[EÉ]tat SQL\s*:\s*([0-9A-Z]{5})\b/i, "SQLSTATE "],
+    [/\bERROR (\d{4}) \(([0-9A-Z]{5})\)/, "SQLSTATE ", 2],
+    [/\b(ORA-\d{5})\b/, ""],
+    [/\bMsg (\d{3,6}), Level\b/, "SQL Server error "],
+    [/\bError ?Code\s*[:=]\s*(-?\d{1,6})\b/i, "error code "]
+  ];
+  // Messages of the engine and its database drivers recognized for sure, said without their values.
+  var JS_TEMPLATES = [
+    [/\bCannot read property .{0,200}? from (null|undefined)\b/, "cannot read a property of $1"],
+    [/\bImpossible de lire la propri[eé]t[eé] .{0,200}? de (null|undefined)\b/, "cannot read a property of $1"],
+    [/\bCannot set property .{0,200}? of (null|undefined)\b|\bImpossible de d[eé]finir la propri[eé]t[eé] .{0,200}? de (null|undefined)\b/, "cannot set a property of a missing value"],
+    [/\bCannot call method .{0,200}? of (null|undefined)\b/, "cannot call a method of $1"],
+    [/\bCannot find function \S|\bImpossible de trouver la fonction \S/, "cannot find a function"],
+    [/\bCan't find method \S|\bLa m[eé]thode .{1,300}? est introuvable\b/, "cannot find a Java method"],
+    [/\bis not a function\b|\bn.est pas une fonction\b/, "a value is not a function"],
+    [/\bis not a constructor\b|\bn.est pas un constructeur\b/, "a value is not a constructor"],
+    [/\bis not defined\b|\bn.est pas d[eé]fini/, "a name is not defined"],
+    [/\bCannot convert \S|\bImpossible de convertir \S/, "cannot convert a value"],
+    [/\bsyntax error\b|\berreur de syntaxe\b/i, "syntax error"],
+    [/\bmissing [;)\]}] /, "syntax error"],
+    [/\bil manque .{1,5} (?:avant|apr[eè]s)\b/, "syntax error"]
+  ];
+  // What the engine (Java) says when a step fails outside a script, without the values it quotes.
+  var ENGINE_TEMPLATES = [
+    [/\bCannot invoke "[^"\n]{1,300}" because .{1,300}? is null\b/, "a Java method was called on null"],
+    [/(?:^|: )For input string: /, "a text is not a number"],
+    [/\bDid not find source \(\d+\) for step\b/, "the source of a step is missing"],
+    [/\bUnable to find the variable\b|\bvariable .{1,200}? not found\b/, "a variable is missing"]
+  ];
+  var DATABASE_TEMPLATES = [
+    [/\bduplicate (?:key|entry)\b|\bcl[eé] dupliqu[eé]e\b|\bunique constraint\b|\bviolates unique\b/i, "duplicate key"],
+    [/\bforeign key\b|\bcl[eé] [eé]trang[eè]re\b/i, "foreign key violation"],
+    [/\bNOT NULL\b|\bnot-null\b|\bnull value in column\b|\bcannot be null\b|\bne peut pas [eê]tre null\b|\bvaleur NULL\b/i, "null value not allowed"],
+    [/\bcheck constraint\b|\bcontrainte de v[eé]rification\b/i, "check constraint violation"],
+    [/\bsyntax to use near\b|\bsyntax error\b|\berreur de syntaxe\b|\bunexpected token\b|\bunexpected end of statement\b/i, "SQL syntax error"],
+    [/\bobject not found\b|\btype not found\b|\bdoes not exist\b|\bn'existe pas\b|\bunknown column\b|\btable or view does not exist\b/i, "object not found"],
+    [/\bdata truncation\b|\btoo long\b|\btrop longue?\b/i, "value too long"],
+    [/\bdeadlock\b/i, "deadlock"]
+  ];
 
-  function projectThrown(run, message) {
-    if (THROWN_SCRIPT_ERROR.test(message) && STEP_WRAPPER.test(message)) {
-      return true;
-    }
-    if (!run) {
-      return false;
-    }
-    if (!run.read) {
-      // a cut answer that names a run and no error object: nothing tells whose text it is
-      return LIFTED_STEP_MESSAGE.test(message);
-    }
-    var texts = [run.message, run.details, run.engineMessage];
+  function firstJavaClass(texts) {
     for (var i = 0; i < texts.length; i++) {
-      if (texts[i] !== null && THROWN_SCRIPT_ERROR.test(texts[i])) {
-        return true;
+      var text = texts[i];
+      if (text === null || typeof text === "undefined") {
+        continue;
+      }
+      JAVA_CLASS.lastIndex = 0;
+      var match;
+      while ((match = JAVA_CLASS.exec(String(text))) !== null) {
+        if (!GENERIC_CLASSES.test(match[1])) {
+          return match[1];
+        }
       }
     }
-    if (/JavaScriptException$/.test(run.exception || "") || /JavaScriptException$/.test(run.failureException || "")) {
-      return true;
+    return "";
+  }
+
+  // texts: the run's texts, the error's own message first; the details after it may quote the project's statement or code,
+  // read only when the message says nothing known.
+  function knownTemplate(list, texts) {
+    for (var t = 0; t < texts.length; t++) {
+      for (var i = 0; i < list.length; i++) {
+        var match = list[i][0].exec(texts[t]);
+        if (match) {
+          return list[i][1].replace("$1", match[1] || match[2] || "null");
+        }
+      }
     }
-    // the details cut away from the preview: a message our tools lifted from a step may be the project's text
-    return run.details === null && run.failureException === null && LIFTED_STEP_MESSAGE.test(message);
+    return "";
   }
 
-  // What a report says of a script error the project threw: only what the engine and our tools say (the run failed in
-  // a step, the kind of that step), never the project's text.
-  function projectThrownMessage(run) {
-    var step = run && run.read ? /\(([A-Z][A-Za-z]*Step)\)/.exec(run.failureStep || "") : null;
-    return "A step of the run threw a script error" + (step ? " (" + step[1] + ")" : "") + ": project text not sent.";
+  function sqlCode(text) {
+    for (var i = 0; i < SQL_CODES.length; i++) {
+      var match = SQL_CODES[i][0].exec(text);
+      if (match) {
+        return SQL_CODES[i][1] + match[SQL_CODES[i][2] || 1];
+      }
+    }
+    return "";
   }
 
-  // A step that failed says whose text it gives by its QName: "Step <project>.<...> failed: <text>". Only the libraries
-  // of the Tigo stack are ours; any other project's step gives the project's own text (a message it threw, its data),
-  // wherever it sits in an answer (crud-proof, a batch, an error lifted without its run). An engine error of that step
-  // (Rhino's TypeError, a syntax error) keeps its text, unless the answer says the project threw it.
+  // run: {texts, failureStep, errorType, exception, failureException} (runError), or the texts of a step's error
+  // relayed by another tool. head: what failed ("Run of a requestable failed", "A step of the project failed").
+  function runReport(run, head) {
+    var texts = [];
+    for (var t = 0; t < (run.texts || []).length; t++) {
+      if (run.texts[t] !== null && typeof run.texts[t] !== "undefined" && String(run.texts[t]).length) {
+        texts.push(String(run.texts[t]));
+      }
+    }
+    var all = texts.join("\n");
+    var kindMatch = STEP_KIND.exec(run.failureStep || "") || (/^Step /.test(texts[0] || "") ? STEP_KIND.exec(texts[0]) : null);
+    var stepKind = kindMatch ? kindMatch[1] : "";
+    var javaClass = firstJavaClass(texts);
+    // the cause the engine's stack names last ("Caused by: java.lang.NumberFormatException: ..."): its class only
+    if (!javaClass.length && run.stacktrace) {
+      var causes = String(run.stacktrace).match(/Caused by: (?:[a-z][a-z0-9_]*\.){2,}[A-Z][A-Za-z0-9_$]*(?:Exception|Error)\b/g) || [];
+      for (var c = causes.length - 1; c >= 0 && !javaClass.length; c--) {
+        javaClass = firstJavaClass([causes[c].substring(10)]);
+      }
+    }
+    var exceptions = String(run.exception || "") + "\n" + String(run.failureException || "");
+    var family;
+    var detail = [];
+    var template = "";
+    if (THROWN_SCRIPT_ERROR.test(all) || /JavaScriptException\b/.test(exceptions)) {
+      family = "script error the project threw";
+    } else if (PROJECT_ERROR_STEPS.test(stepKind)) {
+      family = "error step of the project";
+    } else if (NOT_FOUND_REQUESTABLE.test(all)) {
+      family = "requestable not found";
+    } else if (ACCESS_REFUSED.test(all)) {
+      family = "access refused";
+    } else if (TIMEOUT.test(all) && !ENGINE_SCRIPT_ERROR.test(all)) {
+      family = "timeout";
+      if (javaClass.length) {
+        detail.push(javaClass);
+      }
+    } else if (DATABASE.test(all) && !ENGINE_SCRIPT_ERROR.test(all)) {
+      family = "database error";
+      var code = sqlCode(all);
+      if (javaClass.length) {
+        detail.push(javaClass);
+      }
+      if (code.length) {
+        detail.push(code);
+      }
+      template = knownTemplate(DATABASE_TEMPLATES, texts);
+    } else if (/^Wrapped /m.test(all) && javaClass.length) {
+      // a Java exception the script ran into: its class says what failed, its message may hold the data it read
+      family = "Java exception";
+      detail.push(javaClass);
+    } else if (ENGINE_SCRIPT_ERROR.test(all) || JS_ERROR_TYPE.test(all) || /\berreur de syntaxe\b|\bsyntax error\b/i.test(all)) {
+      family = "JavaScript engine error";
+      var type = JS_ERROR_TYPE.exec(all);
+      if (type) {
+        detail.push(type[1]);
+      }
+      template = knownTemplate(JS_TEMPLATES, texts);
+    } else if (javaClass.length) {
+      family = "Java exception";
+      detail.push(javaClass);
+      template = knownTemplate(ENGINE_TEMPLATES, texts);
+    } else if (knownTemplate(ENGINE_TEMPLATES, texts).length) {
+      family = "engine error";
+      template = knownTemplate(ENGINE_TEMPLATES, texts);
+    } else if (trim(run.errorType) === "project") {
+      // the engine says the project answered it (an Error structure step, a transaction): no more is known
+      family = "error the project answered";
+    } else {
+      family = "error";
+    }
+    return head + ": " + family + (detail.length ? " " + detail.join(" ") : "") + (stepKind.length ? " in " + stepKind : "")
+      + (template.length ? ": " + template : "") + ".";
+  }
+
+  // A failed step says whose text follows it by its QName: "Step <project>.<...> failed: <text>". Only the libraries of
+  // the Tigo stack are ours; any other project's step error, wherever it sits in an answer (lifted without its run,
+  // inside crud-proof or a batch), is said as a run's error is (runReport), with the answer's other texts read for its
+  // family (the engine's details of a thrown error).
   var OWN_PROJECTS = /^(?:lib_ConvertigoAssistant|lib_ConvertigoAgentBridge|lib_ConvertigoMCP|lib_flow_engine|lib_flow_mcp)$/;
   var PROJECT_STEP_FAILED = /\bStep ([A-Za-z0-9_-]+)\.([^\n]*?) failed: /g;
-  var ENGINE_SCRIPT_ERROR = /^(?:(?:TypeError|ReferenceError|SyntaxError|RangeError|InternalError|EvalError|URIError): |erreur de syntaxe\b|syntax error\b)/i;
-  // batch-call (MCP fe85904) lists the runs that answered an error, each with its cause: "Runs that answered an error:
-  // <call> (<requestable>): <cause>; ... (+N more in calls[].errors)." Those causes are the runs' own texts: only their
-  // number is sent. The error of the operation that stopped the batch, before that list, stays.
+  // batch-call (MCP fe85904) lists the runs that answered an error with their causes: "Runs that answered an error:
+  // <call> (<requestable>): <cause>; ... (+N more in calls[].errors)." Only their number and their families are sent.
   var BATCH_RUN_ERRORS = /( ?)Runs that answered an error: ([\s\S]*?)(?= Not applied: |$)/;
   var SEGMENT_BOUNDARY = / Runs that answered an error: | Not applied: /;
+  var LISTED_RUN = /(?:^|; )[^;\s()]+ \([^()\s]+\): /g;
 
   function withoutBatchRunCauses(message) {
     return message.replace(BATCH_RUN_ERRORS, function (all, space, list) {
-      var runs = (list.match(/(?:^|; )[^;\s()]+ \([^()\s]+\): /g) || []).length;
+      var starts = [];
+      var match;
+      LISTED_RUN.lastIndex = 0;
+      while ((match = LISTED_RUN.exec(list)) !== null) {
+        starts.push({ at: match.index, end: match.index + match[0].length });
+      }
       var more = /\(\+(\d+) more in calls\[\]\.errors\)/.exec(list);
-      runs = Math.max(1, runs) + (more ? Number(more[1]) : 0);
-      return space + "Runs that answered an error: " + runs + " (project text not sent).";
+      var families = [];
+      for (var i = 0; i < starts.length; i++) {
+        var cause = list.substring(starts[i].end, i + 1 < starts.length ? starts[i + 1].at : list.length);
+        var family = runReport({ texts: [cause] }, "x").replace(/^x: /, "").replace(/\.$/, "");
+        if (families.indexOf(family) === -1) {
+          families.push(family);
+        }
+      }
+      var runs = Math.max(1, starts.length) + (more ? Number(more[1]) : 0);
+      return space + "Runs that answered an error: " + runs + (families.length ? " (" + families.sort().join("; ") + ")" : "") + ".";
+    });
+  }
+
+  // A batch stopped on a call of a tool that runs the project (its type in parentheses): the cause is that run's.
+  var STOPPED_ON_RUN = /^(Batch call stopped on error at [^\s()]+ \((?:requestable-execute|requestable_execute|sql-select|sql_select)\): )([\s\S]*?)(?=\. Runs that answered an error: |\. Not applied: |\.?$)/;
+
+  function withoutStoppedRunCause(message) {
+    return message.replace(STOPPED_ON_RUN, function (all, head, cause) {
+      return head + runReport({ texts: [cause] }, "x").replace(/^x: /, "").replace(/\.$/, "");
     });
   }
 
   function withoutProjectStepTexts(message, whole) {
-    var thrown = THROWN_SCRIPT_ERROR.test(whole);
     var out = "";
     var from = 0;
     var match;
     PROJECT_STEP_FAILED.lastIndex = 0;
     while ((match = PROJECT_STEP_FAILED.exec(message)) !== null) {
+      if (OWN_PROJECTS.test(match[1])) {
+        continue;
+      }
       var start = match.index + match[0].length;
-      var rest = message.substring(start);
-      var boundary = SEGMENT_BOUNDARY.exec(rest);
+      var boundary = SEGMENT_BOUNDARY.exec(message.substring(start));
       var end = boundary ? start + boundary.index : message.length;
-      var text = message.substring(start, end);
-      if (OWN_PROJECTS.test(match[1]) || (!thrown && ENGINE_SCRIPT_ERROR.test(text))) {
-        continue;
-      }
-      // A Java exception the script ran into: its class says what failed, its message may hold the data it read
-      // ("Wrapped java.net.MalformedURLException: no protocol: <the URL>").
-      var wrapped = thrown ? null : /^Wrapped ((?:[a-z][a-z0-9_]*\.)+[A-Z][A-Za-z0-9_$]*)\b/.exec(text);
-      if (wrapped) {
-        out += message.substring(from, start) + "Wrapped " + wrapped[1] + " (message not sent).";
-        from = end;
-        PROJECT_STEP_FAILED.lastIndex = end;
-        continue;
-      }
-      var kind = /\(([A-Z][A-Za-z]*Step)\)\s*$/.exec(match[2]);
-      out += message.substring(from, match.index) + "A step of the project failed" + (kind ? " (" + kind[1] + ")" : "") + ": project text not sent.";
+      out += message.substring(from, match.index)
+        + runReport({ texts: [message.substring(match.index, end), whole] }, "A step of the project failed");
       from = end;
       PROJECT_STEP_FAILED.lastIndex = end;
     }
     return out + message.substring(from);
   }
 
-  F.errorMessage = function (preview, failed) {
+  // The names an agent asked for, which our own tools quote back in their errors ("There is no sequence named <what the
+  // agent typed>", "Database object not found: <QName>"): a mark in their place, the rest of the error stays.
+  // A name is a quoted value, or words (a QName keeps its dots) up to a punctuation mark or a word that goes on with the
+  // sentence.
+  var ASKED_NAME = "(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s,;\"'<]*[^\\s,;:.\"'<](?:\\s(?!(?:in|for|exists?|already|under|was|is|has|does|of|at|on|with|from)\\b)[^\\s,;\"'<]*[^\\s,;:.\"'<])*)";
+  var ASKED_NAMES = [
+    new RegExp("(\\bnamed\\s+)" + ASKED_NAME, "g"),
+    new RegExp("(\\bnot found:\\s*)" + ASKED_NAME, "g")
+  ];
+
+  function withoutAskedNames(message) {
+    var out = message;
+    for (var i = 0; i < ASKED_NAMES.length; i++) {
+      out = out.replace(ASKED_NAMES[i], "$1<name>");
+    }
+    return out;
+  }
+
+  // Tools that run the customer's own requestables or queries: whatever error they answer comes from the project's run.
+  var RUN_TOOLS = /^(?:requestable-execute|sql-select)$/;
+
+  // Our own libraries say whose error it is in its attributes ("attr": {"project": "lib_ConvertigoMCP"}): a refusal of the
+  // tool that runs the project, thrown before any run.
+  var ATTR_PROJECT = /\\*"attr\\*"\s*:\s*\{[^{}]*?\\*"project\\*"\s*:\s*\\*"([A-Za-z0-9_-]+)\\*"/;
+
+  F.errorMessage = function (preview, failed, tool) {
     var text = withoutPlanSync(F.resultText(preview));
     if (failed === true && !text.length) {
       return "";
     }
+    // A call the agent runtime could not complete (its code, not the tool's answer) says so in one generic sentence: it
+    // carries no text of the project.
+    var runtimeOnly = F.runtimeFailure(text);
+    var byRuntime = runtimeOnly && !TOOL_ANSWER_CODES[runtimeOnly.code];
     var status = failed === true ? { failed: true, wrapper: false, message: "" } : answerStatus(preview);
     if (!status.failed) {
       return "";
@@ -924,10 +1121,18 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     // The message the failing level gives, else the one the answer names; an MCP result marked isError whose text is no
     // JSON answer: that text is the error.
     var message = status.message || namedErrorMessage(text, failed === true || status.wrapper);
-    if (message.length && projectThrown(status.run, message)) {
-      return projectThrownMessage(status.run);
+    if (!message.length && !status.run) {
+      return "";
     }
-    message = withoutProjectStepTexts(withoutBatchRunCauses(message), text);
+    // The run of a customer's requestable: never its text, whatever its form; a tool that runs them, the same when its
+    // answer has no run envelope (an error lifted to the first level, a cut answer).
+    var attrProject = ATTR_PROJECT.exec(text);
+    var ownRefusal = !status.run && attrProject && OWN_PROJECTS.test(attrProject[1]);
+    if (status.run || (RUN_TOOLS.test(F.convertigoTool(tool)) && !byRuntime && !ownRefusal)) {
+      var run = status.run && status.run.read ? status.run : { texts: [message, text] };
+      return runReport(run, F.convertigoTool(tool) === "sql-select" ? "Query of the project failed" : "Run of a requestable failed");
+    }
+    message = withoutAskedNames(withoutProjectStepTexts(withoutBatchRunCauses(withoutStoppedRunCause(message)), text));
     // An agent runtime that could not complete the call says so in one generic sentence: its code names the cause. A call
     // the tool answered with an error (mcp_tool_error) says it in its own text.
     var runtime = message.length ? F.runtimeFailure(text) : null;
@@ -1373,11 +1578,29 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     }
 
     // Adds a report to the outbox, or counts it on the waiting report with the same fingerprint.
+    function dropStaleReports() {
+      var pending = store().listPending();
+      var dropped = 0;
+      for (var i = 0; i < pending.length; i++) {
+        var report = pending[i] || {};
+        if (Number(report.masking) !== MASKING && trim(report.kind) !== "user_report") {
+          store().removePending(report.reportId);
+          dropped++;
+        }
+      }
+      if (dropped) {
+        noteDelivery({ dropped: (Number(delivery().dropped) || 0) + dropped });
+      }
+      return dropped;
+    }
+    F.dropStaleReports = dropStaleReports;
+
     F.add = function (kind, finding, extra) {
       extra = extra || {};
       if (!KINDS[kind]) {
         return null;
       }
+      dropStaleReports();
       var names = store().projectNames();
       var others = customerNames();
       var now = store().now();
@@ -1395,6 +1618,8 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
         comment: extra.comment
       }, names, others);
       report.fingerprint = kind === "user_report" ? store().sha256(kind + "|" + report.reportId) : fingerprintOf(kind, report.finding);
+      // kept with the stored report only: clean() leaves it out of what is sent
+      report.masking = MASKING;
       var pending = store().listPending();
       for (var i = 0; i < pending.length; i++) {
         if (pending[i] && pending[i].fingerprint === report.fingerprint) {
@@ -1580,7 +1805,7 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
           continue;
         }
         var failed = event.status === "failed" || event.status === "error";
-        var message = F.errorMessage(event.detail, failed);
+        var message = F.errorMessage(event.detail, failed, event.toolName || event.title);
         var duration = Number(event.completedAt) > 0 && Number(event.at) > 0 ? Number(event.completedAt) - Number(event.at) : null;
         if (message.length && F.collectToolError({ tool: event.toolName || event.title, message: message, failure: F.runtimeFailure(event.detail),
           durationMs: duration, provider: provider, model: model, surface: surface, failed: failed })) {
@@ -1652,6 +1877,7 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     // agent named, and its model too unless it is the CLI's default and the agent named the model that answered.
     F.ingest = function (options) {
       options = options || {};
+      dropStaleReports();
       var incoming = store().listIncoming();
       var added = 0;
       for (var i = 0; i < incoming.length; i++) {
@@ -1700,6 +1926,7 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     };
 
     F.status = function () {
+      dropStaleReports();
       var sent = store().readSent() || [];
       var available = F.available();
       var pending = available ? F.pending() : [];
