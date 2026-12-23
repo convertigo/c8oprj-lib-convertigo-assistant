@@ -1210,7 +1210,7 @@ test('a failed call of another MCP server is collected by the line of its error,
     + 'ECONNREFUSED 127.0.0.1:39086 Call log: - navigating'), 'Error: async initializeServer: connect ECONNREFUSED 127.0.0.1:39086');
   // The Playwright words stay readable, the customer's identifiers and other hosts do not.
   assert.equal(F.template('Error: locator.click: Timeout 5000ms exceeded calling computeInvoiceTotal on 10.0.0.12:8080'),
-    'Error: locator.click: Timeout 5000ms exceeded calling <name> on <ip>');
+    'Error: locator.click: Timeout N ms exceeded calling <name> on <ip>');
 });
 
 test('an error a Convertigo tool answers through Vibe keeps its fingerprint: mcp_tool_error is said in the summary only', () => {
@@ -1327,4 +1327,28 @@ test('the event hooks: failed calls of other MCP servers, the Bridge\'s warnings
   assert.match(source, /\} else if \(type === "warning"\) \{\n\s+rememberBridgeWarning\(state, data\);/);
   assert.match(source, /\} else if \(type === "answer\/chunk"\) \{\n(?:\s+\/\/[^\n]*\n)*\s+collectFeedbackMcpConnect\(state, eventText\(data\)\);/);
   assert.match(source, /type === "status\/message"\) \{\n\s+collectFeedbackMcpConnect\(state, eventText\(data\)\);/);
+});
+
+test('a duration is masked with its unit, so that one Playwright wait counts once whatever it lasted', () => {
+  const { F, store } = feedback({ settings: { mode: 'ask' } });
+  const waits = ['TimeoutError: page.waitForSelector: Timeout 5000ms exceeded.', 'TimeoutError: page.waitForSelector: Timeout 30000ms exceeded.',
+    'TimeoutError: page.waitForSelector: Timeout 4000 ms exceeded.'];
+  assert.deepEqual([...new Set(waits.map(w => F.template(w)))], ['TimeoutError: page.waitForSelector: Timeout N ms exceeded.']);
+  assert.equal(F.template('The call ran 12s, then 1.5 s, then 2 min'), 'The call ran N s, then N s, then N min');
+  assert.equal(F.template('5 secrets and 3 mismatches'), 'N secrets and N mismatches', 'only a unit of time follows a duration');
+  for (const message of waits) {
+    F.collectToolError({ tool: 'mcp__playwright__browser_wait_for', message, failed: true });
+  }
+  assert.equal(store.pending.size, 1);
+  assert.equal([...store.pending.values()][0].count, 3);
+});
+
+test('the subtype of a failed Claude Code turn stays readable in its template: a closed vocabulary of the runtime', () => {
+  const { F, store } = feedback({ settings: { mode: 'ask' } });
+  assert.equal(F.template('Claude Code turn failed: error_during_execution'), 'Claude Code turn failed: error_during_execution');
+  assert.equal(F.template('Claude Code turn failed: error_max_turns'), 'Claude Code turn failed: error_max_turns');
+  assert.equal(F.template('Claude Code turn failed: customer_table_name'), 'Claude Code turn failed: <name>', 'another snake_case word is masked');
+  F.collectRuntimeError({ provider: 'claude', message: 'Claude Code turn failed: error_during_execution' });
+  F.collectRuntimeError({ provider: 'claude', message: 'Claude Code turn failed: error_max_turns' });
+  assert.equal(store.pending.size, 2, 'two subtypes, two groups');
 });

@@ -74,8 +74,8 @@ showed: form, page, component and Baserow workspace, database, table and field n
 and from the results of the `nocode-*` tools (the contract aside). They become `<name>`, whatever their case (in an error template, a one-word name only as written: "position" in a
 message is not the column "Position"); generic words (component types, common business words such as "Clients" or
 "Test", the vocabulary of the product's messages) stay readable. These names are kept with the user's reports
-(`names.json`, 500 at most) only while feedback can be sent. Error templates also replace quoted values and numbers, and identifiers (qualified, snake_case or camelCase names), the
-words of the product aside (runtime codes, Playwright's `initializeServer` or `locator.click`). Texts are cut (summary 500, template 300, comment
+(`names.json`, 500 at most) only while feedback can be sent. Error templates also replace quoted values and numbers (a duration keeps its unit, glued or not: `Timeout 5000ms` gives `Timeout N ms`, so one wait counts once whatever it lasted), and identifiers (qualified, snake_case or camelCase names), the
+words of the product aside (runtime codes, the subtype of a failed Claude Code turn such as `error_during_execution`, Playwright's `initializeServer` or `locator.click`). Texts are cut (summary 500, template 300, comment
 1,000 characters).
 
 The excerpt of a missing capability is the agent's own text, so it is masked further. It is the one clause that told the

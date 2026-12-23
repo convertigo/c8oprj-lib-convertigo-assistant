@@ -112,6 +112,12 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
   // They do not end the template, so that an error of a Convertigo tool keeps its fingerprint whatever runtime ran it.
   var TOOL_ANSWER_CODES = { mcp_tool_error: true, connector_tool_error: true };
   var RUNTIME_CODE_PATTERN = new RegExp("\\b(?:" + Object.keys(RUNTIME_CODES).join("|") + ")\\b", "g");
+  // The subtypes of a failed turn of Claude Code ("Claude Code turn failed: error_during_execution"): a closed vocabulary of
+  // the runtime that tells why the turn failed. Masked as a snake_case name, they hid that cause (group 4d91e895).
+  var RUNTIME_SUBTYPE_PATTERN = /\b(?:error_during_execution|error_max_turns|error_max_budget_usd|error_max_structured_output_retries)\b/g;
+  // A duration with its unit, glued or not ("Timeout 5000ms exceeded", "after 12 s"): one count whatever it lasted. Left
+  // as a number glued to a unit, it gave one group per duration (nine groups for one Playwright wait).
+  var DURATION_PATTERN = /\b\d+(?:[.,]\d+)*\s?(ms|s|sec|secs|seconds?|secondes?|min|mins|minutes?)\b/g;
   // The MCP servers a Tigo agent may use besides Convertigo: their names and the names of their tools are words of
   // products. Another server (an MCP connection the user added) is reported as "custom-mcp", its name and tool left out.
   var KNOWN_MCP_SERVERS = {};
@@ -360,6 +366,7 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
       text = text.replace(RUST_ENUM_FIELD_PATTERN, protect);
     }
     text = text.replace(RUNTIME_CODE_PATTERN, protect);
+    text = text.replace(RUNTIME_SUBTYPE_PATTERN, protect);
     var kept = (keep || []).filter(function (word) {
       return /^[a-z][a-z0-9_]{0,48}$/.test(trim(word));
     });
@@ -376,6 +383,9 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     });
     text = text.replace(/\b[a-z][a-z0-9]*(?:_[A-Za-z0-9]+)+\b|\b[a-z]+[A-Z][A-Za-z0-9]*\b/g, function (name) {
       return productIdentifier(name) ? name : "<name>";
+    });
+    text = text.replace(DURATION_PATTERN, function (all, unit) {
+      return "N " + unit;
     });
     text = text.replace(/\b\d+(?:[.,]\d+)*\b/g, "N");
     text = text.replace(/\s+/g, " ");
