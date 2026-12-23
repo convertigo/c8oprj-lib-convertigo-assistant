@@ -10053,9 +10053,20 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       if (!failed && !/convertigo/i.test(title)) {
         return;
       }
+      var feedback = feedbackModule(state);
+      if (!feedback) {
+        return;
+      }
+      // One rule decides whether the answer is an error: the feedback module's (a first-level status error or failed,
+      // code -1, isError, a named error, or those of the result envelope of a requestable run). A filter here that knew
+      // only "status":"error" dropped every failed databaseobject-tree-apply and batch-call ("status":"failed").
       var preview = eventToolResultPreview(data);
-      // The result may hold the error JSON escaped in its text blocks ({\"code\":\"-1\"...}).
-      if (!failed && !/\\?"code\\?"\s*:\s*\\?"-1\\?"|\\?"status\\?"\s*:\s*\\?"error\\?"|\\?"isError\\?"\s*:\s*true/.test(preview)) {
+      var message = feedback.errorMessage(preview, failed);
+      // A failure with no readable result: the message the Bridge passes with it.
+      if (!message.length && failed) {
+        message = trim(data && data.failure && data.failure.message);
+      }
+      if (!message.length) {
         return;
       }
       // One count per call: a call can be reported again by a later update.
@@ -10068,17 +10079,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       if (state.feedbackCalls.length > 200) {
         state.feedbackCalls.shift();
       }
-      var feedback = feedbackModule(state);
-      var message = feedback ? feedback.errorMessage(preview, failed) : "";
-      // A failure with no readable result: the message the Bridge passes with it.
-      if (feedback && !message.length && failed) {
-        message = trim(data && data.failure && data.failure.message);
-      }
-      if (message.length) {
-        feedback.collectToolError({ tool: title, message: message, failure: feedback.runtimeFailure(preview, data && data.failure),
-          durationMs: feedbackToolDuration(state, data), provider: state.provider, model: feedbackModel(state), surface: feedbackSurface(state),
-          failed: failed });
-      }
+      feedback.collectToolError({ tool: title, message: message, failure: feedback.runtimeFailure(preview, data && data.failure),
+        durationMs: feedbackToolDuration(state, data), provider: state.provider, model: feedbackModel(state), surface: feedbackSurface(state),
+        failed: failed });
     } catch (_ignoreFeedback) {}
   }
 

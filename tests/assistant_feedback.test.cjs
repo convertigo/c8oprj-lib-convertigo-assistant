@@ -1550,3 +1550,55 @@ test('in a Studio the capabilities the agent told it lacked are filed too, under
   assert.deepEqual(Array.from(F.missingCapabilities([answer])), ['missing-capability:form-preview', 'missing-capability:table-rows']);
   assert.deepEqual(Array.from(F.missingCapabilities([answer], true)), ['missing-capability:lowcode-preview', 'missing-capability:lowcode-other']);
 });
+
+// A turn read from the Bridge (readResponseOf on an agent_events answer) to the reports in the outbox: one rule decides
+// which tool answers are errors, the feedback module's. A filter of the client that knew only "status":"error" dropped
+// every failed databaseobject-tree-apply and batch-call, which answer "status":"failed" (essai de la ronde, 23/12).
+test('from the Bridge events to the outbox: a failed tree-apply, batch-call and requestable run are reported, a partial batch is not', () => {
+  const { F } = feedback({ settings: { mode: 'auto', decidedAt: 1 } });
+  const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
+  const answer = value => ({ content: [{ type: 'text', text: JSON.stringify(value) }], isError: false });
+  const call = (id, tool, value) => [
+    { type: 'tool/start', data: { toolCallId: id, title: 'mcp_Convertigo.' + tool, status: 'in_progress' } },
+    { type: 'tool/update', data: { toolCallId: id, title: '', status: 'completed', update: { rawOutput: answer(value) } } }
+  ];
+  const events = [].concat(
+    call('c1', 'databaseobject_tree_apply', { status: 'failed', message: 'Batch apply stopped on error at op1: Unknown property \'label\'.', operations: [{ opId: 'op1', status: 'error' }] }),
+    call('c2', 'batch_call', { status: 'failed', message: 'Batch call stopped on error at b1: Unknown requestable.', operations: [{ opId: 'b1', status: 'failed' }] }),
+    call('c3', 'requestable_execute', { result: { requestable: 'Demo.list', status: 'error', error: { code: '-1', message: 'An exception occured while executing step' } } }),
+    call('c4', 'batch_call', { status: 'partial', message: 'Batch call completed with errors.', operations: [{ opId: 'b1', status: 'failed' }] }),
+    call('c5', 'databaseobject_tree_apply', { status: 'ok', message: 'Batch apply completed.', operations: [{ opId: 'op1', status: 'ok', note: '{"status":"error"}' }] }),
+    // The same call read again by a later update counts once.
+    call('c1', 'databaseobject_tree_apply', { status: 'failed', message: 'Batch apply stopped on error at op1: Unknown property \'label\'.' })
+  ).map((event, index) => ({ seq: index + 1, ...event }));
+  let store = { threadid: 'agent-demo', runid: 'run-1', status: 'in_progress', provider: 'vibe', model: 'demo-model', answer: '', progressLog: '',
+    progressEvents: [], warnings: [], toolCalls: {}, cursor: 0, userKey: 'studio' };
+  const noop = () => {};
+  const sandbox = {
+    C8O: { assistantFeedback: F }, include: noop, Engine: { isStudioMode: () => true },
+    bridgeCallerRefusal: () => null, withCallerUserId: o => o || {}, normalizeThreadId: v => String(v || ''), trim: v => String(v == null ? '' : v).trim(),
+    readState: () => clone(store), recoverState: () => { throw new Error('unexpected recoverState'); }, ensureState: v => v,
+    isResidentProvider: () => false, keepUserGatewayKeyAlive: noop, intValue: (v, d) => d, DEFAULT_EVENT_WAIT_MS: 10000,
+    bridgeCall: () => ({ ok: true, status: 'ok', events: clone(events), nextCursor: events.length, state: { status: 'ready', alive: true, turnActive: true } }),
+    lockConversationRead: () => ({}), unlockConversationRead: noop, latestSavedState: s => s, recordedByAnotherReader: () => false,
+    lang: () => ({ thinking: 'Thinking', toolRetry: 'Retrying' }), appendProgress: noop, appendTranscript: noop, now: () => 1,
+    readEarlyAgentCommands: noop, syncSubagentRuns: noop, markProgressEventsIdle: noop, cancellationRequested: () => false, ingestFeedback: noop,
+    completedFallbackAnswer: () => '', answerLooksIncomplete: () => false, saveState: s => { store = clone(s); }, setStateBuffer: noop,
+    responseForState: s => ({ status: s.status }), finishTurnReasoning: noop, collectFeedbackRuntimeError: noop,
+    flushVibeInterimAnswerToProgress: () => false, holdStepReasoning: noop, settleReasoning: () => null, rememberProjectFromToolEvent: noop,
+    // As the client does at a call's start: the update that carries the result often has no title.
+    appendToolEvent: (state, event, data) => { if (data.title) { state.toolCalls[data.toolCallId] = { title: data.title }; } }, appendProgressLine: noop, appendActivityEvent: noop, collectFeedbackNames: noop, progressTextForTool: noop,
+    feedbackModel: () => 'demo-model', feedbackSurface: () => 'studio', feedbackToolDuration: () => 0
+  };
+  vm.runInNewContext(backendParts(['readResponseOf', 'bridgeProcessGone', 'keepRunAliveAfterBridgeReadFailure', 'bridgeProcessLostMessage', 'releasedTigoInstance',
+    'clusterWithoutInstancePins', 'isTerminalStatus', 'endTurnOnLostAgent', 'handMcpTokenRenewal', 'mcpTokenRenewalHandle', 'agentErrorEndsRun',
+    'rememberRunErrorRequest', 'collectFeedbackToolError', 'feedbackModule', 'eventToolStatus', 'eventToolTitle', 'toolNameFromData', 'isOpaqueCallId',
+    'toolCallId', 'eventToolResultPreview'], ['MAX_TRANSIENT_READ_ERRORS', 'INSTANCE_RELEASED_ATTRIBUTE']), sandbox);
+  sandbox.readResponseOf({ threadid: 'agent-demo', runid: 'run-1' });
+  const reports = F.pending().map(r => [r.finding.subject, r.finding.template, r.count]).sort((a, b) => a[0].localeCompare(b[0]));
+  assert.deepEqual(reports.map(r => r[0]), ['batch-call', 'databaseobject-tree-apply', 'requestable-execute']);
+  assert.ok(reports.every(r => r[2] === 1), 'one count per call: ' + JSON.stringify(reports));
+  assert.match(reports[0][1], /^Batch call stopped on error at /);
+  assert.match(reports[1][1], /^Batch apply stopped on error at /);
+  assert.equal(reports[2][1], 'An exception occured while executing step');
+});
