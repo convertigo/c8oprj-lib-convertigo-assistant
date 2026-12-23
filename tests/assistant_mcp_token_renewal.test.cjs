@@ -34,6 +34,8 @@ function fixture(stored, answers, { tokens = ['h-new'] } = {}) {
     cancellationRequested: () => false, ingestFeedback() {}, completedFallbackAnswer: () => '', answerLooksIncomplete: () => false,
     saveState: s => { store = clone(s); }, setStateBuffer() {}, responseForState: s => ({ status: s.status, explanation: s.answer || s.error || '' }),
     finishTurnReasoning() {}, rememberBridgeWarning() {}, collectFeedbackMcpConnect() {},
+    // no loop guard warning in these turns (assistant_tool_loop.test.cjs covers it)
+    toolLoopStopped: () => false, toolLoopProgressText: () => '',
     collectFeedbackRuntimeError: (_state, message) => reported.push(message),
     extractAgentErrorText: data => (data && data.error && data.error.message) || '',
     isBudgetError: () => false, gatewayRateLimitIsBudget: () => false, userGatewayKeyRejected: () => false, isCodexAuthenticationError: () => false,

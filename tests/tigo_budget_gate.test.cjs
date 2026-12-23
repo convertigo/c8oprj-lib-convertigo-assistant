@@ -25,13 +25,13 @@ function assignment(name) {
 const NAMES = ['isLocalStudio', 'c8oformsSequenceAvailable', 'userGatewayKeysOn', 'usesConvertigoGateway', 'newGatewayKeyHandle', 'sessionGatewayKeyHandle', 'callLocalSequenceQuietly',
   'userGatewayKeyHandle', 'forgetUserGatewayKey', 'userTigoQuota', 'usdValue', 'tigoBudgetScope', 'perUserTigoQuota', 'effectiveTigoBalance', 'perUserTigoQuotaView', 'twoDigits',
   'formatResetDate', 'budgetExhaustedMessage', 'userKeyRefusalMessage', 'convertigoTurnRefusalResponse', 'convertigoTurnRefusal',
-  'readConvertigoBalance', 'isBudgetError', 'budgetErrorAnswer', 'gatewayRateLimitIsBudget', 'bridgeRefusalAnswer', 'bridgeRefusalCode', 'panelRefusalReason', 'attachGatewayKeyHandle', 'attachConvertigoAgent', 'isClaudeGatewayModelName', 'noCodeGatewayModelAlias',
+  'readConvertigoBalance', 'isBudgetError', 'budgetErrorAnswer', 'gatewayRateLimitIsBudget', 'bridgeRefusalAnswer', 'bridgeRefusalCode', 'studioTigoAccessCode', 'studioTigoAccessRefusal', 'panelRefusalReason', 'attachGatewayKeyHandle', 'attachConvertigoAgent', 'isClaudeGatewayModelName', 'noCodeGatewayModelAlias',
   'lang', 'extractAgentErrorText', 'purgeUserGatewayKeys', 'keepUserGatewayKeyAlive', 'userGatewayKeyRejected', 'isTerminalStatus',
   'agentHttpErrorStatus', 'noCodeQuotaMode', 'noCodeQuotaVisibleToAll', 'serverManagedQuota', 'serverSharedTigoQuota'];
 const CONSTANTS = ['USER_KEY_SEQUENCE', 'USER_QUOTA_SEQUENCE', 'USER_KEY_SERVER_SYMBOL', 'GATEWAY_KEY_HANDLE_PREFIX', 'GATEWAY_KEY_TTL_MS', 'GATEWAY_KEY_PATTERN',
   'GATEWAY_KEY_TURN_MARGIN_MS', 'GATEWAY_KEY_PURGE_MS', 'GATEWAY_KEY_INDEX', 'GATEWAY_KEY_SESSION_ATTRIBUTE', 'GATEWAY_KEY_EXPIRY_MARGIN_MS',
   'TIGO_BUDGET_SCOPES', 'AGENT_ACCESS_PROJECT', 'TRANSLATIONS', 'NOCODE_QUOTA_SYMBOL', 'NOCODE_QUOTA_VISIBILITY_SYMBOL', 'NOCODE_QUOTA_MODES',
-  'SERVER_QUOTA_SEQUENCE'];
+  'SERVER_QUOTA_SEQUENCE', 'STUDIO_TIGO_ACCESS_PREFIX', 'STUDIO_TIGO_ACCESS_ERROR'];
 const USER_KEY = 'sk-user-' + 'a'.repeat(32);
 
 function load({ studio = false, desktop = false, sequences = ['APIV2_TigoUserKey', 'APIV2_TigoUserQuota'], key = { status: 'ok', key: USER_KEY, generation: 2 },
