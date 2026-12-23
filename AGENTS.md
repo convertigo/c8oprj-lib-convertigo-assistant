@@ -1211,6 +1211,11 @@ The thread follows the rules of Vibe's terminal UI (Apache-2.0; rules rewritten,
     (`panelInteractionsOf`).
   - The answer goes through `AgentInteractionAnswer` (Bridge `agent_interaction_answer`).
   - A template free-text field is a `textarea`: Convertigo writes a closing tag for `input`, which Angular refuses.
+  - Send of a question card is never greyed. With a required question (`schema.required`, every question for Vibe)
+    still without an answer, it marks it (`is-missing`) and says which (`interactionHint`) instead of sending. With
+    several questions each has a "Skip this question" chip; a skipped question is sent as a sentence the agent reads,
+    since Vibe refuses an empty answer, and an optional question left empty is left out. The buttons keep their
+    objects between checks (`interactionActions`), so a read of the turn does not rebuild them under a click.
 - Template and style changes in `Page.yaml` are text patches in the 8.4 format, checked by reloading the project in a
   Studio (`projects.Reload`, then `projects.List`: a YAML error unloads the project, and the reload still answers
   success). An MCP save from a Studio or engine rewrites the whole project in its own format: an 8.5 engine bumps the

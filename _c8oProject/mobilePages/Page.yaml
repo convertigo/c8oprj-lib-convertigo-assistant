@@ -8084,27 +8084,46 @@ scriptContent:
         		var schema = card.raw && card.raw.schema ? card.raw.schema : {};
         		var properties = schema.properties && typeof schema.properties === "object" ? schema.properties : {};
         		var asList = (value: any) => Array.isArray(value) ? value : (value == null ? [] : [value]);
-        		card.questions = Object.keys(properties).map((key: string) => {
+        		// A question is required unless the schema lists the required ones without it (Vibe lists every question).
+        		var required = Array.isArray(schema.required) ? schema.required.map((key: any) => "" + key) : null;
+        		var keys = Object.keys(properties);
+        		card.questions = keys.map((key: string, index: number) => {
         			var property = properties[key] || {};
         			var multi = property.type === "array";
         			var choices = multi ? asList(property.items && (property.items.anyOf || property.items.oneOf || property.items.enum)) : asList(property.oneOf || property.anyOf || property.enum);
-        			var options = choices.map((choice: any) => typeof choice === "object" && choice ? { value: "" + (choice.const != null ? choice.const : choice.title), title: "" + (choice.title || choice.const) } : { value: "" + choice, title: "" + choice });
+        			var options: any[] = choices.map((choice: any) => typeof choice === "object" && choice ? { value: "" + (choice.const != null ? choice.const : choice.title), title: "" + (choice.title || choice.const) } : { value: "" + choice, title: "" + choice });
         			var title = this.worklogTrim(property.title);
         			var description = this.worklogTrim(property.description);
-        			card.answers[key] = card.answers[key] || { chosen: [], other: "" };
-        			return { key: key, multi: multi, options: options, label: description.length ? description : title, help: description.length && title.length ? title : "" };
+        			card.answers[key] = card.answers[key] || { chosen: [], other: "", skipped: false };
+        			// With several questions, each one can be passed on its own (the card''s Skip passes them all).
+        			if (keys.length > 1) {
+        				options = options.concat([{ value: "", title: this.conversationText("skipThisQuestion"), skip: true }]);
+        			}
+        			return { key: key, index: index + 1, required: !required || required.indexOf(key) !== -1, multi: multi, options: options, label: description.length ? description : title, help: description.length && title.length ? title : "" };
         		});
         		return card.questions;
         	}
         	public interactionChosen(card, question, option) {
         		var answer = card && question && card.answers[question.key];
-        		return !!answer && answer.chosen.indexOf(option.value) !== -1;
+        		if (!answer || !option) {
+        			return false;
+        		}
+        		return option.skip ? answer.skipped === true : answer.chosen.indexOf(option.value) !== -1;
         	}
         	public chooseInteractionOption(card, question, option) {
         		if (!card || card.answered || card.busy) {
         			return;
         		}
-        		var answer = card.answers[question.key] = card.answers[question.key] || { chosen: [], other: "" };
+        		var answer = card.answers[question.key] = card.answers[question.key] || { chosen: [], other: "", skipped: false };
+        		if (option.skip) {
+        			// Passing a question clears its choices; a choice or a free answer takes it back.
+        			answer.skipped = !answer.skipped;
+        			if (answer.skipped) {
+        				answer.chosen = [];
+        			}
+        			return;
+        		}
+        		answer.skipped = false;
         		var index = answer.chosen.indexOf(option.value);
         		if (question.multi) {
         			if (index === -1) {
@@ -8121,47 +8140,114 @@ scriptContent:
         		if (!card || !question) {
         			return;
         		}
-        		var answer = card.answers[question.key] = card.answers[question.key] || { chosen: [], other: "" };
+        		var answer = card.answers[question.key] = card.answers[question.key] || { chosen: [], other: "", skipped: false };
         		answer.other = event && event.target ? "" + event.target.value : "";
-        		if (!question.multi && answer.other.trim().length) {
-        			answer.chosen = [];
+        		if (answer.other.trim().length) {
+        			answer.skipped = false;
+        			if (!question.multi) {
+        				answer.chosen = [];
+        			}
         		}
+        	}
+        	public interactionAnswered(card, question) {
+        		// A question has its answer once an option is chosen, a free answer written or the question passed.
+        		var answer = card && question ? card.answers[question.key] : null;
+        		return !!answer && (answer.skipped === true || answer.chosen.length > 0 || ("" + (answer.other || "")).trim().length > 0);
+        	}
+        	public interactionMissing(card) {
+        		// The required questions still without an answer, in their order.
+        		return this.interactionQuestions(card).filter((question: any) => question.required && !this.interactionAnswered(card, question));
+        	}
+        	public interactionMarked(card, question) {
+        		// A question without its answer is marked once the user tried to send, or answered another one of the card.
+        		if (!card || card.answered || !question || !question.required || this.interactionAnswered(card, question)) {
+        			return false;
+        		}
+        		return card.tried === true || this.interactionQuestions(card).some((other: any) => this.interactionAnswered(card, other));
+        	}
+        	public interactionQuestionClass(card, question) {
+        		var answer = card && question ? card.answers[question.key] : null;
+        		return "agent-interaction-question" + (this.interactionMarked(card, question) ? " is-missing" : "") + (answer && answer.skipped ? " is-skipped" : "");
+        	}
+        	public interactionOptionClass(card, question, option) {
+        		return "agent-interaction-option" + (option && option.skip ? " is-skip" : "") + (this.interactionChosen(card, question, option) ? " is-chosen" : "");
+        	}
+        	public interactionHint(card) {
+        		// Why Send does not send yet, under the questions: which ones wait for an answer, and how to give one. Shown once a
+        		// question is marked, never as a greyed Send without a word.
+        		if (!card || card.kind !== "question" || card.answered || card.busy) {
+        			return "";
+        		}
+        		var marked = this.interactionMissing(card).filter((question: any) => this.interactionMarked(card, question));
+        		if (!marked.length) {
+        			return "";
+        		}
+        		var several = this.interactionQuestions(card).length > 1;
+        		if (marked.length === 1) {
+        			return this.conversationText(several ? "missingOne" : "missingSingle", { n: marked[0].index });
+        		}
+        		return this.conversationText("missingMany", { count: marked.length, list: marked.map((question: any) => question.index).join(", ") });
         	}
         	public interactionContent(card) {
         		// The answers keyed like the schema: a single choice gives its value or the free answer, several give a list.
+        		// A passed question is sent as a sentence the agent reads (Vibe refuses an empty answer); an optional question left
+        		// empty is left out.
         		var content: any = {};
         		this.interactionQuestions(card).forEach((question: any) => {
-        			var answer = card.answers[question.key] || { chosen: [], other: "" };
+        			var answer = card.answers[question.key] || { chosen: [], other: "", skipped: false };
         			var other = ("" + (answer.other || "")).trim();
-        			content[question.key] = question.multi ? answer.chosen.concat(other.length ? [other] : []) : (other.length ? other : (answer.chosen[0] || ""));
+        			if (answer.skipped) {
+        				var skipped = this.conversationText("skippedAnswer");
+        				content[question.key] = question.multi ? [skipped] : skipped;
+        				return;
+        			}
+        			var value = question.multi ? answer.chosen.concat(other.length ? [other] : []) : (other.length ? other : (answer.chosen[0] || ""));
+        			if (!question.required && !value.length) {
+        				return;
+        			}
+        			content[question.key] = value;
         		});
         		return content;
         	}
         	public interactionActions(card) {
+        		// The buttons of a card. Send stays enabled: with a question still without its answer, it marks it and says why
+        		// (interactionHint) instead of sending. The list keeps its objects while it does not change, so that a read of the
+        		// turn does not rebuild the buttons under the user''s click.
         		if (!card) {
         			return [];
         		}
+        		var actions: any[];
         		if (card.kind === "permission") {
         			var labels: any = { allow_once: "allowOnce", allow_always: "allowSession", allow_always_permanent: "allowAlways", reject_once: "deny" };
         			var options = card.raw && card.raw.options ? (Array.isArray(card.raw.options) ? card.raw.options : [card.raw.options]) : [];
-        			return options.filter((option: any) => option && option.optionId).map((option: any, index: number) => ({
+        			actions = options.filter((option: any) => option && option.optionId).map((option: any, index: number) => ({
         				id: option.optionId,
         				label: labels[option.optionId] ? this.conversationText(labels[option.optionId]) : (option.name || option.optionId),
         				primary: index === 0,
         				danger: /reject|deny/i.test(option.optionId + " " + option.kind)
         			}));
+        		} else {
+        			actions = [
+        				{ id: "accept", label: this.conversationText("sendAnswer"), primary: true },
+        				{ id: "decline", label: this.conversationText(this.interactionQuestions(card).length > 1 ? "skipAll" : "skipQuestion") }
+        			];
         		}
-        		var content = this.interactionContent(card);
-        		var complete = Object.keys(content).every((key: string) => Array.isArray(content[key]) ? content[key].length > 0 : ("" + content[key]).trim().length > 0);
-        		return [
-        			{ id: "accept", label: this.conversationText("sendAnswer"), primary: true, disabled: !complete },
-        			{ id: "decline", label: this.conversationText("skipQuestion") }
-        		];
+        		var key = JSON.stringify(actions);
+        		if (card.actionsKey !== key) {
+        			card.actionsKey = key;
+        			card.actions = actions;
+        		}
+        		return card.actions;
         	}
         	public runInteractionAction(card, action) {
         		// The answer goes to the agent through AgentInteractionAnswer; the card says what was sent, or that it failed.
         		var self: any = this;
         		if (!card || !action || card.busy || card.answered || action.disabled) {
+        			return;
+        		}
+        		if (card.kind === "question" && action.id === "accept" && this.interactionMissing(card).length) {
+        			card.tried = true;
+        			card.error = "";
         			return;
         		}
         		card.busy = true;
@@ -8220,28 +8306,28 @@ scriptContent:
         				answerFailed: "La demande n''a pas abouti", answerStopped: "Tour arrêté avant la fin",
         				lines: "{count} lignes", oneLine: "1 ligne", files: "{count} fichiers", inPath: "dans {path}", matches: "{count} résultats", oneMatch: "1 résultat",
         				omittedLines: "… {count} lignes masquées …", noOutput: "(aucune sortie)", exitCode: "code de sortie {code}", chars: "{count} caractères", arguments: "Arguments",
-        				questionTitle: "L''agent vous pose une question", permissionTitle: "L''agent demande l''autorisation : {title}", permissionTitleShort: "L''agent demande une autorisation", otherAnswer: "Autre réponse…", sendAnswer: "Envoyer", skipQuestion: "Ignorer", allowOnce: "Autoriser une fois", allowSession: "Autoriser pour la session", allowAlways: "Toujours autoriser", deny: "Refuser", answerSent: "Envoyé : {label}", questionSkipped: "Question ignorée", answerError: "La réponse n''a pas pu être envoyée. Réessayez."
+        				questionTitle: "L''agent vous pose une question", permissionTitle: "L''agent demande l''autorisation : {title}", permissionTitleShort: "L''agent demande une autorisation", otherAnswer: "Autre réponse…", sendAnswer: "Envoyer", skipQuestion: "Ignorer", skipAll: "Tout ignorer", skipThisQuestion: "Passer cette question", skippedAnswer: "Pas de réponse : l''utilisateur a passé cette question.", missingSingle: "Choisissez une option ou écrivez votre réponse, ou ignorez la question.", missingOne: "La question {n} attend une réponse : choisissez une option, écrivez votre réponse ou passez-la.", missingMany: "{count} questions attendent une réponse ({list}) : choisissez une option, écrivez votre réponse ou passez-les.", allowOnce: "Autoriser une fois", allowSession: "Autoriser pour la session", allowAlways: "Toujours autoriser", deny: "Refuser", answerSent: "Envoyé : {label}", questionSkipped: "Question ignorée", answerError: "La réponse n''a pas pu être envoyée. Réessayez."
         			},
         			en: {
         				messages: "{count} messages", oneMessage: "1 message", calls: "{count} tool calls", oneCall: "1 tool call", olderCalls: "{count} earlier calls",
         				answerFailed: "The request did not complete", answerStopped: "Turn stopped before the end",
         				lines: "{count} lines", oneLine: "1 line", files: "{count} files", inPath: "in {path}", matches: "{count} matches", oneMatch: "1 match",
         				omittedLines: "… {count} lines left out …", noOutput: "(no output)", exitCode: "exit code {code}", chars: "{count} characters", arguments: "Arguments",
-        				questionTitle: "The agent has a question", permissionTitle: "The agent asks for permission: {title}", permissionTitleShort: "The agent asks for permission", otherAnswer: "Other answer…", sendAnswer: "Send", skipQuestion: "Skip", allowOnce: "Allow once", allowSession: "Allow for this session", allowAlways: "Always allow", deny: "Deny", answerSent: "Sent: {label}", questionSkipped: "Question skipped", answerError: "The answer could not be sent. Try again."
+        				questionTitle: "The agent has a question", permissionTitle: "The agent asks for permission: {title}", permissionTitleShort: "The agent asks for permission", otherAnswer: "Other answer…", sendAnswer: "Send", skipQuestion: "Skip", skipAll: "Skip all", skipThisQuestion: "Skip this question", skippedAnswer: "No answer: the user skipped this question.", missingSingle: "Choose an option or write your answer, or skip the question.", missingOne: "Question {n} needs an answer: choose an option, write your answer or skip it.", missingMany: "{count} questions need an answer ({list}): choose an option, write your answer or skip them.", allowOnce: "Allow once", allowSession: "Allow for this session", allowAlways: "Always allow", deny: "Deny", answerSent: "Sent: {label}", questionSkipped: "Question skipped", answerError: "The answer could not be sent. Try again."
         			},
         			it: {
         				messages: "{count} messaggi", oneMessage: "1 messaggio", calls: "{count} chiamate", oneCall: "1 chiamata", olderCalls: "{count} chiamate precedenti",
         				answerFailed: "La richiesta non è andata a buon fine", answerStopped: "Turno interrotto prima della fine",
         				lines: "{count} righe", oneLine: "1 riga", files: "{count} file", inPath: "in {path}", matches: "{count} risultati", oneMatch: "1 risultato",
         				omittedLines: "… {count} righe omesse …", noOutput: "(nessun output)", exitCode: "codice di uscita {code}", chars: "{count} caratteri", arguments: "Argomenti",
-        				questionTitle: "L''agente ha una domanda", permissionTitle: "L''agente chiede l''autorizzazione: {title}", permissionTitleShort: "L''agente chiede un''autorizzazione", otherAnswer: "Altra risposta…", sendAnswer: "Invia", skipQuestion: "Ignora", allowOnce: "Consenti una volta", allowSession: "Consenti per la sessione", allowAlways: "Consenti sempre", deny: "Rifiuta", answerSent: "Inviato: {label}", questionSkipped: "Domanda ignorata", answerError: "Impossibile inviare la risposta. Riprova."
+        				questionTitle: "L''agente ha una domanda", permissionTitle: "L''agente chiede l''autorizzazione: {title}", permissionTitleShort: "L''agente chiede un''autorizzazione", otherAnswer: "Altra risposta…", sendAnswer: "Invia", skipQuestion: "Ignora", skipAll: "Ignora tutto", skipThisQuestion: "Salta questa domanda", skippedAnswer: "Nessuna risposta: l''utente ha saltato questa domanda.", missingSingle: "Scegli un''opzione o scrivi la tua risposta, oppure ignora la domanda.", missingOne: "La domanda {n} attende una risposta: scegli un''opzione, scrivi la tua risposta o saltala.", missingMany: "{count} domande attendono una risposta ({list}): scegli un''opzione, scrivi la tua risposta o saltale.", allowOnce: "Consenti una volta", allowSession: "Consenti per la sessione", allowAlways: "Consenti sempre", deny: "Rifiuta", answerSent: "Inviato: {label}", questionSkipped: "Domanda ignorata", answerError: "Impossibile inviare la risposta. Riprova."
         			},
         			es: {
         				messages: "{count} mensajes", oneMessage: "1 mensaje", calls: "{count} llamadas", oneCall: "1 llamada", olderCalls: "{count} llamadas anteriores",
         				answerFailed: "La solicitud no se completó", answerStopped: "Turno detenido antes del final",
         				lines: "{count} líneas", oneLine: "1 línea", files: "{count} archivos", inPath: "en {path}", matches: "{count} resultados", oneMatch: "1 resultado",
         				omittedLines: "… {count} líneas omitidas …", noOutput: "(sin salida)", exitCode: "código de salida {code}", chars: "{count} caracteres", arguments: "Argumentos",
-        				questionTitle: "El agente tiene una pregunta", permissionTitle: "El agente pide permiso: {title}", permissionTitleShort: "El agente pide un permiso", otherAnswer: "Otra respuesta…", sendAnswer: "Enviar", skipQuestion: "Omitir", allowOnce: "Permitir una vez", allowSession: "Permitir en esta sesión", allowAlways: "Permitir siempre", deny: "Rechazar", answerSent: "Enviado: {label}", questionSkipped: "Pregunta omitida", answerError: "No se pudo enviar la respuesta. Inténtalo de nuevo."
+        				questionTitle: "El agente tiene una pregunta", permissionTitle: "El agente pide permiso: {title}", permissionTitleShort: "El agente pide un permiso", otherAnswer: "Otra respuesta…", sendAnswer: "Enviar", skipQuestion: "Omitir", skipAll: "Omitir todo", skipThisQuestion: "Omitir esta pregunta", skippedAnswer: "Sin respuesta: el usuario omitió esta pregunta.", missingSingle: "Elige una opción o escribe tu respuesta, u omite la pregunta.", missingOne: "La pregunta {n} espera una respuesta: elige una opción, escribe tu respuesta u omítela.", missingMany: "{count} preguntas esperan una respuesta ({list}): elige una opción, escribe tu respuesta u omítelas.", allowOnce: "Permitir una vez", allowSession: "Permitir en esta sesión", allowAlways: "Permitir siempre", deny: "Rechazar", answerSent: "Enviado: {label}", questionSkipped: "Pregunta omitida", answerError: "No se pudo enviar la respuesta. Inténtalo de nuevo."
         			}
         		};
         		var table = texts[this.agentUiLanguage()] || texts.en;
@@ -22585,7 +22671,7 @@ title: Tigo
                         attrValue: 
                           - xmlizable: 
                             - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                            - MobileSmartSourceType: plain:agent-interaction-question
+                            - MobileSmartSourceType: script:this.interactionQuestionClass(interaction, question)
                       ↓Label [ngx.components.UIDynamicElement-1797000000335]: 
                         beanData: '{"ionBean":"DivTag"}'
                         tagName: div
@@ -22643,7 +22729,7 @@ title: Tigo
                               attrValue: 
                                 - xmlizable: 
                                   - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                                  - MobileSmartSourceType: 'script:''agent-interaction-option'' + (this.interactionChosen(interaction, question, option) ? '' is-chosen'' : '''')'
+                                  - MobileSmartSourceType: script:this.interactionOptionClass(interaction, question, option)
                             ↓Type [ngx.components.UIAttribute-1797000000359]: 
                               attrName: type
                               attrValue: 
@@ -22705,7 +22791,7 @@ title: Tigo
                     directiveSource: 
                       - xmlizable: 
                         - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                        - MobileSmartSourceType: script:interaction.answered || interaction.error
+                        - MobileSmartSourceType: script:interaction.answered || interaction.error || this.interactionHint(interaction)
                     ↓Status [ngx.components.UIDynamicElement-1797000000381]: 
                       beanData: '{"ionBean":"DivTag"}'
                       tagName: div
@@ -22714,12 +22800,12 @@ title: Tigo
                         attrValue: 
                           - xmlizable: 
                             - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                            - MobileSmartSourceType: 'script:''agent-interaction-status'' + (interaction.error ? '' is-error'' : '''')'
+                            - MobileSmartSourceType: 'script:''agent-interaction-status'' + (interaction.error ? '' is-error'' : (interaction.answered ? '''' : '' is-hint''))'
                       ↓Text [ngx.components.UIText-1797000000385]: 
                         textValue: 
                           - xmlizable: 
                             - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
-                            - MobileSmartSourceType: script:interaction.error || interaction.answered
+                            - MobileSmartSourceType: script:interaction.error || interaction.answered || this.interactionHint(interaction)
                   ↓ActionsIf [ngx.components.UIControlDirective-1797000000387]: 
                     directiveName: If
                     directiveSource: 
@@ -33916,12 +34002,24 @@ title: Tigo
           .agent-interaction-action.is-danger { border-color: color-mix(in srgb, #dc2626 55%, transparent); color: #b42318; }
           .agent-interaction-status { color: var(--modern-muted, #64748b); font-size: 13px; margin-top: 8px; }
           .agent-interaction-status.is-error { color: #b42318; }
+          /* A question still without its answer once the user tried to send (or answered another one), a question passed, the
+             chip that passes it, and the line that says what is missing. */
+          .agent-interaction-question.is-missing { border-left: 3px solid #dc2626; margin-left: -11px; padding-left: 8px; }
+          .agent-interaction-question.is-missing .agent-interaction-label { color: #b42318; }
+          .agent-interaction-question.is-skipped .agent-interaction-label { color: var(--modern-muted, #64748b); }
+          .agent-interaction-option.is-skip { border-style: dashed; color: var(--modern-muted, #64748b); }
+          .agent-interaction-option.is-skip.is-chosen { background: color-mix(in srgb, var(--modern-muted, #64748b) 18%, transparent); border-color: var(--modern-muted, #64748b); border-style: solid; color: var(--modern-text, #0f172a); }
+          .agent-interaction-status.is-hint { color: #b45309; }
           @media (prefers-color-scheme: dark) {
           :host-context(html:not(.force-light)) .agent-interaction-action.is-danger,
-          :host-context(html:not(.force-light)) .agent-interaction-status.is-error { color: #f87171; }
+          :host-context(html:not(.force-light)) .agent-interaction-status.is-error,
+          :host-context(html:not(.force-light)) .agent-interaction-question.is-missing .agent-interaction-label { color: #f87171; }
+          :host-context(html:not(.force-light)) .agent-interaction-status.is-hint { color: #fbbf24; }
           }
           :host-context(.force-dark) .agent-interaction-action.is-danger,
-          :host-context(.force-dark) .agent-interaction-status.is-error { color: #f87171; }
+          :host-context(.force-dark) .agent-interaction-status.is-error,
+          :host-context(.force-dark) .agent-interaction-question.is-missing .agent-interaction-label { color: #f87171; }
+          :host-context(.force-dark) .agent-interaction-status.is-hint { color: #fbbf24; }
           textarea.agent-interaction-other { min-height: 32px; resize: vertical; }
           .agent-interaction-other::placeholder { color: var(--modern-muted, #94a3b8); }'
 ↓TigoQueueStyle [ngx.components.UIStyle-1797300000031]: 

@@ -460,7 +460,8 @@ test('the client sends the interactions it shows at start, the ask mode with a S
 });
 
 const CARD_METHODS = [...BODY_METHODS, 'panelInteractionsOf', 'interactionTitle', 'interactionQuestions', 'interactionChosen', 'chooseInteractionOption',
-  'setInteractionOther', 'interactionContent', 'interactionActions', 'interactionDetailMarkdown', 'interactionDiffHtml', 'normalizeToolView'];
+  'setInteractionOther', 'interactionContent', 'interactionActions', 'interactionDetailMarkdown', 'interactionDiffHtml', 'normalizeToolView',
+  'interactionAnswered', 'interactionMissing', 'interactionMarked', 'interactionQuestionClass', 'interactionOptionClass', 'interactionHint', 'runInteractionAction'];
 const cardMembers = pageAst.statements[0].members.filter(m => m.name && CARD_METHODS.includes(m.name.getText(pageAst)));
 assert.deepEqual(cardMembers.map(m => m.name.getText(pageAst)).sort(), [...CARD_METHODS].sort());
 const cardBox = {};
@@ -484,16 +485,74 @@ test('a question card offers its choices and a free answer, and sends the answer
   assert.equal(p.interactionTitle(card), 'Avant de continuer');
   const [base, tables] = p.interactionQuestions(card);
   assert.deepEqual([base.label, base.help, base.multi, tables.multi], ['Quelle base ?', 'Base', false, true]);
-  assert.equal(p.interactionActions(card)[0].disabled, true, 'not before every question has an answer');
+  assert.equal(!!p.interactionActions(card)[0].disabled, false, 'Send is never greyed: it says what is missing instead');
+  assert.equal(p.interactionHint(card), '', 'nothing to say before the user acts');
   p.chooseInteractionOption(card, base, base.options[1]);
   p.chooseInteractionOption(card, tables, tables.options[0]);
   p.setInteractionOther(card, tables, { target: { value: 'Contrats' } });
   assert.equal(p.interactionChosen(card, base, base.options[1]), true);
   assert.deepEqual(plain(p.interactionContent(card)), { q0: 'Test', q1: ['Clients', 'Contrats'] });
-  assert.deepEqual(plain(p.interactionActions(card)).map(a => [a.id, a.label, !!a.disabled]), [['accept', 'Envoyer', false], ['decline', 'Ignorer', false]]);
+  assert.deepEqual(plain(p.interactionActions(card)).map(a => [a.id, a.label, !!a.disabled]), [['accept', 'Envoyer', false], ['decline', 'Tout ignorer', false]]);
   p.setInteractionOther(card, base, { target: { value: 'Recette' } });
   assert.equal(p.interactionContent(card).q0, 'Recette', 'a free answer replaces the choice');
   assert.equal(p.panelInteractionsOf({ ...item, writing: false }).length, 0, 'nothing once the turn has ended');
+});
+
+test('a question card marks the questions still without an answer, says why it does not send, and lets each question be passed', () => {
+  const p = cards('fr');
+  const calls = [];
+  p.c8o = { callJsonObject: (name, params) => { calls.push([name, params]); return { async: () => Promise.resolve({ ok: true }) }; } };
+  const item = { writing: true, interactions: { requestId: 'q-2', kind: 'question', message: 'User input required', schema: { required: ['q0', 'q1', 'q2'], properties: {
+    q0: { type: 'string', title: 'Base', description: 'Quelle base ?', oneOf: [{ const: 'Prod', title: 'Prod' }, { const: 'Test', title: 'Test' }] },
+    q1: { type: 'array', title: 'Tables', description: 'Quelles tables ?', items: { anyOf: [{ const: 'Clients', title: 'Clients' }] } },
+    q2: { type: 'string', title: 'Nom', description: 'Quel nom ?', oneOf: [{ const: 'A', title: 'A' }] } } } } };
+  const [card] = p.panelInteractionsOf(item);
+  const [base, tables, name] = p.interactionQuestions(card);
+  assert.deepEqual([base.index, base.required, name.index], [1, true, 3]);
+  assert.deepEqual(plain(base.options).map(o => [o.title, !!o.skip]), [['Prod', false], ['Test', false], ['Passer cette question', true]], 'each question can be passed');
+  const actions = p.interactionActions(card);
+  assert.equal(p.interactionActions(card), actions, 'the same buttons from a check to the next');
+  // The user checks one option and presses Send: nothing is sent, the two other questions are marked and named.
+  p.chooseInteractionOption(card, base, base.options[0]);
+  assert.equal(p.interactionQuestionClass(card, tables), 'agent-interaction-question is-missing');
+  assert.equal(p.interactionQuestionClass(card, base), 'agent-interaction-question');
+  p.runInteractionAction(card, actions[0]);
+  assert.equal(calls.length, 0, 'not sent with questions left');
+  assert.equal(card.tried, true);
+  assert.equal(p.interactionHint(card), '2 questions attendent une réponse (2, 3) : choisissez une option, écrivez votre réponse ou passez-les.');
+  // A free answer and a passed question complete it.
+  p.setInteractionOther(card, tables, { target: { value: 'Contrats' } });
+  p.chooseInteractionOption(card, name, name.options[1]);
+  assert.equal(p.interactionChosen(card, name, name.options[1]), true);
+  assert.equal(p.interactionQuestionClass(card, name), 'agent-interaction-question is-skipped');
+  assert.equal(p.interactionOptionClass(card, name, name.options[1]), 'agent-interaction-option is-skip is-chosen');
+  assert.equal(p.interactionHint(card), '');
+  assert.deepEqual(plain(p.interactionContent(card)), { q0: 'Prod', q1: ['Contrats'], q2: "Pas de réponse : l'utilisateur a passé cette question." }, 'Vibe refuses an empty answer');
+  // Choosing an option takes a passed question back.
+  p.chooseInteractionOption(card, name, name.options[0]);
+  assert.equal(p.interactionChosen(card, name, name.options[1]), false);
+  assert.equal(p.interactionContent(card).q2, 'A');
+  p.runInteractionAction(card, actions[0]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], 'lib_ConvertigoAssistant.AgentInteractionAnswer');
+  assert.deepEqual(JSON.parse(calls[0][1].content), { q0: 'Prod', q1: ['Contrats'], q2: 'A' });
+});
+
+test('a single question has no skip chip, says what to do on Send, and an optional question left empty is left out', () => {
+  const p = cards('en');
+  const [card] = p.panelInteractionsOf({ writing: true, interactions: { requestId: 'q-3', kind: 'question', schema: { properties: {
+    q0: { type: 'string', description: 'Which base?', oneOf: [{ const: 'Prod', title: 'Prod' }] } } } } });
+  const [only] = p.interactionQuestions(card);
+  assert.equal(only.options.length, 1);
+  assert.deepEqual(plain(p.interactionActions(card)).map(a => a.label), ['Send', 'Skip']);
+  p.runInteractionAction(card, p.interactionActions(card)[0]);
+  assert.equal(p.interactionHint(card), 'Choose an option or write your answer, or skip the question.');
+  const [optional] = p.panelInteractionsOf({ writing: true, interactions: { requestId: 'q-4', kind: 'question', schema: { required: ['q0'], properties: {
+    q0: { type: 'string', description: 'Name?' }, q1: { type: 'string', description: 'Comment?' } } } } });
+  const [named] = p.interactionQuestions(optional);
+  p.setInteractionOther(optional, named, { target: { value: 'Orders' } });
+  assert.deepEqual(plain(p.interactionMissing(optional)), []);
+  assert.deepEqual(plain(p.interactionContent(optional)), { q0: 'Orders' });
 });
 
 test('a permission card shows what is asked and its options, the deny one marked', () => {
@@ -514,4 +573,9 @@ test('the interaction cards sit in the work log above the live card, with a text
   assert.ok(yaml.indexOf('↓InteractionLoop [') < yaml.indexOf('↓LiveIf [ngx.components.UIControlDirective-1792254383271]'));
   assert.match(yaml, /↓Other \[[^\n]+\n\s+beanData: '\{"ionBean":"DivTag"\}'\n\s+tagName: textarea/, 'Convertigo closes an input, which Angular refuses');
   assert.match(yaml, /attrName: \(click\)[\s\S]{0,300}script:this\.runInteractionAction\(interaction, action\)/);
+  assert.match(yaml, /script:this\.interactionQuestionClass\(interaction, question\)/, 'the missing questions are marked');
+  assert.match(yaml, /script:this\.interactionOptionClass\(interaction, question, option\)/);
+  assert.match(yaml, /script:interaction\.error \|\| interaction\.answered \|\| this\.interactionHint\(interaction\)/, 'Send says why it does not send');
+  assert.match(yaml, /\.agent-interaction-question\.is-missing \{/);
+  assert.match(yaml, /\.agent-interaction-status\.is-hint \{/);
 });
