@@ -1664,3 +1664,53 @@ test('a script error the project threw is reported without its text: only that a
   assert.equal(pending[0].finding.template, project);
   assert.ok(!/Dupont|introuvable|FR76|logic/.test(JSON.stringify(pending)));
 });
+
+// Real answers of a French Convertigo 8.5 engine (copied from lib_ConvertigoMCP tests/fixtures/engine-errors, 23/12).
+const R1222 = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'engine-errors', 'r1222-8.5-fr.json'), 'utf8'));
+
+test('a batch stopped after a failed run sends the error that stopped it and the number of failed runs, never their causes', () => {
+  const { F } = feedback({ settings: { mode: 'ask' } });
+  const wrap = o => JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(o) }], isError: false });
+  // batch-call (MCP fe85904) lists each failed run with the cause requestable-execute gave: here the real thrower's
+  const run = R1222.batchRunPayload.result;
+  const listed = 'b (' + run.requestable + '): ' + run.error.failure.cause;
+  const stopped = 'Batch call stopped on error at c (databaseobject-tree-apply): Unknown property foo. Runs that answered an error: ' + listed + '.';
+  assert.equal(F.errorMessage(wrap({ status: 'failed', message: stopped })),
+    'Batch call stopped on error at c (databaseobject-tree-apply): Unknown property foo. Runs that answered an error: 1 (project text not sent).');
+  // several runs, more than the three listed, and what was not applied after them
+  const many = 'Batch call completed with errors. Runs that answered an error: a (R1222.thrower): ' + run.error.failure.cause + '; b (R1222.crm): Client Jean Dupont introuvable; '
+    + 'c (R1222.compile): erreur de syntaxe (+2 more in calls[].errors). Not applied: d: Connector X not found.';
+  assert.equal(F.errorMessage(wrap({ status: 'failed', message: many })),
+    'Batch call completed with errors. Runs that answered an error: 5 (project text not sent). Not applied: d: Connector X not found.');
+  F.collectToolError({ tool: 'mcp__convertigo__batch-call', message: F.errorMessage(wrap({ status: 'failed', message: stopped })) });
+  assert.ok(!/Dupont|Hunter2|introuvable/.test(JSON.stringify(F.pending())));
+});
+
+test('the text of a failed step of the project is not sent wherever it sits; our libraries and the engine keep theirs', () => {
+  const { F } = feedback();
+  const wrap = o => JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(o) }], isError: false });
+  const step = 'Step R.crm:pay.st:Script (SimpleStep) failed: Client Jean Dupont introuvable';
+  const masked = 'A step of the project failed (SimpleStep): project text not sent.';
+  // lifted without the "requestable" key: as a message, inside another tool's message, as an error with the engine's details
+  assert.equal(F.errorMessage(wrap({ status: 'error', message: step })), masked);
+  assert.equal(F.errorMessage(wrap({ status: 'failed', message: 'crud-proof failed at list: ' + step })), 'crud-proof failed at list: ' + masked);
+  assert.equal(F.errorMessage(wrap({ status: 'error', error: { code: '-1', message: step, details: R1222.errors.thrower.details } })), masked);
+  // the real thrower of the engine, its message alone
+  assert.equal(F.errorMessage(wrap({ status: 'error', message: R1222.errors.thrower.message })), masked);
+  // An engine error of a project's step keeps its text (masked as usual); a Java exception keeps its class only.
+  for (const kind of ['compile', 'runtime', 'parse', 'includer', 'inobject', 'newFunction']) {
+    assert.equal(F.errorMessage(wrap({ status: 'error', message: R1222.errors[kind].message })), R1222.errors[kind].message, kind);
+  }
+  assert.equal(F.errorMessage(wrap({ status: 'error', message: R1222.errors.wrapped.message })),
+    'Step R1222.sq:wrapped.st:Script (SimpleStep) failed: Wrapped java.net.MalformedURLException (message not sent).');
+  // ...unless the answer says the project threw it
+  assert.equal(F.errorMessage(wrap({ status: 'error', error: { code: '-1', message: 'Step R.crm:pay.st:Script (SimpleStep) failed: TypeError: Client Jean Dupont',
+    details: 'A Javascript error has occured: TypeError: Client Jean Dupont' } })), masked);
+  // A step of a library of the Tigo stack is ours: its text stays.
+  const own = 'Step lib_ConvertigoMCP.sq:tools_batch_call.st:Check (SimpleStep) failed: calls must be an array';
+  assert.equal(F.errorMessage(wrap({ status: 'error', message: own })), own);
+  for (const kind of Object.keys(R1222.errors)) {
+    const answer = wrap({ result: { requestable: 'R1222.' + kind, status: 'error', truncated: false, error: R1222.errors[kind] } });
+    assert.ok(!/Hunter2|Dupont|no protocol: nothing/.test(F.errorMessage(answer)), kind);
+  }
+});

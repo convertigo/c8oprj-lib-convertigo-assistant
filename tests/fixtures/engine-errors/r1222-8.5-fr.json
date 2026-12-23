@@ -1,0 +1,146 @@
+{
+  "_source": "Real answers of requestable-execute on a headless Convertigo 8.5 engine (engine-a19fix, French locale), 23/12/2026, project R1222 made for the test. Context ids and timestamps removed.",
+  "errors": {
+    "compile": {
+      "code": "-1",
+      "message": "Step R1222.sq:compile.st:Script (SimpleStep) failed: erreur de syntaxe.",
+      "details": "Unable to evaluate step expression code for 'expression' property or variable.\nStep: \"Script (priority:0)\"\nA Javascript evaluation error has occured: erreur de syntaxe (expression#1)",
+      "exception": "com.twinsoft.convertigo.engine.EngineException",
+      "stacktrace": "com.twinsoft.convertigo.engine.EngineException: An exception occured while executing step\n\tat com.twinsoft.convertigo.beans.core.Step.execute(Step.java:666)\nCaused by: com.twinsoft.convertigo.engine.EngineException: Unable to evaluate step expression code for 'expression' property or variable.\n\tat com.twinsoft.convertigo.beans.core.Step.evaluate(Step.java:877)",
+      "engineMessage": "An exception occured while executing step",
+      "failure": {
+        "step": "R1222.sq:compile.st:Script (SimpleStep)",
+        "cause": "erreur de syntaxe"
+      }
+    },
+    "runtime": {
+      "code": "-1",
+      "message": "Step R1222.sq:runtime.st:Script (SimpleStep) failed: TypeError: Impossible de lire la propriété \"rows\" de null.",
+      "details": "Unable to evaluate step expression code for 'expression' property or variable.\nStep: \"Script (priority:0)\"\nA Javascript runtime error has occured at line 1, column 0: TypeError: Impossible de lire la propriété \"rows\" de null (expression#1) \nnull",
+      "exception": "com.twinsoft.convertigo.engine.EngineException",
+      "stacktrace": "com.twinsoft.convertigo.engine.EngineException: An exception occured while executing step\n\tat com.twinsoft.convertigo.beans.core.Step.execute(Step.java:666)\nCaused by: com.twinsoft.convertigo.engine.EngineException: Unable to evaluate step expression code for 'expression' property or variable.\n\tat com.twinsoft.convertigo.beans.core.Step.evaluate(Step.java:877)",
+      "engineMessage": "An exception occured while executing step",
+      "failure": {
+        "step": "R1222.sq:runtime.st:Script (SimpleStep)",
+        "cause": "TypeError: Impossible de lire la propriété \"rows\" de null",
+        "line": 1
+      }
+    },
+    "parse": {
+      "code": "-1",
+      "message": "Step R1222.sq:parse.st:Script (SimpleStep) failed: SyntaxError: Unexpected token in object literal.",
+      "details": "Unable to evaluate step expression code for 'expression' property or variable.\nStep: \"Script (priority:0)\"\nA Javascript runtime error has occured at line 1, column 0: SyntaxError: Unexpected token in object literal (expression#1) \nnull",
+      "exception": "com.twinsoft.convertigo.engine.EngineException",
+      "stacktrace": "com.twinsoft.convertigo.engine.EngineException: An exception occured while executing step\n\tat com.twinsoft.convertigo.beans.core.Step.execute(Step.java:666)\nCaused by: com.twinsoft.convertigo.engine.EngineException: Unable to evaluate step expression code for 'expression' property or variable.\n\tat com.twinsoft.convertigo.beans.core.Step.evaluate(Step.java:877)",
+      "engineMessage": "An exception occured while executing step",
+      "failure": {
+        "step": "R1222.sq:parse.st:Script (SimpleStep)",
+        "cause": "SyntaxError: Unexpected token in object literal",
+        "line": 1
+      }
+    },
+    "wrapped": {
+      "code": "-1",
+      "message": "Step R1222.sq:wrapped.st:Script (SimpleStep) failed: Wrapped java.net.MalformedURLException: no protocol: nothing.",
+      "details": "Unable to evaluate step expression code for 'expression' property or variable.\nStep: \"Script (priority:0)\"\nA Javascript evaluation error has occured: Wrapped java.net.MalformedURLException: no protocol: nothing (expression#1)",
+      "exception": "com.twinsoft.convertigo.engine.EngineException",
+      "stacktrace": "com.twinsoft.convertigo.engine.EngineException: An exception occured while executing step\n\tat com.twinsoft.convertigo.beans.core.Step.execute(Step.java:666)\nCaused by: com.twinsoft.convertigo.engine.EngineException: Unable to evaluate step expression code for 'expression' property or variable.\n\tat com.twinsoft.convertigo.beans.core.Step.evaluate(Step.java:877)",
+      "engineMessage": "An exception occured while executing step",
+      "failure": {
+        "step": "R1222.sq:wrapped.st:Script (SimpleStep)",
+        "cause": "Wrapped java.net.MalformedURLException: no protocol: nothing"
+      }
+    },
+    "includer": {
+      "code": "-1",
+      "message": "Step R1222.sq:includer.st:Script (SimpleStep) failed: erreur de syntaxe.",
+      "details": "Unable to evaluate step expression code for 'expression' property or variable.\nStep: \"Script (priority:0)\"\nA Javascript evaluation error has occured: erreur de syntaxe (js/inner.js#1)",
+      "exception": "com.twinsoft.convertigo.engine.EngineException",
+      "stacktrace": "com.twinsoft.convertigo.engine.EngineException: An exception occured while executing step\n\tat com.twinsoft.convertigo.beans.core.Step.execute(Step.java:666)\nCaused by: com.twinsoft.convertigo.engine.EngineException: Unable to evaluate step expression code for 'expression' property or variable.\n\tat com.twinsoft.convertigo.beans.core.Step.evaluate(Step.java:877)",
+      "engineMessage": "An exception occured while executing step",
+      "failure": {
+        "step": "R1222.sq:includer.st:Script (SimpleStep)",
+        "cause": "erreur de syntaxe"
+      }
+    },
+    "thrower": {
+      "code": "-1",
+      "message": "Step R1222.sq:thrower.st:Script (SimpleStep) failed: Client Dupont introuvable, secret Hunter2-Value.",
+      "details": "Unable to evaluate step expression code for 'expression' property or variable.\nStep: \"Script (priority:0)\"\nA Javascript error has occured: Error: Client Dupont introuvable, secret Hunter2-Value (expression#1)",
+      "exception": "com.twinsoft.convertigo.engine.EngineException",
+      "stacktrace": "com.twinsoft.convertigo.engine.EngineException: An exception occured while executing step\n\tat com.twinsoft.convertigo.beans.core.Step.execute(Step.java:666)\nCaused by: com.twinsoft.convertigo.engine.EngineException: Unable to evaluate step expression code for 'expression' property or variable.\n\tat com.twinsoft.convertigo.beans.core.Step.evaluate(Step.java:877)",
+      "engineMessage": "An exception occured while executing step",
+      "failure": {
+        "step": "R1222.sq:thrower.st:Script (SimpleStep)",
+        "cause": "Client Dupont introuvable, secret Hunter2-Value"
+      }
+    },
+    "inobject": {
+      "code": "-1",
+      "message": "Step R1222.sq:inobject.st:Script (SimpleStep) failed: TypeError: Impossible de trouver la fonction foo.",
+      "details": "Unable to evaluate step expression code for 'expression' property or variable.\nStep: \"Script (priority:0)\"\nA Javascript runtime error has occured at line 1, column 0: TypeError: Impossible de trouver la fonction foo. (expression#1) \nnull",
+      "exception": "com.twinsoft.convertigo.engine.EngineException",
+      "stacktrace": "com.twinsoft.convertigo.engine.EngineException: An exception occured while executing step\n\tat com.twinsoft.convertigo.beans.core.Step.execute(Step.java:666)\nCaused by: com.twinsoft.convertigo.engine.EngineException: Unable to evaluate step expression code for 'expression' property or variable.\n\tat com.twinsoft.convertigo.beans.core.Step.evaluate(Step.java:877)",
+      "engineMessage": "An exception occured while executing step",
+      "failure": {
+        "step": "R1222.sq:inobject.st:Script (SimpleStep)",
+        "cause": "TypeError: Impossible de trouver la fonction foo.",
+        "line": 1
+      }
+    },
+    "unknownSequence": {
+      "code": "-1",
+      "message": "There is no sequence named nosuch in project R1222."
+    },
+    "newFunction": {
+      "code": "-1",
+      "message": "Step R1222.sq:newfn.st:Script (SimpleStep) failed: SyntaxError: erreur de syntaxe (expression#1(Function)#1).",
+      "details": "Unable to evaluate step expression code for 'expression' property or variable.\nStep: \"Script (priority:0)\"\nA Javascript runtime error has occured at line 1, column 27: SyntaxError: erreur de syntaxe (expression#1(Function)#1) \nfunction anonymous() {1 +* 2",
+      "exception": "com.twinsoft.convertigo.engine.EngineException",
+      "stacktrace": "com.twinsoft.convertigo.engine.EngineException: An exception occured while executing step\n\tat com.twinsoft.convertigo.beans.core.Step.execute(Step.java:666)\nCaused by: com.twinsoft.convertigo.engine.EngineException: Unable to evaluate step expression code for 'expression' property or variable.\n\tat com.twinsoft.convertigo.beans.core.Step.evaluate(Step.java:877)",
+      "engineMessage": "An exception occured while executing step",
+      "failure": {
+        "step": "R1222.sq:newfn.st:Script (SimpleStep)",
+        "cause": "SyntaxError: erreur de syntaxe (expression#1(Function)#1)",
+        "line": 1
+      }
+    }
+  },
+  "batchRunPayload": {
+    "result": {
+      "requestable": "R1222.thrower",
+      "status": "error",
+      "truncated": false,
+      "error": {
+        "code": "-1",
+        "message": "Step R1222.sq:thrower.st:Script (SimpleStep) failed: Client Dupont introuvable, secret Hunter2-Value.",
+        "details": "Unable to evaluate step expression code for 'expression' property or variable.\nStep: \"Script (priority:0)\"\nA Javascript error has occured: Error: Client Dupont introuvable, secret Hunter2-Value (expression#1)",
+        "context": "",
+        "exception": "com.twinsoft.convertigo.engine.EngineException",
+        "stacktrace": "com.twinsoft.convertigo.engine.EngineException: An exception occured while executing step\n\tat com.twinsoft.convertigo.beans.core.Step.execute(Step.java:666)\nCaused by: com.twinsoft.convertigo.engine.EngineException: Unable to evaluate step expression code for 'expression' property or variable.\n\tat com.twinsoft.convertigo.beans.core.Step.evaluate(Step.java:877)",
+        "attr": {
+          "project": "R1222",
+          "sequence": "thrower",
+          "type": "c8o"
+        },
+        "engineMessage": "An exception occured while executing step",
+        "failure": {
+          "step": "R1222.sq:thrower.st:Script (SimpleStep)",
+          "cause": "Client Dupont introuvable, secret Hunter2-Value"
+        },
+        "scriptNote": "Failure 2 of R1222.thrower with this same script error on this same code and these same values: it fails again unless the data, the symbols or the session it reads changed. Fix the step or the js/ file the error names first."
+      }
+    }
+  },
+  "batchOkPayload": {
+    "result": {
+      "requestable": "R1222.okseq",
+      "status": "ok",
+      "truncated": false,
+      "payload": {
+        "text": ""
+      }
+    }
+  },
+  "refusal": "Refused without running anything: the engine could not compile the script of R1222.compile 2 times in this conversation, on this same code (its steps, the sequences and transactions they call, the js/ files included) with nothing written since: \"Step R1222.sq:compile.st:Script (SimpleStep) failed: erreur de syntaxe (expression#1)\". Read the step or the js/ file it names (databaseobject-tree-get, project-js-get), fix the code, then run it again; if nothing explains it, tell the user what fails instead of trying again."
+}

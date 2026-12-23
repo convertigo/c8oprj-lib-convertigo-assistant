@@ -99,6 +99,17 @@ project text not sent.` A preview cut before the error's details, where the mess
 (`<text> (step <name>)`, `Step <qname> failed: <text>.`), is taken for project text. An error our own tool threw keeps
 its text. Over the 50 turns of the December test round, the distinct templates were 50 before and after this rule.
 
+The QName of a failed step says whose text follows it. `Step <project>.<...> failed: <text>`, wherever it sits in a
+message (lifted without its run, inside `crud-proof` or a batch), gives the project's own text when the project is not a
+library of the Tigo stack (`lib_ConvertigoAssistant`, `lib_ConvertigoAgentBridge`, `lib_ConvertigoMCP`, `lib_flow_*`):
+it becomes `A step of the project failed (SimpleStep): project text not sent.` An engine error of that step (Rhino's
+`TypeError`, a syntax error) keeps its text, masked as usual, unless the answer says the project threw it; a Java
+exception the script ran into keeps its class only (`Wrapped java.net.MalformedURLException (message not sent).`), its
+message may hold the data it read. `batch-call` lists the runs that answered an error with their causes (`Runs that
+answered an error: <call> (<requestable>): <cause>; ...`): only their number is sent (`Runs that answered an error: 2
+(project text not sent).`); the error of the operation that stopped the batch, before that list, stays. Replaying the 50
+turns changed no message (327 reports, 62 distinct templates counting every failed tool event).
+
 The excerpt of a missing capability is the agent's own text, so it is masked further. It is the one clause that told the
 capability (sentences and clauses split at a mark followed by a space, so that an email or a URL stays whole), masked
 as an error template is, then every capitalized word but the first of the clause and the product's own (Tigo,

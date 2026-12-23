@@ -858,6 +858,60 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     return "A step of the run threw a script error" + (step ? " (" + step[1] + ")" : "") + ": project text not sent.";
   }
 
+  // A step that failed says whose text it gives by its QName: "Step <project>.<...> failed: <text>". Only the libraries
+  // of the Tigo stack are ours; any other project's step gives the project's own text (a message it threw, its data),
+  // wherever it sits in an answer (crud-proof, a batch, an error lifted without its run). An engine error of that step
+  // (Rhino's TypeError, a syntax error) keeps its text, unless the answer says the project threw it.
+  var OWN_PROJECTS = /^(?:lib_ConvertigoAssistant|lib_ConvertigoAgentBridge|lib_ConvertigoMCP|lib_flow_engine|lib_flow_mcp)$/;
+  var PROJECT_STEP_FAILED = /\bStep ([A-Za-z0-9_-]+)\.([^\n]*?) failed: /g;
+  var ENGINE_SCRIPT_ERROR = /^(?:(?:TypeError|ReferenceError|SyntaxError|RangeError|InternalError|EvalError|URIError): |erreur de syntaxe\b|syntax error\b)/i;
+  // batch-call (MCP fe85904) lists the runs that answered an error, each with its cause: "Runs that answered an error:
+  // <call> (<requestable>): <cause>; ... (+N more in calls[].errors)." Those causes are the runs' own texts: only their
+  // number is sent. The error of the operation that stopped the batch, before that list, stays.
+  var BATCH_RUN_ERRORS = /( ?)Runs that answered an error: ([\s\S]*?)(?= Not applied: |$)/;
+  var SEGMENT_BOUNDARY = / Runs that answered an error: | Not applied: /;
+
+  function withoutBatchRunCauses(message) {
+    return message.replace(BATCH_RUN_ERRORS, function (all, space, list) {
+      var runs = (list.match(/(?:^|; )[^;\s()]+ \([^()\s]+\): /g) || []).length;
+      var more = /\(\+(\d+) more in calls\[\]\.errors\)/.exec(list);
+      runs = Math.max(1, runs) + (more ? Number(more[1]) : 0);
+      return space + "Runs that answered an error: " + runs + " (project text not sent).";
+    });
+  }
+
+  function withoutProjectStepTexts(message, whole) {
+    var thrown = THROWN_SCRIPT_ERROR.test(whole);
+    var out = "";
+    var from = 0;
+    var match;
+    PROJECT_STEP_FAILED.lastIndex = 0;
+    while ((match = PROJECT_STEP_FAILED.exec(message)) !== null) {
+      var start = match.index + match[0].length;
+      var rest = message.substring(start);
+      var boundary = SEGMENT_BOUNDARY.exec(rest);
+      var end = boundary ? start + boundary.index : message.length;
+      var text = message.substring(start, end);
+      if (OWN_PROJECTS.test(match[1]) || (!thrown && ENGINE_SCRIPT_ERROR.test(text))) {
+        continue;
+      }
+      // A Java exception the script ran into: its class says what failed, its message may hold the data it read
+      // ("Wrapped java.net.MalformedURLException: no protocol: <the URL>").
+      var wrapped = thrown ? null : /^Wrapped ((?:[a-z][a-z0-9_]*\.)+[A-Z][A-Za-z0-9_$]*)\b/.exec(text);
+      if (wrapped) {
+        out += message.substring(from, start) + "Wrapped " + wrapped[1] + " (message not sent).";
+        from = end;
+        PROJECT_STEP_FAILED.lastIndex = end;
+        continue;
+      }
+      var kind = /\(([A-Z][A-Za-z]*Step)\)\s*$/.exec(match[2]);
+      out += message.substring(from, match.index) + "A step of the project failed" + (kind ? " (" + kind[1] + ")" : "") + ": project text not sent.";
+      from = end;
+      PROJECT_STEP_FAILED.lastIndex = end;
+    }
+    return out + message.substring(from);
+  }
+
   F.errorMessage = function (preview, failed) {
     var text = withoutPlanSync(F.resultText(preview));
     if (failed === true && !text.length) {
@@ -873,6 +927,7 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     if (message.length && projectThrown(status.run, message)) {
       return projectThrownMessage(status.run);
     }
+    message = withoutProjectStepTexts(withoutBatchRunCauses(message), text);
     // An agent runtime that could not complete the call says so in one generic sentence: its code names the cause. A call
     // the tool answered with an error (mcp_tool_error) says it in its own text.
     var runtime = message.length ? F.runtimeFailure(text) : null;
