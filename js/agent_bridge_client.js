@@ -2983,13 +2983,14 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     if (access.tigo === true) {
       return null;
     }
-    // Wording read by the Tigo UI: agent_not_allowed hides the composer, agent_access_unavailable can be retried.
+    // Wording read by the Tigo UI: agent_not_allowed hides the composer, agent_access_unavailable can be retried. The
+    // reason is what the panel says in its own language (panelRefusalReason, Page.yaml tigoRefusalText).
     if (access.answered === false) {
-      return { ok: false, status: "failed", error: { code: "agent_access_unavailable",
+      return { ok: false, status: "failed", error: { code: "agent_access_unavailable", reason: "tigo_access_unavailable",
         message: "agent_access_unavailable: The Tigo right of this account could not be checked. Try again in a moment." } };
     }
     forgetUserGatewayKey({ userId: callerUserId("") });
-    return { ok: false, status: "failed", error: { code: "agent_not_allowed",
+    return { ok: false, status: "failed", error: { code: "agent_not_allowed", reason: "tigo_not_allowed",
       message: "agent_not_allowed: Tigo is not enabled for this account. An administrator of the No Code Studio can grant it." } };
   }
 
@@ -3347,7 +3348,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     var t = lang(state);
     switch (code) {
       case "agent_not_allowed":
-        return "agent_not_allowed: Tigo is not enabled for this account. An administrator of the No Code Studio can grant it.";
+        return t.userKeyNotAllowed;
       case "email_missing":
       case "email_invalid":
         return t.userKeyEmailMissing;
@@ -3370,8 +3371,43 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     }
   }
 
+  // What the panel may say of a refused turn, in its own language (fr, en, it, es: Page.yaml tigoRefusalText): a closed
+  // list of reasons, never shown as such. "" for anything else, where the panel keeps its generic sentence.
+  function panelRefusalReason(code) {
+    switch (trim(code)) {
+      case "":
+        return "";
+      case "agent_not_allowed":
+        return "tigo_not_allowed";
+      case "agent_access_unavailable":
+        return "tigo_access_unavailable";
+      case "email_missing":
+      case "email_invalid":
+        return "email_missing";
+      case "not_configured":
+      case "unknown_server":
+      case "bad_secret":
+        return "server_not_registered";
+      case "key_revoked":
+      case "member_blocked":
+      case "server_removed":
+        return "tigo_revoked";
+      case "member_limit_reached":
+        return "team_full";
+      case "agent_isolation_unavailable":
+        return "agent_not_isolated";
+      case "conversation_not_owned":
+        return "conversation_not_owned";
+      case "budget_exceeded":
+        return "budget_exceeded";
+      default:
+        // gateway_credential_missing and every other refusal of the user's key (userKeyRefusalMessage)
+        return "user_key_unavailable";
+    }
+  }
+
   function convertigoTurnRefusalResponse(state, code, message, details) {
-    var error = { code: code, message: message };
+    var error = { code: code, message: message, reason: panelRefusalReason(code) };
     for (var name in (details || {})) {
       if (Object.prototype.hasOwnProperty.call(details, name)) {
         error[name] = details[name];
@@ -3414,7 +3450,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     }
     if (balance !== null && balance.exhausted) {
       return convertigoTurnRefusalResponse(state, "budget_exceeded", budgetExhaustedMessage(state, balance.scope, balance.resetAt, balance),
-        { scope: balance.scope, resetAt: balance.resetAt || null, retryable: false });
+        { scope: balance.scope, resetAt: balance.resetAt || null, retryable: false,
+          credit: balance.perUser === true ? (balance.noCredit === true ? "none" : "used") : "" });
     }
     return null;
   }
@@ -3492,6 +3529,22 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     state.rateLimitBudgetRunid = trim(state.runid);
     state.rateLimitBudget = read.ok && read.balance.exhausted === true;
     return state.rateLimitBudget;
+  }
+
+  // The code of a start or prompt the Bridge refused for the user's key, the isolation of agents or the budget, "" for
+  // anything else.
+  function bridgeRefusalCode(text) {
+    text = String(text || "");
+    if (isBudgetError(text)) {
+      return "budget_exceeded";
+    }
+    if (/(^|[^a-z_])gateway_credential_missing([^a-z_]|$)/.test(text)) {
+      return "gateway_credential_missing";
+    }
+    if (/(^|[^a-z_])agent_isolation_unavailable([^a-z_]|$)/.test(text)) {
+      return "agent_isolation_unavailable";
+    }
+    return "";
   }
 
   // The answer of a start or prompt the Bridge refused for the user's key, the isolation of agents or the budget, "" for
@@ -7067,7 +7120,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       budgetRenews: "Il sera renouvel\u00e9 le {date}.",
       budgetNoCredit: "Votre compte n'a pas encore de cr\u00e9dit Tigo.",
       budgetCreditUsed: "Votre cr\u00e9dit Tigo est \u00e9puis\u00e9.",
-      userKeyUnavailable: "La cl\u00e9 Tigo de votre compte n'a pas pu \u00eatre obtenue. R\u00e9essayez dans un instant.",
+      userKeyUnavailable: "La cl\u00e9 Tigo de votre compte n'a pas pu \u00eatre obtenue. R\u00e9essayez dans un instant ; si cela se reproduit, pr\u00e9venez un administrateur du No Code Studio.",
+      userKeyNotAllowed: "Tigo n'est pas activ\u00e9 pour votre compte. Un administrateur du No Code Studio peut vous en donner l'acc\u00e8s.",
       userKeyEmailMissing: "Tigo a besoin d'une adresse e-mail valide sur votre compte. Demandez-la \u00e0 un administrateur du No Code Studio.",
       userKeyNotConfigured: "Tigo n'est pas encore configur\u00e9 sur ce serveur. Un administrateur du No Code Studio doit le d\u00e9clarer aupr\u00e8s de Convertigo.",
       userKeyRevoked: "Tigo n'est plus disponible pour votre compte. Un administrateur du No Code Studio peut le r\u00e9tablir.",
@@ -7131,7 +7185,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       budgetRenews: "It renews on {date}.",
       budgetNoCredit: "Your account has no Tigo credit yet.",
       budgetCreditUsed: "Your Tigo credit is used up.",
-      userKeyUnavailable: "The Tigo key of your account could not be obtained. Try again in a moment.",
+      userKeyUnavailable: "The Tigo key of your account could not be obtained. Try again in a moment; if it happens again, tell an administrator of the No Code Studio.",
+      userKeyNotAllowed: "Tigo is not enabled for your account. An administrator of the No Code Studio can give you access.",
       userKeyEmailMissing: "Tigo needs a valid email address on your account. Ask an administrator of the No Code Studio.",
       userKeyNotConfigured: "Tigo is not set up on this server yet. An administrator of the No Code Studio has to register it with Convertigo.",
       userKeyRevoked: "Tigo is no longer available for your account. An administrator of the No Code Studio can restore it.",
@@ -14665,6 +14720,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         };
       }
       state.status = "failed";
+      var refusalCode = "";
       if (isResidentProvider(provider) && isCodexAuthenticationError(String(e))) {
         state.error = lang(state).codexAuthExpired;
         state.setupRequired = true;
@@ -14679,6 +14735,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         };
       } else {
         state.error = bridgeRefusalAnswer(state, String(e)) || String(e);
+        refusalCode = bridgeRefusalCode(String(e));
       }
       state.answer = state.error;
       state.answerIsFinal = true;
@@ -14697,7 +14754,14 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         threadid: state.threadid,
         setupRequired: state.setupRequired === true,
         setup: state.setupReport,
-        error: {
+        // a refusal the panel can name (panelRefusalReason) comes with its code and reason: the panel says it in its own
+        // language instead of its generic sentence
+        error: refusalCode.length ? {
+          message: state.error,
+          code: refusalCode,
+          reason: panelRefusalReason(refusalCode),
+          scope: refusalCode === "budget_exceeded" ? ((/"scope"\s*:\s*"([a-z]+)"/.exec(String(e)) || [])[1] || "unknown") : undefined
+        } : {
           message: state.error
         },
         state: publicState(state)

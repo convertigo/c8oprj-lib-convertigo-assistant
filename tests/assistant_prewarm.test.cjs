@@ -253,7 +253,7 @@ function sendWith({ taken, prompt, state = null }) {
     recoverableBridgeError: () => false, isCodexAuthenticationError: () => false, responseForState: () => ({ AIData: {} }),
     submitTigoPrompt: () => { events.push('prompt'); return prompt(); },
     bridgeCall: (_state, sequence) => { events.push(sequence); return { ok: true, status: 'already_running', state: { sessionId: 's1' } }; },
-    bridgeCallerRefusal: () => null, noCodeAgentRefusal: () => null, withNoCodeServerSettings: options => options, noCodeAgentChanged: () => null, convertigoTurnRefusal: () => null, bridgeRefusalAnswer: () => '', editProfileApplies: () => false, normalizeEditProfile: () => '', withCallerUserId: options => options || {}, sendMark() {},
+    bridgeCallerRefusal: () => null, noCodeAgentRefusal: () => null, withNoCodeServerSettings: options => options, noCodeAgentChanged: () => null, convertigoTurnRefusal: () => null, bridgeRefusalAnswer: () => '', bridgeRefusalCode: () => '', editProfileApplies: () => false, normalizeEditProfile: () => '', withCallerUserId: options => options || {}, sendMark() {},
     takePrewarmedConversation: () => taken, runningTurnOf: () => null,
     prewarmNoCodeConversation: (options, provider) => { events.push('prewarm:' + provider + ':' + (options.threadid || '')); return null; }
   };

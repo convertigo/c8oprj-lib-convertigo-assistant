@@ -429,6 +429,45 @@ scriptContent:
                 });
                 return Promise.race([task, timeout]).finally(function() { clearTimeout(timer); });
             }
+            // A refusal the server names (panelRefusalReason in js/agent_bridge_client.js): its sentence in the language of
+            // the panel, with what the person can do next. "" for anything else, where the generic sentence stays. Never a
+            // code, a key or a server detail: only these reasons are read.
+            public tigoRefusalText(error) {
+                var reason = String((error && error.reason) || "");
+                if (!reason) { return ""; }
+                var language = this.agentUiLanguage ? this.agentUiLanguage() : "en";
+                var pick = (fr, en, it, es) => language === "fr" ? fr : (language === "it" ? it : (language === "es" ? es : en));
+                if (reason === "budget_exceeded") {
+                    var scope = String((error && error.scope) || "");
+                    var credit = String((error && error.credit) || "");
+                    var text = credit === "none"
+                        ? pick("Votre compte n’a pas encore de crédit Tigo.", "Your account has no Tigo credit yet.", "Il tuo account non ha ancora credito Tigo.", "Su cuenta aún no tiene crédito Tigo.")
+                        : credit === "used"
+                        ? pick("Votre crédit Tigo est épuisé.", "Your Tigo credit is used up.", "Il tuo credito Tigo è esaurito.", "Su crédito Tigo está agotado.")
+                        : scope === "team"
+                        ? pick("Le budget Tigo de votre équipe est épuisé.", "Your team’s Tigo budget is used up.", "Il budget Tigo del tuo team è esaurito.", "El presupuesto de Tigo de su equipo está agotado.")
+                        : scope === "key"
+                        ? pick("Le crédit Tigo de cette clé est épuisé.", "The Tigo credit of this key is used up.", "Il credito Tigo di questa chiave è esaurito.", "El crédito Tigo de esta clave está agotado.")
+                        : pick("Votre budget Tigo est épuisé.", "Your Tigo budget is used up.", "Il tuo budget Tigo è esaurito.", "Su presupuesto de Tigo está agotado.");
+                    var resetAt = credit === "none" || !(error && error.resetAt) ? null : new Date(String(error.resetAt));
+                    if (resetAt && !isNaN(resetAt.getTime())) {
+                        text += " " + pick("Il sera renouvelé le {date}.", "It renews on {date}.", "Verrà rinnovato il {date}.", "Se renovará el {date}.").replace("{date}", resetAt.toLocaleDateString(language));
+                    }
+                    return text;
+                }
+                var texts: any = {
+                    user_key_unavailable: pick("La clé Tigo de votre compte n’a pas pu être obtenue. Réessayez dans un instant ; si cela se reproduit, prévenez un administrateur du No Code Studio.", "The Tigo key of your account could not be obtained. Try again in a moment; if it happens again, tell an administrator of the No Code Studio.", "Non è stato possibile ottenere la chiave Tigo del tuo account. Riprova tra un momento; se succede di nuovo, avvisa un amministratore del No Code Studio.", "No se pudo obtener la clave Tigo de su cuenta. Vuelva a intentarlo en un momento; si vuelve a ocurrir, avise a un administrador del No Code Studio."),
+                    server_not_registered: pick("Tigo n’est pas encore configuré sur ce serveur. Un administrateur du No Code Studio doit le déclarer auprès de Convertigo.", "Tigo is not set up on this server yet. An administrator of the No Code Studio has to register it with Convertigo.", "Tigo non è ancora configurato su questo server. Un amministratore del No Code Studio deve registrarlo presso Convertigo.", "Tigo aún no está configurado en este servidor. Un administrador del No Code Studio debe registrarlo en Convertigo."),
+                    tigo_revoked: pick("Tigo n’est plus disponible pour votre compte. Un administrateur du No Code Studio peut le rétablir.", "Tigo is no longer available for your account. An administrator of the No Code Studio can restore it.", "Tigo non è più disponibile per il tuo account. Un amministratore del No Code Studio può ripristinarlo.", "Tigo ya no está disponible para su cuenta. Un administrador del No Code Studio puede restablecerlo."),
+                    team_full: pick("L’équipe Tigo de ce serveur est complète. Un administrateur du No Code Studio peut l’agrandir.", "The Tigo team of this server is full. An administrator of the No Code Studio can extend it.", "Il team Tigo di questo server è al completo. Un amministratore del No Code Studio può ampliarlo.", "El equipo Tigo de este servidor está completo. Un administrador del No Code Studio puede ampliarlo."),
+                    email_missing: pick("Tigo a besoin d’une adresse e-mail valide sur votre compte. Demandez-la à un administrateur du No Code Studio.", "Tigo needs a valid email address on your account. Ask an administrator of the No Code Studio.", "Tigo ha bisogno di un indirizzo e-mail valido nel tuo account. Chiedilo a un amministratore del No Code Studio.", "Tigo necesita una dirección de correo electrónico válida en su cuenta. Pídala a un administrador del No Code Studio."),
+                    tigo_not_allowed: pick("Tigo n’est pas activé pour votre compte. Un administrateur du No Code Studio peut vous en donner l’accès.", "Tigo is not enabled for your account. An administrator of the No Code Studio can give you access.", "Tigo non è attivato per il tuo account. Un amministratore del No Code Studio può darti l’accesso.", "Tigo no está activado para su cuenta. Un administrador del No Code Studio puede darle acceso."),
+                    tigo_access_unavailable: pick("Les droits Tigo de votre compte n’ont pas pu être vérifiés. Réessayez dans un instant.", "The Tigo access of your account could not be checked. Try again in a moment.", "Non è stato possibile verificare l’accesso Tigo del tuo account. Riprova tra un momento.", "No se pudo comprobar el acceso a Tigo de su cuenta. Vuelva a intentarlo en un momento."),
+                    agent_not_isolated: pick("Cet agent ne peut pas fonctionner sur ce serveur avec des clés Tigo par utilisateur : il n’y serait pas isolé des agents des autres utilisateurs. Un administrateur peut choisir l’agent Convertigo.", "This agent cannot run on this server with per-user Tigo keys: it would not be isolated from the other users’ agents. An administrator can choose the Convertigo agent.", "Questo agente non può funzionare su questo server con chiavi Tigo per utente: non sarebbe isolato dagli agenti degli altri utenti. Un amministratore può scegliere l’agente Convertigo.", "Este agente no puede funcionar en este servidor con claves Tigo por usuario: no estaría aislado de los agentes de los demás usuarios. Un administrador puede elegir el agente Convertigo."),
+                    conversation_not_owned: pick("Cette conversation appartient à un autre compte. Commencez une nouvelle conversation.", "This conversation belongs to another account. Start a new conversation.", "Questa conversazione appartiene a un altro account. Inizia una nuova conversazione.", "Esta conversación pertenece a otra cuenta. Inicie una nueva conversación.")
+                };
+                return Object.prototype.hasOwnProperty.call(texts, reason) ? texts[reason] : "";
+            }
             public installAgentSessionRecovery() {
                 var page: any = this;
                 if (page.agentSessionCallInstalled) { return; }
@@ -472,8 +511,11 @@ scriptContent:
                         var authentication = page.global && page.global.isStudioSessionAuthFailure
                             && page.global.isStudioSessionAuthFailure(error);
                         var sendTimeout = !!error && String(error.message || error) === ''agent_send_timeout'';
+                        var refusal = !sendTimeout && page.tigoRefusalText ? page.tigoRefusalText(error) : "";
                         page.local.AgentOperationError = sendTimeout
                             ? page.t(''Agent_Send_Timeout'', ''Le serveur n’a pas répondu à l’envoi en 5 minutes. Réessayez ; si cela se reproduit, rechargez le panneau, et redémarrez le Studio en dernier recours.'')
+                            : refusal
+                            ? refusal
                             : authentication
                             ? page.t(''Agent_Studio_Session_Failed'', ''La session Studio n’a pas pu être rétablie. Fermez puis rouvrez la vue Assistant et réessayez.'')
                             : ((page.isServerAgentSurface && page.isServerAgentSurface()) || (page.isEmbeddedNoCodeAgent && page.isEmbeddedNoCodeAgent()))

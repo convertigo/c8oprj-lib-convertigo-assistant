@@ -49,7 +49,7 @@ function fixture(provider, setupStatus, install = false, userId = 'forms-user', 
     noCodeAgentChanged: () => null,
     convertigoTurnRefusal: () => null,
     editProfileApplies: () => false, normalizeEditProfile: () => '',
-    bridgeRefusalAnswer: () => '',
+    bridgeRefusalAnswer: () => '', bridgeRefusalCode: () => '',
     withCallerUserId: options => options || {}, sendMark() {}, takePrewarmedConversation: () => ''
   };
   vm.runInNewContext(backendParts(['setupRequiredAnswer', 'publicSetupReport', 'agentSlashCommandName', 'runningTurnOf', 'turnRunningResponse', 'lockConversationSend', 'unlockConversationRead', 'latestSavedState'], ['CONVERSATION_SEND_BUSY']) + '\nvar sendMessage = ' + send + ';', sandbox);

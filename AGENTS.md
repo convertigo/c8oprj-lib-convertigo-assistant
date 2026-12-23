@@ -1084,6 +1084,15 @@ rediscovering the same context.
   `docs/nocode-user-keys.md` about co-hosted low-code projects.
   A refused key ends the turn with its reason (`userKeyRefusalMessage`), never with another key. A withdrawn right
   or a 401 forgets it.
+- What the panel says of a refused send (AB-870): the panel threw every refused send away for its generic « L'opération
+  a échoué… ». A refusal of the user's key, the Tigo right, the isolation of agents, the conversation's owner or the
+  budget now comes with `error.reason`, from a closed list (`panelRefusalReason`: `user_key_unavailable`,
+  `server_not_registered`, `tigo_revoked`, `team_full`, `email_missing`, `tigo_not_allowed`, `tigo_access_unavailable`,
+  `agent_not_isolated`, `conversation_not_owned`, `budget_exceeded` with `scope`, `credit` and `resetAt`). The turn gate
+  (`convertigoTurnRefusalResponse`), the access check (`noCodeAgentRefusal`) and a start or prompt the Bridge refused
+  (`bridgeRefusalCode`, the Bridge's own codes as b.56 answers them) set it. `Page.yaml` `tigoRefusalText` says it in
+  the panel's language (fr, en, it, es) with what to do next; anything else keeps the generic sentence. The panel never
+  shows a code, a key or a server detail. Cover with `node --test tests/assistant_refusal_message.test.cjs`.
 - A turn the gateway stopped (`budget_exceeded`, or a gateway rate limit while the quota reads zero) ends with
   `budgetErrorAnswer`: the quota is read again for the level and the reset date, or the generic sentence if that read
   fails. `AgentQuota` serves No Code through `noCodeTigoQuota`, in the shape of the Studio's TigoAccess quota. On a

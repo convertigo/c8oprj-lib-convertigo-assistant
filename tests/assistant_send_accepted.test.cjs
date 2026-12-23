@@ -44,7 +44,7 @@ function sendWith(answers) {
     appendProgress() {}, appendTranscript() {}, saveState: s => saved.push(JSON.parse(JSON.stringify(s))), setStateBuffer() {},
     now: () => 1000000, makeRunId: v => 'run-' + v,
     publicState: v => v, cancellationRequested: () => false, recoverableBridgeError: () => false,
-    isCodexAuthenticationError: () => false, bridgeRefusalAnswer: () => '',
+    isCodexAuthenticationError: () => false, bridgeRefusalAnswer: () => '', bridgeRefusalCode: () => '',
     submitTigoPrompt: () => { calls.push('prompt'); return answers.prompt(); },
     bridgeCall: (_state, sequence) => { calls.push(sequence); return answers[sequence] ? answers[sequence]() : { ok: true, status: 'started' }; },
     lockConversationSend: () => null, unlockConversationRead() {}, latestSavedState: s => s, CONVERSATION_SEND_BUSY: 'busy',

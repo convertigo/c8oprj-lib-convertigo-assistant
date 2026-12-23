@@ -25,7 +25,7 @@ function assignment(name) {
 const NAMES = ['isLocalStudio', 'c8oformsSequenceAvailable', 'userGatewayKeysOn', 'usesConvertigoGateway', 'newGatewayKeyHandle', 'sessionGatewayKeyHandle', 'callLocalSequenceQuietly',
   'userGatewayKeyHandle', 'forgetUserGatewayKey', 'userTigoQuota', 'usdValue', 'tigoBudgetScope', 'perUserTigoQuota', 'effectiveTigoBalance', 'perUserTigoQuotaView', 'twoDigits',
   'formatResetDate', 'budgetExhaustedMessage', 'userKeyRefusalMessage', 'convertigoTurnRefusalResponse', 'convertigoTurnRefusal',
-  'readConvertigoBalance', 'isBudgetError', 'budgetErrorAnswer', 'gatewayRateLimitIsBudget', 'bridgeRefusalAnswer', 'attachGatewayKeyHandle', 'attachConvertigoAgent', 'isClaudeGatewayModelName', 'noCodeGatewayModelAlias',
+  'readConvertigoBalance', 'isBudgetError', 'budgetErrorAnswer', 'gatewayRateLimitIsBudget', 'bridgeRefusalAnswer', 'bridgeRefusalCode', 'panelRefusalReason', 'attachGatewayKeyHandle', 'attachConvertigoAgent', 'isClaudeGatewayModelName', 'noCodeGatewayModelAlias',
   'lang', 'extractAgentErrorText', 'purgeUserGatewayKeys', 'keepUserGatewayKeyAlive', 'userGatewayKeyRejected', 'isTerminalStatus',
   'agentHttpErrorStatus', 'noCodeQuotaMode', 'noCodeQuotaVisibleToAll', 'serverManagedQuota', 'serverSharedTigoQuota'];
 const CONSTANTS = ['USER_KEY_SEQUENCE', 'USER_QUOTA_SEQUENCE', 'USER_KEY_SERVER_SYMBOL', 'GATEWAY_KEY_HANDLE_PREFIX', 'GATEWAY_KEY_TTL_MS', 'GATEWAY_KEY_PATTERN',
@@ -225,7 +225,7 @@ test('No Code: a refused key ends the turn with its reason, never another key', 
     assert.equal(store.size, 0);
     messages[code] = refused.error.message;
   }
-  assert.match(messages.agent_not_allowed, /^agent_not_allowed: /);
+  assert.match(messages.agent_not_allowed, /^Tigo is not enabled for your account\. An administrator/, 'a sentence, not the code (AB-870)');
   assert.match(messages.email_missing, /email address/);
   assert.match(messages.not_configured, /not set up on this server/);
   assert.equal(messages.key_revoked, messages.member_blocked);
@@ -418,7 +418,7 @@ test('a start or prompt the Bridge refused reads as a sentence', () => {
   sandbox.userGatewayKeyHandle({ userId: 'ann@example.com' }, true);
   store.delete('lib_ConvertigoAssistant.gatewayKey.index');
   assert.equal(sandbox.bridgeRefusalAnswer(state, 'Error: gateway_credential_missing: The Tigo key of this account is not available.'),
-    'The Tigo key of your account could not be obtained. Try again in a moment.');
+    'The Tigo key of your account could not be obtained. Try again in a moment; if it happens again, tell an administrator of the No Code Studio.');
   assert.equal(store.size, 0, 'the next turn asks C8Oforms again');
   assert.match(sandbox.bridgeRefusalAnswer(state, 'Error: agent_isolation_unavailable: ...'), /cannot run on this server with per-user Tigo keys/);
   assert.equal(sandbox.bridgeRefusalAnswer(state, 'Error: budget_exceeded: The Tigo budget is used up.'), 'Your Tigo budget is used up.');

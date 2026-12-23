@@ -174,7 +174,7 @@ function sendFixture(state, fs, bridge, options = {}) {
     bridgeCall: (_state, sequence, params) => { calls.push(sequence); return bridge[sequence] ? bridge[sequence](params) : { ok: true }; },
     lockConversationSend: () => (options.lock ? options.lock() : { held: true }), unlockConversationRead() {}, latestSavedState: s => s,
     withNoCodeServerSettings: o => o, declareNoCodeProjectMode: () => {}, confirmNoCodeProjectLines: () => {}, noCodeAgentChanged: () => null, convertigoTurnRefusal: () => null, editProfileApplies: () => false,
-    normalizeEditProfile: () => '', sendMark() {}, takePrewarmedConversation: () => '', bridgeRefusalAnswer: () => '',
+    normalizeEditProfile: () => '', sendMark() {}, takePrewarmedConversation: () => '', bridgeRefusalAnswer: () => '', bridgeRefusalCode: () => '',
     isCodexAuthenticationError: () => false, collectFeedbackRuntimeError() {}
   });
   vm.runInNewContext(backendParts(QUEUE_PARTS, QUEUE_CONSTANTS) + '\nvar sendMessage = ' + assigned.sendMessage + ';', sandbox);
