@@ -10189,7 +10189,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       state.toolLoop = {
         runid: String(state.runid || ""),
         stopped: reason === "tool_loop_stopped",
-        tool: toolLoopToolName(data.tool),
+        tool: toolLoopToolName(toolLoopCallTool(state, data.tool)),
         count: Math.max(0, Math.floor(Number(data.count) || 0)),
         error: trim(String(data.error == null ? "" : data.error).replace(/\s+/g, " "))
       };
@@ -10243,6 +10243,26 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   }
 
   // The tool as the user may know it: without the prefix of its MCP server (mcp__convertigo__, mcp_Convertigo.).
+  // The tool of the failed call the Bridge names. Some harnesses give a call no tool name, only a title ("Reading
+  // /a/b.txt"), and the Bridge names it by the title's first word: the latest failed call of the turn with that title,
+  // or that name, gives its tool when its view knows it (read_file).
+  function toolLoopCallTool(state, tool) {
+    var name = trim(tool);
+    var events = state && state.progressEvents && typeof state.progressEvents.length === "number" ? state.progressEvents : [];
+    for (var i = events.length - 1; name.length && i >= 0 && i >= events.length - 80; i--) {
+      var event = events[i] || {};
+      var known = event.view && typeof event.view === "object" ? trim(event.view.tool) : "";
+      if (event.type !== "tool" || trim(event.status) !== "failed" || !known.length) {
+        continue;
+      }
+      var title = trim(event.title);
+      if (title === name || title.split(/[\s:(]/)[0] === name || trim(event.toolName) === name || known === name) {
+        return known;
+      }
+    }
+    return name;
+  }
+
   function toolLoopToolName(tool) {
     var name = trim(tool).replace(/^(?:mcp__[A-Za-z0-9-]+__|mcp_[A-Za-z0-9-]+\.|Convertigo_|convertigo\.)/, "").replace(/[`\u0000-\u001f]+/g, "");
     return name.length > 80 ? name.substring(0, 79) + "\u2026" : name;
@@ -10673,6 +10693,29 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     web_search: "web_search", web_fetch: "web_fetch", todo: "todo", skill: "skill", subagent: "subagent", user_question: "question"
   };
 
+  // The message of a failed call's result: a text, else its message, else its error (a text, or an object with its own
+  // message: {"error": {"code", "message"}}), else its result, else the result itself as text. Never "[object Object]".
+  function toolViewErrorText(value, depth) {
+    if (value === null || typeof value === "undefined") {
+      return "";
+    }
+    // a Java string read from the engine is an object of its own kind ([object JavaObject])
+    var kind = Object.prototype.toString.call(value);
+    if (typeof value !== "object" || (kind !== "[object Object]" && kind !== "[object Array]")) {
+      return trim(String(value));
+    }
+    if (kind === "[object Object]" && (depth || 0) < 4) {
+      var keys = ["message", "error", "result", "detail"];
+      for (var i = 0; i < keys.length; i++) {
+        var text = value[keys[i]] != null ? toolViewErrorText(value[keys[i]], (depth || 0) + 1) : "";
+        if (text.length) {
+          return text;
+        }
+      }
+    }
+    return trim(toolViewString(value));
+  }
+
   function toolViewString(value) {
     if (value === null || typeof value === "undefined") {
       return "";
@@ -10946,7 +10989,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     var done = status === "completed" || status === "failed";
     if (output != null && output !== "") {
       if (status === "failed") {
-        view.error = trim(typeof output === "string" ? output : (output.message || output.error || toolViewString(output))).substring(0, 500);
+        view.error = toolViewErrorText(output).substring(0, 500);
       } else if (view.kind === "shell") {
         // Vibe's shell result: output (both streams in arrival order) when it is there, else stdout, and stderr apart.
         var combined = output.output != null && trim(toolViewString(output.output)).length > 0;

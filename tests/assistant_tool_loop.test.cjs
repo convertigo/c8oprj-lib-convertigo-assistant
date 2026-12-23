@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { backendParts } = require('./helpers/assistant-source.cjs');
 
-const LOOP_FUNCTIONS = ['rememberBridgeWarning', 'toolLoopTexts', 'toolLoopToolName', 'toolLoopFill', 'toolLoopStopped', 'toolLoopProgressText', 'endTurnOnToolLoop'];
+const LOOP_FUNCTIONS = ['rememberBridgeWarning', 'toolLoopTexts', 'toolLoopCallTool', 'toolLoopToolName', 'toolLoopFill', 'toolLoopStopped', 'toolLoopProgressText', 'endTurnOnToolLoop'];
 const LOOP_CONSTANTS = ['TOOL_LOOP_TEXTS', 'TOOL_LOOP_ERROR_MAX'];
 
 const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
@@ -109,4 +109,18 @@ test('the guard\'s texts exist in the four languages of the panel, English for a
   }
   assert.match(sandbox.toolLoopFill({ language: 'de', toolLoop: { tool: '', count: 5 } }, 'stopped'), /^Tigo stopped: the same action kept failing \(an action, 5 times/);
   assert.equal(sandbox.toolLoopToolName('mcp_Convertigo.databaseobject_tree_apply'), 'databaseobject_tree_apply');
+});
+
+test('a call the Bridge names by its title\'s first word is named by its tool when the call\'s view knows it', () => {
+  const sandbox = { trim: v => String(v == null ? '' : v).trim() };
+  vm.runInNewContext(backendParts(['toolLoopCallTool'], []), sandbox);
+  // the Convertigo agent's file reads have no tool name, only a title: the Bridge said "Reading" (bench of 23/12)
+  const failed = { type: 'tool', status: 'failed', title: 'Reading /nonexistent/bench/report.txt', toolName: 'Reading /nonexistent/bench/report.txt',
+    view: { kind: 'read', tool: 'read_file', path: '/nonexistent/bench/report.txt' } };
+  const state = { progressEvents: [{ type: 'tool', status: 'completed', title: 'Reading /a.txt', view: { tool: 'other_read' } }, failed] };
+  assert.equal(sandbox.toolLoopCallTool(state, 'Reading'), 'read_file');
+  // a name no failed call of the turn has, or a call whose view names no tool, stays as the Bridge gave it
+  assert.equal(sandbox.toolLoopCallTool(state, 'Writing'), 'Writing');
+  assert.equal(sandbox.toolLoopCallTool({ progressEvents: [{ ...failed, view: { kind: 'read' } }] }, 'Reading'), 'Reading');
+  assert.equal(sandbox.toolLoopCallTool({}, 'mcp__convertigo__databaseobject-tree-apply'), 'mcp__convertigo__databaseobject-tree-apply');
 });

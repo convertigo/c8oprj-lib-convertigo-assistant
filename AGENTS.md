@@ -283,7 +283,11 @@ rediscovering the same context.
   (`toolLoopProgressText`, `TOOL_LOOP_TEXTS` in fr, en, it, es) instead of the Bridge's English, and a stopped turn ends
   as a stopped turn (`endTurnOnToolLoop`: status `cancelled`, the page's amber line), whether the runtime ends it with
   `turn/end` or an error, with why, which action, the last error and what the user can do; never "the task is
-  complete". Cover with `node --test tests/assistant_tool_loop.test.cjs`.
+  complete". A call the Bridge names by its title's first word ("Reading", a harness that gives no tool name) is named
+  by the tool its view knows (`toolLoopCallTool`). Cover with `node --test tests/assistant_tool_loop.test.cjs`.
+- A failed call whose result carries its error as an object (`{"error": {"code", "message"}}`, the Convertigo agent's
+  harness) says its message (`toolViewErrorText`), never "[object Object]". Cover with
+  `node --test tests/assistant_conversation_format.test.cjs`.
 
 ## UI Expectations
 

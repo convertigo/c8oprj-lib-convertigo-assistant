@@ -117,7 +117,7 @@ test('answers highlight the usual languages and style their headings and tables'
 
 // ----- Lot 2: the client keeps a structured, bounded view of each tool call -----
 const { backendParts } = require('./helpers/assistant-source.cjs');
-const VIEW_PARTS = ['toolViewString', 'cleanToolOutput', 'boundedToolText', 'setToolViewText', 'compactToolArgs', 'setToolViewArgs',
+const VIEW_PARTS = ['toolViewErrorText', 'toolViewString', 'cleanToolOutput', 'boundedToolText', 'setToolViewText', 'compactToolArgs', 'setToolViewArgs',
   'pushToolViewDiff', 'toolViewMcpName', 'toolViewMcpOutput', 'vibeToolView', 'codexToolView', 'claudeToolView', 'codexItemFailed',
   'toolCallView', 'rememberAgentPlan', 'panelToolViews'];
 const VIEW_CONSTANTS = ['TOOL_VIEW_HEAD_LINES', 'TOOL_VIEW_TAIL_LINES', 'TOOL_VIEW_OUTPUT_MAX', 'TOOL_VIEW_TEXT_MAX', 'TOOL_VIEW_DIFF_MAX',
@@ -183,6 +183,22 @@ test('reads, edits, writes, searches and MCP calls of Vibe give their typed view
   assert.deepEqual(plain(mcp.args), { target: 'App.Application.NgxApp.pg:Home' });
   assert.equal(mcp.output, '{\n  "name": "Home"\n}');
   assert.equal(mcp.json, true);
+});
+
+test('a failed call whose result carries its error as an object says its message, never [object Object]', () => {
+  const c = client();
+  // the result of a file read that failed, as the Convertigo agent's harness sends it (bench of 23/12)
+  const update = { toolCallId: 'r1', title: 'Reading /nonexistent/bench/report.txt', _meta: { tool_name: 'read_file', effect_kind: 'read' },
+    rawInput: { filePath: '/nonexistent/bench/report.txt' },
+    rawOutput: { type: 'failure', content: [], error: { code: 'tool_failed', message: 'File not found at: /nonexistent/bench/report.txt', retryable: false } } };
+  assert.equal(c.toolCallView({}, { update }, null, 'failed').error, 'File not found at: /nonexistent/bench/report.txt');
+  // the same, one level deeper ({"result": {"type": "error", "error": {...}}}), and an error that is only a text
+  const nested = { ...update, rawOutput: { result: { type: 'error', error: { name: 'tool_failed', message: 'File not found' } } } };
+  assert.equal(c.toolCallView({}, { update: nested }, null, 'failed').error, 'File not found');
+  assert.equal(c.toolCallView({}, { update: { ...update, rawOutput: { error: 'Permission denied' } } }, null, 'failed').error, 'Permission denied');
+  assert.equal(c.toolCallView({}, { update: { ...update, rawOutput: 'Plain failure' } }, null, 'failed').error, 'Plain failure');
+  // an object without any message keeps its JSON, never "[object Object]"
+  assert.doesNotMatch(c.toolCallView({}, { update: { ...update, rawOutput: { code: 42 } } }, null, 'failed').error, /object Object/);
 });
 
 test('Codex items: a command that exits non-zero failed, a file change carries its unified diffs', () => {
