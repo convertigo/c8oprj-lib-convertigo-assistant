@@ -15,8 +15,12 @@ before it leaves the Studio.
 The user chooses with `/retours demander`, `/retours auto` or `/retours off` (`/feedback ask|auto|off` in English),
 or with the setting "Retours à Convertigo" of Tigo's settings (Agent and model).
 An administrator can impose a mode with the global symbol `assistant.feedback.policy`: `user` (default, the user
-chooses), `off`, `ask` or `auto`. In the Studio, feedback needs the Convertigo provider's Tigo key. On a server (No Code
-Studio), it needs the server's feedback key (see "On a server") and each signed-in user chooses for themselves.
+chooses), `off`, `ask` or `auto`. In the Studio, feedback needs the Tigo key TigoAccess issued (its `tigo-access.json`
+proves it): with a key set by hand, or none, feedback is neither offered nor kept, nothing is collected, and the setting
+and `/retours` say it is paused and why (`reason: "not_connected"`), with the reports kept from before. Such a Studio
+once answered `not_connected` to every send for three weeks while its full outbox dropped its oldest reports without a
+word (triage of 22/12). On a server (No Code Studio), it needs the server's feedback key (see "On a server") and each
+signed-in user chooses for themselves.
 
 ## Putting it forward
 
@@ -37,7 +41,8 @@ Studio), it needs the server's feedback key (see "On a server") and each signed-
   relecture" (asked again in thirty days).
 - **Report a problem.** The last finished turn carries a "Signaler un problème" link that puts `/signaler ` in the
   draft (`/report ` in the other languages). Hidden when an administrator imposes `off`.
-- **Setting.** "Retours à Convertigo", with the three modes and the number of reports waiting; read-only when the mode
+- **Setting.** "Retours à Convertigo", with the three modes and the number of reports waiting, the reason of the last
+  failed send (until a send works) and the reports a full outbox lost; read-only when the mode
   is imposed.
 
 ## What is collected
@@ -45,7 +50,7 @@ Studio), it needs the server's feedback key (see "On a server") and each signed-
 | Kind | Source | Content |
 | --- | --- | --- |
 | `agent_friction` | the agent, with the MCP tool `report-create` (listed only with consent) | area, subject, severity, summary, suggestion |
-| `agent_friction` (`missing-capability:*`) | Tigo, after a completed No Code turn whose answer or comments tell the user a capability is missing, when the agent filed no friction itself | the capability (subject), the product's fixed sentences for it, and as template a short masked excerpt of the agent's clause that told it |
+| `agent_friction` (`missing-capability:*`) | Tigo, after a completed No Code or Studio turn whose answer or comments tell the user a capability is missing, when the agent filed no friction itself | the capability (subject), the product's fixed sentences for it, and as template a short masked excerpt of the agent's clause that told it |
 | `tool_error` | a Convertigo MCP tool that fails or answers an error: the MCP result says `isError`, or the first level of the answer, or of the `result` envelope a requestable run answers in, has `status` `error` or `failed`, `code` `-1`, `isError` or a non-empty `error`; a status deeper in the answer (a step of a batch, a returned tree, the customer's data) is not the tool's, and a `partial` batch is no error | tool, error template; for a call the agent runtime could not complete, its code, whether it retries it, the duration of the call and what the code means |
 | `tool_error` (`<server>:<tool>`) | a failed call to another MCP server of the agent (`playwright:browser_click`, `convertigo-flow:<tool>`...); a server Tigo does not know (an MCP connection the user added) is `custom-mcp`, its name and tool left out | the masked line of the error that tells it (`Error: async initializeServer: connect ECONNREFUSED 127.0.0.1:<port>`), the runtime code in brackets for a call the runtime could not complete, and the same summary as above |
 | `runtime_error` | a turn that fails (agent process, gateway, protocol) | provider, error template |
@@ -108,11 +113,12 @@ Tigo in the No Code Studio of a server (C8Oforms) offers the same feedback to ea
   feedback on or off, the next turn restarts it on the same session (Bridge `mcpCatalogKey`, Vibe). While the tool is
   listed, the turn's prompt reminds the agent to file a capability it lacked or a workaround, not only a failing tool.
 - **Missing capabilities.** An agent that tells the user it cannot do something (see the saved form in a browser, read
-  the rows of a Baserow table) and works around it rarely files the friction. After a completed No Code turn in which the
-  agent filed none, Tigo looks for such a statement in its answer and comments (French or English: a lack, its object,
+  the rows of a Baserow table) and works around it rarely files the friction. After a completed turn in which the
+  agent filed none, in No Code and in a Studio (where no agent ever filed a friction of its own, triage of 22/12), Tigo looks for such a statement in its answer and comments (French or English: a lack, its object,
   and the agent or its tools as subject; limits by design such as server logs or the user's rights are left out) and
   files an `agent_friction` per capability, two at most: `missing-capability:form-preview`,
-  `missing-capability:table-rows`, or alone `missing-capability:<no-code tool>` / `missing-capability:other`. The report
+  `missing-capability:table-rows`, or alone `missing-capability:<no-code tool>` / `missing-capability:other`; in a Studio
+  `missing-capability:lowcode-preview` (a browser it lacked) or `missing-capability:lowcode-other`. The report
   holds the product's fixed summary and suggestion for that subject and, as `template`, the masked excerpt of the
   clause that told it (see Masking): "other" alone said nothing of what was missing (feedback group `fee7dbe3`, 28/10).
   Its fingerprint stays the subject and the fixed summary, so the excerpt never splits a group; a report counted again
@@ -124,9 +130,11 @@ Tigo in the No Code Studio of a server (C8Oforms) offers the same feedback to ea
 `<engine workspace>/agents/feedback/`:
 
 - `settings.json`: `{ "mode": "off|ask|auto", "updatedAt": ms, "decidedAt": ms, "snoozedUntil": ms, "nudgeUntil": ms,
-  "autoOfferUntil": ms }` (`decidedAt` when the user chose a mode; the three others after "Pas maintenant" on the
-  invitation or the nudge, or "Garder la relecture")
-- `outbox/<reportId>.json`: reports waiting to be sent (100 at most, the oldest dropped first)
+  "autoOfferUntil": ms, "delivery": { "failure": { "code", "at" }, "dropped": n, "refused": n, "refusedReason" } }`
+  (`decidedAt` when the user chose a mode; the three others after "Pas maintenant" on the invitation or the nudge, or
+  "Garder la relecture"; `delivery`: the last failed send and the reports the full outbox dropped, cleared by a send
+  that works, and the reports TigoAccess refused in the last send; choosing a mode keeps it)
+- `outbox/<reportId>.json`: reports waiting to be sent (100 at most, the oldest dropped first and counted in `delivery`)
 - `sent.json`: the 50 last reports sent (id, kind, subject, date), for `/retours`
 
 ## Report format (`tigo-feedback/1`)
@@ -165,8 +173,10 @@ that the fingerprint of a Convertigo tool's error does not depend on the runtime
 form fields `apiKey` (the local Tigo key, or the server's feedback key, never shown) and `reports` (a JSON array, 50 reports and 256 KB at most).
 TigoAccess checks the key as `getQuota` does, validates every report and stores the batch under the account's
 pseudonymous id (a hash, never the email). It answers `{ "status": "ok", "accepted": [ids], "rejected": [{ id, reason }] }`;
-accepted reports leave the outbox. A refusal, a rate limit (`rate_limited`, 60 batches per hour for a Studio key, 600
-for a server key) or an unreachable service keeps them for the next attempt; a report
+accepted reports leave the outbox, and so do the rejected ones: TigoAccess checked them and would refuse them again
+(`invalid_id`, `empty_finding`, `too_long`...), and a refused report at the head of the outbox blocked the next ones.
+A refusal of the whole batch, a rate limit (`rate_limited`, 60 batches per hour for a Studio key, 600 for a server key)
+or an unreachable service keeps them for the next attempt, and the status keeps the code as `lastFailure`; a report
 sent again after a lost answer is counted once by TigoAccess (same account, same report id). A loopback host
 (`localhost`, `127.0.0.1`, `*.localhost`) is reached in plain HTTP, to test against a local TigoAccess.
 

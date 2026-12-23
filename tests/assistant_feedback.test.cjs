@@ -203,8 +203,12 @@ test('the raw frictions the MCP leaves get the same masking and counting, then l
 });
 
 test('sending: the Tigo key is needed, accepted reports leave, a refusal or an outage keeps them', () => {
-  let { F, store } = feedback({ settings: { mode: 'ask' }, key: '' });
+  let { F, store } = feedback({ settings: { mode: 'ask' } });
   F.collectRuntimeError({ provider: 'convertigo', message: 'gateway 401' });
+  // The key goes, or was set by hand: no TigoAccess key, nothing more is collected and what waits is kept.
+  store.key = '';
+  assert.equal(F.mode(), 'off');
+  assert.equal(F.collectRuntimeError({ provider: 'convertigo', message: 'gateway 403' }), null);
   assert.equal(F.send().code, 'not_connected');
   assert.equal(store.pending.size, 1);
 
@@ -252,7 +256,7 @@ test('automatic mode sends after a turn; the outbox and a batch stay bounded', (
   assert.equal(store.pending.size, 50);
 });
 
-const METHODS = ['agentFeedbackText', 'feedbackCommand', 'fillFeedbackCard', 'agentUiLanguage', 'feedbackErrorText', 'feedbackTurnFailures', 'feedbackCard',
+const METHODS = ['agentFeedbackText', 'feedbackCommand', 'fillFeedbackCard', 'agentUiLanguage', 'feedbackErrorText', 'feedbackFailureText', 'feedbackTurnFailures', 'feedbackCard',
   'dropOpenFeedbackCards', 'offerFeedback', 'offerFeedbackOnOpen', 'onFeedbackCta', 'offerAutoAfterSend', 'canReportTurn', 'prefillFeedbackReport', 'feedbackSettingNote', 'feedbackSettingChoices',
   'getFeedbackInviteBanner', 'dismissFeedbackInviteBanner'];
 const pageAst = ts.createSourceFile('page.ts', pageClass(), ts.ScriptTarget.Latest, true);
@@ -318,7 +322,21 @@ test('the card shows the mode, one row per waiting report and what to do next; i
   assert.equal(sent.actions.length, 0);
   const offline = { rows: [] };
   p.fillFeedbackCard(offline, { status: 'ok', available: true, mode: 'ask', pending: [{ kind: 'runtime_error', count: 1, finding: { subject: 'vibe', template: 'x' } }], result: { status: 'error', code: 'not_connected' } }, 'send');
-  assert.match(offline.message, /^Activez Tigo/);
+  assert.match(offline.message, /^Les retours partent avec la clé Tigo que Convertigo délivre/);
+  // A Studio without a Tigo key from TigoAccess: feedback paused, with what waits and why.
+  const paused = { rows: [] };
+  p.fillFeedbackCard(paused, { status: 'ok', available: false, reason: 'not_connected', mode: 'off', pending: [], pendingCount: 4 }, 'status');
+  assert.equal(paused.state, 'ready');
+  assert.deepEqual(Array.from(paused.rows, r => r.value), ['Désactivé', '4']);
+  assert.match(paused.message, /clé posée à la main, ou sans clé, ils restent en pause/);
+  // The last failed send, the reports lost and refused.
+  const failing = { rows: [] };
+  p.fillFeedbackCard(failing, { status: 'ok', available: true, mode: 'auto', pending: [{ kind: 'runtime_error', count: 1, finding: { subject: 'vibe', template: 'x' } }],
+    lastFailure: { code: 'authentication_failed', at: '2026-12-22T17:22:00.000Z' }, dropped: 3, refused: 1, refusedReason: 'too_long' }, 'status');
+  const last = failing.rows.find(r => r.label === 'Dernier échec');
+  assert.match(last.value, /^Convertigo ne reconnaît plus la clé Tigo de ce Studio : réactivez Tigo pour reprendre l’envoi\. \(.+\)$/);
+  assert.match(failing.message, /3 rapport\(s\) plus ancien\(s\) perdu\(s\) : la file d’attente était pleine\./);
+  assert.match(failing.message, /1 rapport\(s\) refusé\(s\) par Convertigo \(too_long\), retiré\(s\) de la file\./);
 });
 
 test('after a turn the invitation waits on the home screen, outside the thread, and reminds of waiting reports when they grow', () => {
@@ -387,7 +405,7 @@ test('the card buttons choose a mode, snooze, send or open the review card', asy
   send.onFeedbackCta(send.local.Messages[0], { id: 'send' });
   await settle();
   assert.equal(send.local.Messages[0].state, 'error');
-  assert.match(send.local.Messages[0].message, /^Activez Tigo/);
+  assert.match(send.local.Messages[0].message, /^Les retours partent avec la clé Tigo/);
   assert.equal(send.local.Messages[0].actions.length, 2);
 
   const review = page('fr');
@@ -428,10 +446,18 @@ test('the setting lists the three modes and says what waits or who decided', () 
   assert.equal(p.feedbackSettingNote(), '2 rapport(s) en attente : /retours pour les relire.');
   p.local.FeedbackStatus = { mode: 'auto', locked: true, pending: [] };
   assert.equal(p.feedbackSettingNote(), 'Mode imposé par l\'administrateur.');
+  // A Studio without a Tigo key from TigoAccess: paused, what waits and why; the modes cannot be chosen.
+  p.local.FeedbackStatus = { available: false, reason: 'not_connected', mode: 'off', pending: [], pendingCount: 3 };
+  assert.match(p.feedbackSettingNote(), /^En pause : Les retours partent avec la clé Tigo .* 3 rapport\(s\) en attente\.$/);
+  // The reason of the last failed send and the reports lost stay visible until a send works.
+  p.local.FeedbackStatus = { available: true, mode: 'auto', pending: [{}], pendingCount: 1, lastFailure: { code: 'service_unavailable', at: '' }, dropped: 2 };
+  assert.equal(p.feedbackSettingNote(), '1 rapport(s) en attente : /retours pour les relire. Dernier envoi échoué : Service de retours injoignable : les rapports restent en attente. '
+    + '2 rapport(s) plus ancien(s) perdu(s) : la file d’attente était pleine.');
   for (const language of ['fr', 'en', 'it', 'es']) {
     const texts = page(language);
     for (const key of ['inviteTitle', 'inviteText', 'inviteFailures', 'inviteAsk', 'inviteAuto', 'inviteLater', 'inviteDoneAsk', 'inviteDoneAuto', 'inviteDoneLater',
-      'pendingText', 'review', 'sendNow', 'reportLink', 'reportLinkTitle', 'settingLabel', 'settingText', 'settingPending']) {
+      'pendingText', 'review', 'sendNow', 'reportLink', 'reportLinkTitle', 'settingLabel', 'settingText', 'settingPending', 'lastFailure', 'failureAt',
+      'authenticationFailed', 'invalidReports', 'droppedNote', 'refusedNote', 'settingPaused', 'settingWaiting', 'settingFailure']) {
       assert.notEqual(texts.agentFeedbackText(key), key, language + ' ' + key);
     }
   }
@@ -1026,13 +1052,13 @@ test('a missing capability keeps its fingerprint, and its excerpt tells what the
   assert.equal(other.finding.subject, 'missing-capability:other');
   assert.equal(other.finding.template, 'Les outils no-code ne permettent pas de dupliquer un formulaire d’un espace de travail à un autre');
   assert.equal(other.fingerprint, 'fee7dbe3ec38907b9952ae1fc65639795dfb3f9580dd637746bba3293a7fcb67');
-  F.collectMissingCapabilities({ answer: 'Pas d\'outil navigateur dans cette session.', events: [] });
-  F.collectMissingCapabilities({ answer: 'Les outils ne permettent pas de lire les lignes des tables.', events: [] });
+  F.collectMissingCapabilities({ answer: 'Pas d\'outil navigateur dans cette session.', events: [], surface: 'nocode' });
+  F.collectMissingCapabilities({ answer: 'Les outils ne permettent pas de lire les lignes des tables.', events: [], surface: 'nocode' });
   const byFingerprint = Object.fromEntries(F.pending().map(report => [report.finding.subject, report.fingerprint]));
   assert.equal(byFingerprint['missing-capability:form-preview'], '6f802b2dcd48c45b0bc880fe846b75c6ec33ef167a79d81bdd019bd78ba31cc5');
   assert.equal(byFingerprint['missing-capability:table-rows'], '3d7624b54db34f5a327122c2101d1b4d103b261be11a319db2fdf32d6f5e1bef');
   // Another clause of another turn counts on the same report, which keeps the first excerpt.
-  F.collectMissingCapabilities({ answer: 'Les outils no-code ne permettent pas de renommer une base.', events: [] });
+  F.collectMissingCapabilities({ answer: 'Les outils no-code ne permettent pas de renommer une base.', events: [], surface: 'nocode' });
   const counted = F.pending().find(report => report.finding.subject === 'missing-capability:other');
   assert.equal(counted.count, 2);
   assert.match(counted.finding.template, /dupliquer un formulaire/);
@@ -1083,7 +1109,7 @@ test('an accord already given gets the excerpt, with no invitation, notice or ne
   const { F, store } = feedback({ settings: { mode: 'auto', updatedAt: 1, decidedAt: 1 } });
   const status = F.status();
   assert.deepEqual([status.invite, status.nudge, status.notice, status.offerAuto], [false, false, false, false]);
-  const [report] = F.collectMissingCapabilities({ answer, events: [] });
+  const [report] = F.collectMissingCapabilities({ answer, events: [], surface: 'nocode' });
   assert.equal(report.finding.template, 'Les outils no-code ne permettent pas de dupliquer un formulaire');
   assert.equal(report.fingerprint, 'fee7dbe3ec38907b9952ae1fc65639795dfb3f9580dd637746bba3293a7fcb67');
   assert.equal(F.pending()[0].finding.template, 'Les outils no-code ne permettent pas de dupliquer un formulaire');
@@ -1144,7 +1170,7 @@ test('an agent friction under a missing capability\'s subject says the product\'
   assert.equal(F.missingCapabilityFinding('missing-capability:nocode-form-get').summary, F.missingCapabilityFinding('missing-capability:other').summary);
 });
 
-test('a finished No Code turn files its missing capabilities, whichever way it ended; the prompt reminds the agent with consent', () => {
+test('a finished No Code or Studio turn files its missing capabilities, whichever way it ended; the prompt reminds the agent with consent', () => {
   const calls = [];
   const feedbackObject = {
     ingest: options => calls.push(['ingest', options.surface]),
@@ -1158,7 +1184,8 @@ test('a finished No Code turn files its missing capabilities, whichever way it e
   sandbox.ingestFeedback({ status: 'failed', profile: 'nocode', answer: 'error', progressEvents: [] });
   sandbox.ingestFeedback({ status: 'cancelled', profile: 'nocode', answer: 'stopped', progressEvents: [] });
   sandbox.ingestFeedback({ status: 'completed', profile: '', answer: 'done', progressEvents: [] });
-  assert.deepEqual(calls, [['ingest', 'nocode'], ['ingest', 'nocode'], ['ingest', '']], 'a failed, stopped or Studio turn: frictions only');
+  assert.deepEqual(calls, [['ingest', 'nocode'], ['ingest', 'nocode'], ['ingest', ''], ['missing', 'done', 0, '', 'glm-5-3']],
+    'a failed or stopped turn: frictions only; a completed Studio turn files its missing capabilities too');
   const source = fs.readFileSync(path.join(__dirname, '..', 'js', 'agent_bridge_client.js'), 'utf8');
   assert.equal((source.match(/ingestFeedback\(state\);/g) || []).length, 1);
   assert.match(source, /state\.idleReads = 0;[\s\S]*?\/\/ Whichever way the turn ended[^\n]*\n\s+if \(!wasTerminal && isTerminalStatus\(state\.status\)\) \{\n\s+ingestFeedback\(state\);\n\s+\}\n\s+if \(state\.status !== "completed"/);
@@ -1419,4 +1446,107 @@ test('a requestable run, a named error and a stopped batch are errors, whole or 
     assert.equal(F.errorMessage(wrap(answer), false), '', 'in an MCP result');
     assert.equal(F.errorMessage(bare.slice(0, bare.length - 8), false), '', 'cut');
   }
+});
+
+test('a Studio without a Tigo key from TigoAccess neither offers nor keeps feedback, and says why', () => {
+  // A key set by hand: TigoAccess would refuse it, the outbox would fill and drop its oldest reports without a word.
+  const { F, store } = feedback({ settings: { mode: 'auto', decidedAt: 1 }, key: '' });
+  assert.equal(F.available(), false);
+  assert.equal(F.mode(), 'off', 'the automatic mode is not kept');
+  assert.equal(F.invite(), false, 'nor offered');
+  assert.equal(F.setMode('auto').code, 'not_connected');
+  assert.equal(F.userReport({ comment: 'x' }).code, 'not_connected');
+  assert.equal(F.collectToolError({ tool: 'mcp__convertigo__project-lint', message: 'boom' }), null);
+  assert.equal(F.flush().skipped, true);
+  assert.equal(store.posts.length, 0);
+  const status = F.status();
+  assert.equal(status.available, false);
+  assert.equal(status.reason, 'not_connected');
+  assert.equal(status.pendingCount, 0);
+  // With the key back, the choice of the user is there again.
+  store.key = 'sk-test';
+  assert.equal(F.mode(), 'auto');
+  assert.equal(F.status().reason, '');
+  // On a server without its feedback key: unavailable, as before.
+  const server = feedback({ studio: false });
+  assert.equal(server.F.setMode('ask').code, 'unavailable');
+});
+
+test('the status keeps the reports waiting and the reason of the last failure until a send works', () => {
+  let answer = () => ({ response: { status: 'error', code: 'authentication_failed' } });
+  const { F, store } = feedback({ settings: { mode: 'ask' }, answer: fields => answer(fields) });
+  F.collectRuntimeError({ provider: 'convertigo', message: 'gateway 401' });
+  assert.equal(F.send().code, 'authentication_failed');
+  let status = F.status();
+  assert.equal(status.pendingCount, 1);
+  assert.equal(status.lastFailure.code, 'authentication_failed');
+  assert.equal(status.lastFailure.at, '2026-10-22T10:00:00.000Z');
+  // A mode chosen afterwards keeps what the outbox went through.
+  F.setMode('auto');
+  assert.equal(F.status().lastFailure.code, 'authentication_failed');
+  answer = () => { throw new Error('down'); };
+  F.send();
+  assert.equal(F.status().lastFailure.code, 'service_unavailable');
+  answer = () => ({ response: { status: 'error', code: '<script>' } });
+  F.send();
+  assert.equal(F.status().lastFailure.code, 'service_unavailable', 'only a code passes');
+  answer = fields => ({ response: { status: 'ok', accepted: JSON.parse(fields.reports).map(r => r.reportId), rejected: [] } });
+  assert.equal(F.send().accepted, 1);
+  status = F.status();
+  assert.equal(status.lastFailure, null, 'a send that works clears it');
+  assert.equal(status.pendingCount, 0);
+  assert.equal(store.settings.mode, 'auto');
+});
+
+test('a report TigoAccess refused for good leaves the outbox; the others keep their place', () => {
+  const { F, store } = feedback({ settings: { mode: 'ask' }, answer: fields => {
+    const ids = JSON.parse(fields.reports).map(r => r.reportId);
+    return { response: { status: 'ok', accepted: ids.slice(1), rejected: [{ id: ids[0], reason: 'too_long' }] } };
+  } });
+  F.collectRuntimeError({ provider: 'convertigo', message: 'gateway 401' });
+  F.collectRuntimeError({ provider: 'vibe', message: 'process exited 137' });
+  const result = F.send();
+  assert.equal(result.accepted, 1);
+  assert.equal(result.refused, 1);
+  assert.equal(store.pending.size, 0, 'the refused report no longer blocks the head of the outbox');
+  const status = F.status();
+  assert.equal(status.refused, 1);
+  assert.equal(status.refusedReason, 'too_long');
+  assert.equal(store.sent.length, 1, 'only the accepted one counts as sent');
+});
+
+test('the oldest reports a full outbox drops are counted for the page until a send works', () => {
+  const { F, store } = feedback({ settings: { mode: 'ask' }, key: 'sk-test', answer: () => ({ response: { status: 'error', code: 'rate_limited' } }) });
+  for (let i = 0; i < 103; i++) {
+    store.clock += 1000;
+    F.collectRuntimeError({ provider: 'convertigo', message: 'error ' + 'abcdefghijklmnopqrstuvwxyz'.charAt(i % 26) + ' ' + Math.floor(i / 26) + 'x' });
+  }
+  let status = F.status();
+  assert.equal(status.pendingCount, 100);
+  assert.equal(status.dropped, 3);
+  store.answer = fields => ({ response: { status: 'ok', accepted: JSON.parse(fields.reports).map(r => r.reportId), rejected: [] } });
+  assert.equal(F.send().dropped, 3, 'the send that works says it once');
+  status = F.status();
+  assert.equal(status.dropped, 0);
+  assert.equal(status.pendingCount, 50);
+});
+
+test('in a Studio the capabilities the agent told it lacked are filed too, under low-code subjects (no Studio friction ever reached TigoAccess)', () => {
+  const { F } = feedback({ settings: { mode: 'ask' } });
+  const answer = "Je n'ai pas d'outil navigateur dans cette session pour vérifier la page Home de PcaUpdateTracker. "
+    + 'Les outils ne permettent pas de lire les lignes des tables.';
+  const reports = F.collectMissingCapabilities({ answer, events: [], provider: 'claude', model: 'opus' });
+  assert.deepEqual(Array.from(reports, r => r.finding.subject), ['missing-capability:lowcode-preview', 'missing-capability:lowcode-other']);
+  const [preview, other] = reports;
+  assert.equal(preview.kind, 'agent_friction');
+  assert.equal(preview.stack.surface, 'studio');
+  assert.match(preview.finding.summary, /^Detected by Tigo in the Studio agent's answer: it needed to see the application in a browser/);
+  assert.match(other.finding.summary, /^Detected by Tigo in the Studio agent's answer: it said that a Convertigo tool/);
+  assert.ok(!JSON.stringify(F.pending()).includes('PcaUpdateTracker'), 'the project names are masked in the excerpt');
+  // The agent filed its friction itself: nothing more.
+  const filed = [{ type: 'tool', toolName: 'mcp__convertigo__report-create', status: 'completed', detail: '{"status":"ok"}' }];
+  assert.deepEqual(Array.from(F.collectMissingCapabilities({ answer, events: filed })), []);
+  // No Code keeps its own subjects.
+  assert.deepEqual(Array.from(F.missingCapabilities([answer])), ['missing-capability:form-preview', 'missing-capability:table-rows']);
+  assert.deepEqual(Array.from(F.missingCapabilities([answer], true)), ['missing-capability:lowcode-preview', 'missing-capability:lowcode-other']);
 });

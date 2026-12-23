@@ -190,6 +190,20 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
       summary: "Detected by Tigo in the No Code agent's answer: it said that a no-code tool does not allow something it needed, "
         + "or that a tool it needed is not available in the session, and did not file the friction itself.",
       suggestion: ""
+    },
+    // In a Studio (low-code), where no agent filed a friction of its own from October to December: the same clauses, with
+    // the subjects and sentences of a low-code agent.
+    "lowcode-preview": {
+      summary: "Detected by Tigo in the Studio agent's answer: it needed to see the application in a browser (its rendering or a "
+        + "behaviour) and could not in the turn, so it told the user and worked around it (reasoning alone, or the user asked "
+        + "to check).",
+      suggestion: "Make the viewer and the browser checks of the Studio reachable to the agent, and say in their refusals what to "
+        + "do instead."
+    },
+    "lowcode-other": {
+      summary: "Detected by Tigo in the Studio agent's answer: it said that a Convertigo tool does not allow something it needed, "
+        + "or that a tool it needed is not available in the session, and did not file the friction itself.",
+      suggestion: ""
     }
   };
   // A clause says a capability is missing when it holds a lack, its object, and the agent or its tools as subject:
@@ -824,8 +838,19 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
 
   // The capabilities a No Code agent says it lacks in texts of a turn (its answer, its comments), each with the clause
   // that says it first ({subject, clause}): the subjects of the frictions Tigo files for it, the known capabilities
-  // first. Another lack of a tool is filed alone, under the no-code tool its clause names or "other".
-  F.missingCapabilityClauses = function (texts) {
+  // first. Another lack of a tool is filed alone, under the no-code tool its clause names or "other". With lowCode, the
+  // agent of a Studio: a browser it lacked is "lowcode-preview", any other lack "lowcode-other".
+  F.missingCapabilityClauses = function (texts, lowCode) {
+    if (lowCode === true) {
+      var low = [];
+      F.missingCapabilityClauses(texts).forEach(function (item) {
+        var subject = MISSING_CAPABILITY + (item.subject === MISSING_CAPABILITY + "form-preview" ? "lowcode-preview" : "lowcode-other");
+        if (!low.some(function (seen) { return seen.subject === subject; })) {
+          low.push({ subject: subject, clause: item.clause });
+        }
+      });
+      return low;
+    }
     var found = [];
     var other = null;
     var has = function (subject) {
@@ -867,8 +892,8 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     return found.length ? found : (other !== null ? [other] : []);
   };
 
-  F.missingCapabilities = function (texts) {
-    return F.missingCapabilityClauses(texts).map(function (item) {
+  F.missingCapabilities = function (texts, lowCode) {
+    return F.missingCapabilityClauses(texts, lowCode).map(function (item) {
       return item.subject;
     });
   };
@@ -920,13 +945,56 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
       return POLICIES[value] ? value : "user";
     };
 
-    // The Studio, or on a server a signed-in user once Convertigo ops installed the server's feedback key.
+    // The Studio once its Tigo key came from TigoAccess (the only key TigoAccess takes feedback with), or on a server a
+    // signed-in user once Convertigo ops installed the server's feedback key. A Studio whose key was set by hand, or that
+    // has none, keeps feedback off: its reports could never leave, every send answered not_connected and the outbox
+    // dropped its oldest reports without a word (a Studio lost all its reports of three weeks, triage of 22/12).
     F.available = function () {
       if (store().studio() === true) {
-        return true;
+        return trim(store().readKey()).length > 0;
       }
       return trim(store().userKey).length > 0 && trim(store().serverKey && store().serverKey()).length > 0;
     };
+
+    // Why feedback is not available: not_connected for a Studio without a Tigo key from TigoAccess (the page says how to
+    // get one), unavailable on a server.
+    function unavailable() {
+      return { status: "error", code: store().studio() === true ? "not_connected" : "unavailable" };
+    }
+
+    // What the outbox went through, kept with the settings so that the page can say it: the last failure of a send
+    // (failure: {code, at}, cleared by a send that works), the reports the full outbox dropped since the last send that
+    // worked, and those TigoAccess refused for good in the last send.
+    function delivery() {
+      var settings = store().readSettings() || {};
+      return settings.delivery && typeof settings.delivery === "object" ? settings.delivery : {};
+    }
+
+    function noteDelivery(patch) {
+      var next = {};
+      var current = delivery();
+      var key;
+      for (key in current) {
+        if (Object.prototype.hasOwnProperty.call(current, key)) {
+          next[key] = current[key];
+        }
+      }
+      for (key in patch) {
+        if (Object.prototype.hasOwnProperty.call(patch, key)) {
+          if (patch[key] == null) {
+            delete next[key];
+          } else {
+            next[key] = patch[key];
+          }
+        }
+      }
+      mergeSettings({ delivery: next });
+    }
+
+    function failed(code, pending) {
+      noteDelivery({ failure: { code: code, at: iso(store().now()) } });
+      return { status: "error", code: code, pending: pending };
+    }
 
     F.mode = function () {
       if (!F.available()) {
@@ -947,13 +1015,18 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
         return { status: "error", code: "unknown_mode" };
       }
       if (!F.available()) {
-        return { status: "error", code: "unavailable" };
+        return unavailable();
       }
       if (F.policy() !== "user") {
         return { status: "error", code: "locked_by_policy", mode: F.policy() };
       }
       var now = store().now();
-      store().writeSettings({ mode: mode, updatedAt: now, decidedAt: now });
+      var settings = { mode: mode, updatedAt: now, decidedAt: now };
+      var info = delivery();
+      if (Object.keys(info).length) {
+        settings.delivery = info;
+      }
+      store().writeSettings(settings);
       return { status: "ok", mode: mode };
     };
 
@@ -965,7 +1038,7 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
         return { status: "error", code: "unknown_topic" };
       }
       if (!F.available()) {
-        return { status: "error", code: "unavailable" };
+        return unavailable();
       }
       if (F.policy() !== "user") {
         return { status: "error", code: "locked_by_policy", mode: F.policy() };
@@ -1021,7 +1094,7 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
 
     F.seen = function () {
       if (!F.available()) {
-        return { status: "error", code: "unavailable" };
+        return unavailable();
       }
       mergeSettings({ noticedAt: store().now() });
       return { status: "ok" };
@@ -1183,10 +1256,15 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
           return pending[i];
         }
       }
-      // The outbox stays small: the oldest waiting reports give way.
+      // The outbox stays small: the oldest waiting reports give way, counted so that the page says they were lost.
       var max = store().studio() === true ? MAX_PENDING : MAX_PENDING_SERVER;
+      var dropped = 0;
       for (var drop = 0; drop <= pending.length - max; drop++) {
         store().removePending(pending[drop].reportId);
+        dropped++;
+      }
+      if (dropped) {
+        noteDelivery({ dropped: (Number(delivery().dropped) || 0) + dropped });
       }
       store().savePending(report);
       return report;
@@ -1318,7 +1396,7 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     F.userReport = function (options) {
       options = options || {};
       if (!F.available()) {
-        return { status: "error", code: "unavailable" };
+        return unavailable();
       }
       if (F.policy() === "off") {
         return { status: "error", code: "locked_by_policy", mode: "off" };
@@ -1411,7 +1489,7 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
           texts.push(trim(event.text || event.title));
         }
       }
-      var found = F.missingCapabilityClauses(texts);
+      var found = F.missingCapabilityClauses(texts, surfaceOf(options.surface) !== "nocode");
       var reports = [];
       for (var s = 0; s < found.length && s < 2; s++) {
         var finding = missingCapabilityFinding(found[s].subject);
@@ -1475,6 +1553,11 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
 
     F.status = function () {
       var sent = store().readSent() || [];
+      var available = F.available();
+      var pending = available ? F.pending() : [];
+      var info = delivery();
+      var failure = info.failure && typeof info.failure === "object" && trim(info.failure.code).length
+        ? { code: trim(info.failure.code), at: trim(info.failure.at) } : null;
       return {
         status: "ok",
         available: F.available(),
@@ -1485,7 +1568,15 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
         nudge: F.nudge(),
         offerAuto: F.offerAuto(),
         notice: F.notice(),
-        pending: F.available() ? F.pending() : [],
+        // Why feedback is off here: not_connected (a Studio without a Tigo key from TigoAccess) or unavailable.
+        reason: available ? "" : unavailable().code,
+        pending: pending,
+        // The reports waiting, also those kept while feedback is not available.
+        pendingCount: available ? pending.length : store().listPending().length,
+        lastFailure: failure,
+        dropped: Math.max(0, Math.floor(Number(info.dropped) || 0)),
+        refused: Math.max(0, Math.floor(Number(info.refused) || 0)),
+        refusedReason: trim(info.refusedReason),
         sent: sent.slice(-10),
         sentCount: sent.length
       };
@@ -1507,7 +1598,7 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
 
     F.send = function () {
       if (!F.available()) {
-        return { status: "error", code: "unavailable" };
+        return unavailable();
       }
       if (F.policy() === "off") {
         return { status: "error", code: "locked_by_policy", mode: "off" };
@@ -1518,20 +1609,20 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
       }
       var apiKey = store().readKey();
       if (!apiKey) {
-        return { status: "error", code: "not_connected", pending: pending.length };
+        return failed("not_connected", pending.length);
       }
       var batch = batchOf(pending);
       var answer;
       try {
         answer = store().post({ apiKey: apiKey, reports: JSON.stringify(batch) });
       } catch (e) {
-        return { status: "error", code: "service_unavailable", pending: pending.length };
+        return failed("service_unavailable", pending.length);
       } finally {
         apiKey = null;
       }
       var response = answer && (answer.response || answer);
       if (!response || response.status !== "ok") {
-        return { status: "error", code: trim(response && response.code) || "service_unavailable", pending: pending.length };
+        return failed(/^[a-z_]{1,60}$/.test(trim(response && response.code)) ? trim(response.code) : "service_unavailable", pending.length);
       }
       var accepted = response.accepted || [];
       var sent = store().readSent() || [];
@@ -1542,7 +1633,31 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
         }
       }
       store().writeSent(sent.slice(-MAX_SENT));
-      return { status: "ok", accepted: accepted.length, rejected: response.rejected || [], pending: store().listPending().length };
+      // TigoAccess names each report it refused with its reason (invalid_id, empty_finding, too_long...): a report it
+      // checked and refused would be refused again, so it leaves the outbox instead of waiting at its head for ever.
+      var rejected = Array.isArray(response.rejected) ? response.rejected : [];
+      var refused = 0;
+      var reason = "";
+      for (var r = 0; r < rejected.length; r++) {
+        var id = trim(rejected[r] && typeof rejected[r] === "object" ? rejected[r].id : rejected[r]);
+        for (var b = 0; b < batch.length; b++) {
+          if (id.length && batch[b].reportId === id && accepted.indexOf(id) === -1) {
+            store().removePending(id);
+            refused++;
+            var why = trim(rejected[r] && rejected[r].reason);
+            reason = /^[a-z_]{1,60}$/.test(why) ? why : (reason || "invalid_report");
+          }
+        }
+      }
+      var info = delivery();
+      noteDelivery({
+        failure: null,
+        dropped: null,
+        refused: refused || null,
+        refusedReason: refused ? reason : null
+      });
+      return { status: "ok", accepted: accepted.length, rejected: rejected, refused: refused, dropped: Number(info.dropped) || 0,
+        pending: store().listPending().length };
     };
 
     // After a turn: in automatic mode, what waits is sent; otherwise nothing happens.

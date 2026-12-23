@@ -10166,16 +10166,17 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
   }
 
   // At the end of a turn the frictions the agent filed with report-create join the outbox with the conversation's
-  // provider and model, not the ones the agent names itself. After a completed No Code turn, so do the capabilities the
-  // agent told the user it lacked (no browser to see the form, no read of table rows) when it filed nothing itself.
+  // provider and model, not the ones the agent names itself. After a completed turn, so do the capabilities the agent
+  // told the user it lacked (no browser to see the form or the application, no read of table rows) when it filed nothing
+  // itself: in No Code, and in a Studio too, where no agent filed a friction of its own (triage of 22/12).
   function ingestFeedback(state) {
     try {
       var feedback = feedbackModule(state);
       if (feedback) {
         feedback.ingest({ provider: state.provider, model: feedbackModel(state), surface: feedbackSurface(state) });
-        if (state.status === "completed" && feedbackSurface(state) === "nocode") {
+        if (state.status === "completed") {
           feedback.collectMissingCapabilities({ answer: state.answer, events: state.progressEvents, provider: state.provider,
-            model: feedbackModel(state), surface: "nocode" });
+            model: feedbackModel(state), surface: feedbackSurface(state) });
         }
       }
     } catch (_ignoreFeedback) {}
