@@ -10192,7 +10192,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         stopped: reason === "tool_loop_stopped",
         tool: toolLoopToolName(toolLoopCallTool(state, data.tool)),
         count: Math.max(0, Math.floor(Number(data.count) || 0)),
-        error: trim(String(data.error == null ? "" : data.error).replace(/\s+/g, " "))
+        error: trim(String(data.error == null ? "" : data.error).replace(/\s+/g, " ")),
+        // calls with other arguments each time and a similar error (client1, client2...): noted at the 4th, stopped at the 8th
+        varied: data.variedArguments === true
       };
     }
     collectFeedbackBridgeWarning(state, data);
@@ -10200,7 +10202,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
 
   // The guard of the Agent Bridge against a tool failing the same way again and again (bridge-contract.md "Boucle
   // d'echecs"): at the 4th identical failure it interrupts the agent's step and tells it to change its approach
-  // (tool_loop_noted); when the same failure comes again it stops the turn (tool_loop_stopped). The Bridge's own lines
+  // (tool_loop_noted); when the same failure comes again it stops the turn (tool_loop_stopped). Calls whose arguments
+  // change each time with a similar error (variedArguments) are noted at the 4th in a row and stopped at the 8th: their
+  // texts (the *Varied keys, {with} the tool) never say "the same action" or "the same error". The Bridge's own lines
   // are English and for the agent: the panel says it in the user's language, and a stopped turn is not a completed one.
   var TOOL_LOOP_TEXTS = {
     fr: {
@@ -10209,7 +10213,12 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       lastError: "Derni\u00e8re erreur : {error}",
       noted: "{tool} a \u00e9chou\u00e9 {count} fois de suite avec la m\u00eame erreur : Tigo a \u00e9t\u00e9 interrompu et invit\u00e9 \u00e0 changer d'approche.",
       stoppedLine: "{tool} a encore \u00e9chou\u00e9 de la m\u00eame fa\u00e7on : le tour est arr\u00eat\u00e9.",
-      action: "une action"
+      action: "une action",
+      withTool: " avec {tool}",
+      stoppedVaried: "Tigo s'est arr\u00eat\u00e9 : plusieurs essais{with} ont \u00e9chou\u00e9 de fa\u00e7on semblable ({count} de suite), et continuer n'aurait rien donn\u00e9 de plus.",
+      help: "Vous pouvez lui indiquer une autre fa\u00e7on de faire, lui donner l'information qui lui manque, ou corriger ce que signale l'erreur, puis renvoyer votre demande.",
+      notedVaried: "Plusieurs essais{with} ont \u00e9chou\u00e9 de fa\u00e7on semblable ({count} de suite) : Tigo a \u00e9t\u00e9 interrompu et invit\u00e9 \u00e0 changer d'approche.",
+      stoppedLineVaried: "Les essais{with} \u00e9chouent toujours de fa\u00e7on semblable ({count} de suite) : le tour est arr\u00eat\u00e9."
     },
     en: {
       stopped: "Tigo stopped: the same action kept failing ({tool}, {count} times in a row with the same error), and going on would not have helped. "
@@ -10217,7 +10226,12 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       lastError: "Last error: {error}",
       noted: "{tool} failed {count} times in a row with the same error: Tigo was interrupted and asked to change its approach.",
       stoppedLine: "{tool} failed the same way again: the turn is stopped.",
-      action: "an action"
+      action: "an action",
+      withTool: " with {tool}",
+      stoppedVaried: "Tigo stopped: several attempts{with} failed in a similar way ({count} in a row), and going on would not have helped.",
+      help: "You can tell it another way to do it, give it the information it lacks, or fix what the error points to, then send your request again.",
+      notedVaried: "Several attempts{with} failed in a similar way ({count} in a row): Tigo was interrupted and asked to change its approach.",
+      stoppedLineVaried: "Attempts{with} still fail in a similar way ({count} in a row): the turn is stopped."
     },
     it: {
       stopped: "Tigo si \u00e8 fermato: la stessa azione continuava a fallire ({tool}, {count} volte di seguito con lo stesso errore), e continuare non sarebbe servito. "
@@ -10225,7 +10239,12 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       lastError: "Ultimo errore: {error}",
       noted: "{tool} \u00e8 fallito {count} volte di seguito con lo stesso errore: Tigo \u00e8 stato interrotto e invitato a cambiare approccio.",
       stoppedLine: "{tool} \u00e8 fallito di nuovo allo stesso modo: il turno \u00e8 stato interrotto.",
-      action: "un'azione"
+      action: "un'azione",
+      withTool: " con {tool}",
+      stoppedVaried: "Tigo si \u00e8 fermato: diversi tentativi{with} sono falliti in modo simile ({count} di seguito), e continuare non sarebbe servito.",
+      help: "Puoi indicargli un altro modo di procedere, dargli l'informazione che gli manca o correggere ci\u00f2 che l'errore segnala, poi inviare di nuovo la richiesta.",
+      notedVaried: "Diversi tentativi{with} sono falliti in modo simile ({count} di seguito): Tigo \u00e8 stato interrotto e invitato a cambiare approccio.",
+      stoppedLineVaried: "I tentativi{with} falliscono ancora in modo simile ({count} di seguito): il turno \u00e8 stato interrotto."
     },
     es: {
       stopped: "Tigo se detuvo: la misma acci\u00f3n fallaba una y otra vez ({tool}, {count} veces seguidas con el mismo error), y seguir no habr\u00eda servido de nada. "
@@ -10233,7 +10252,12 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       lastError: "\u00daltimo error: {error}",
       noted: "{tool} fall\u00f3 {count} veces seguidas con el mismo error: Tigo fue interrumpido y se le pidi\u00f3 cambiar de enfoque.",
       stoppedLine: "{tool} volvi\u00f3 a fallar de la misma manera: el turno se detuvo.",
-      action: "una acci\u00f3n"
+      action: "una acci\u00f3n",
+      withTool: " con {tool}",
+      stoppedVaried: "Tigo se detuvo: varios intentos{with} fallaron de forma parecida ({count} seguidos), y seguir no habr\u00eda servido de nada.",
+      help: "Puede indicarle otra forma de hacerlo, darle la informaci\u00f3n que le falta o corregir lo que se\u00f1ala el error, y luego enviar de nuevo su solicitud.",
+      notedVaried: "Varios intentos{with} fallaron de forma parecida ({count} seguidos): Tigo fue interrumpido y se le pidi\u00f3 cambiar de enfoque.",
+      stoppedLineVaried: "Los intentos{with} siguen fallando de forma parecida ({count} seguidos): el turno se detuvo."
     }
   };
   var TOOL_LOOP_ERROR_MAX = 200;
@@ -10273,7 +10297,15 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
     var texts = toolLoopTexts(state);
     var loop = state && state.toolLoop ? state.toolLoop : {};
     var tool = loop.tool ? "`" + loop.tool + "`" : texts.action;
-    var text = texts[key].replace("{tool}", tool).replace("{count}", String(loop.count || 4));
+    var text;
+    if (loop.varied === true) {
+      // other arguments each time: "several attempts [with `tool`] failed in a similar way (N in a row)"
+      var withTool = loop.tool ? texts.withTool.replace("{tool}", "`" + loop.tool + "`") : "";
+      text = texts[key + "Varied"].replace("{with}", withTool).replace("{count}", String(loop.count || (key === "noted" ? 4 : 8)));
+      text = key === "stopped" ? text + " " + texts.help : text;
+    } else {
+      text = texts[key].replace("{tool}", tool).replace("{count}", String(loop.count || 4));
+    }
     return key === "noted" || key === "stoppedLine" ? text.charAt(0).toUpperCase() + text.substring(1) : text;
   }
 

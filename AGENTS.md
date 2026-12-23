@@ -284,7 +284,10 @@ rediscovering the same context.
   as a stopped turn (`endTurnOnToolLoop`: status `cancelled`, the page's amber line), whether the runtime ends it with
   `turn/end` or an error, with why, which action, the last error and what the user can do; never "the task is
   complete". A call the Bridge names by its title's first word ("Reading", a harness that gives no tool name) is named
-  by the tool its view knows (`toolLoopCallTool`). Cover with `node --test tests/assistant_tool_loop.test.cjs`.
+  by the tool its view knows (`toolLoopCallTool`). A warning with `variedArguments: true` (calls with other arguments and
+  a similar error, noted at the 4th in a row, stopped at the 8th) is said with the `*Varied` texts: several attempts failed
+  in a similar way, never "the same action" or "the same error", with the same help and last error. Cover with
+  `node --test tests/assistant_tool_loop.test.cjs`.
 - A failed call whose result carries its error as an object (`{"error": {"code", "message"}}`, the Convertigo agent's
   harness) says its message (`toolViewErrorText`), never "[object Object]". Cover with
   `node --test tests/assistant_conversation_format.test.cjs`.

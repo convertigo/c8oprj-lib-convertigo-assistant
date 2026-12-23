@@ -15,16 +15,19 @@ const ERROR = 'Error: target: Database object not found: Demo.pg:Home.Content.S0
 
 // The Bridge's events of a turn whose agent called tree-apply with the same failure: noted at the 4th, stopped at the 5th,
 // then the runtime ends the turn (turn/end, or an error for the interrupted prompt).
+// options.varied: calls with other arguments each time and a similar error (Bridge 7b38a63), noted at the 4th in a row and
+// stopped at the 8th, their warnings marked variedArguments.
 function loopEvents(end, options = {}) {
   const warning = (reason, count) => ({ type: 'warning', data: { phase: 'turn/loop', reason, tool: 'mcp__convertigo__databaseobject-tree-apply', count, error: ERROR,
-    message: 'The agent got the same failure from `mcp__convertigo__databaseobject-tree-apply` ' + count + ' times.' } });
+    message: 'The agent got the same failure from `mcp__convertigo__databaseobject-tree-apply` ' + count + ' times.', ...(options.varied ? { variedArguments: true } : {}) } });
   const progress = (code, count) => ({ type: 'progress/message', data: { code, text: 'Agent Bridge: `mcp__convertigo__databaseobject-tree-apply` failed ' + count + ' times in this turn with the same error; the turn was stopped.' } });
   const events = [
     warning('tool_loop_noted', 4), progress('tool_loop_noted', 4),
     { type: 'turn/interrupt_requested', data: { reason: 'tool_loop' } }
   ];
   if (options.stopped !== false) {
-    events.push(warning('tool_loop_stopped', 5), progress('tool_loop_stopped', 5));
+    const stopAt = options.varied ? 8 : 5;
+    events.push(warning('tool_loop_stopped', stopAt), progress('tool_loop_stopped', stopAt));
   }
   events.push(end);
   return events.map((event, index) => ({ seq: index + 1, ...event }));
@@ -123,4 +126,60 @@ test('a call the Bridge names by its title\'s first word is named by its tool wh
   assert.equal(sandbox.toolLoopCallTool(state, 'Writing'), 'Writing');
   assert.equal(sandbox.toolLoopCallTool({ progressEvents: [{ ...failed, view: { kind: 'read' } }] }, 'Reading'), 'Reading');
   assert.equal(sandbox.toolLoopCallTool({}, 'mcp__convertigo__databaseobject-tree-apply'), 'mcp__convertigo__databaseobject-tree-apply');
+});
+
+const SAME = /même|same|stessa|stesso|misma|mismo/i;
+
+test('calls with other arguments and a similar error: the stop says several attempts failed in a similar way, never the same action', () => {
+  const { state, progress, transcript } = readTurn(loopEvents({ type: 'turn/end', data: {} }, { varied: true }));
+  assert.equal(state.status, 'cancelled');
+  assert.equal(state.toolLoop.varied, true);
+  assert.equal(state.answer, 'Tigo s\'est arrêté : plusieurs essais avec `databaseobject-tree-apply` ont échoué de façon semblable (8 de suite), et continuer n\'aurait rien donné de plus. '
+    + 'Vous pouvez lui indiquer une autre façon de faire, lui donner l\'information qui lui manque, ou corriger ce que signale l\'erreur, puis renvoyer votre demande.'
+    + '\n\nDernière erreur : `' + ERROR + '`');
+  assert.deepEqual(transcript, [['assistant', state.answer]]);
+  assert.ok(progress.includes('Plusieurs essais avec `databaseobject-tree-apply` ont échoué de façon semblable (4 de suite) : Tigo a été interrompu et invité à changer d\'approche.'), progress.join('\n'));
+  assert.ok(progress.includes('Les essais avec `databaseobject-tree-apply` échouent toujours de façon semblable (8 de suite) : le tour est arrêté.'), progress.join('\n'));
+  assert.ok(!progress.some(line => /Agent Bridge/.test(line) || (/essais/.test(line) && SAME.test(line))));
+});
+
+test('the runtime\'s error ends a varied loop the same way; a varied note alone does not end the turn', () => {
+  const stopped = readTurn(loopEvents({ type: 'turn/error', data: { message: 'Turn interrupted' } }, { varied: true }), 'en');
+  assert.equal(stopped.state.status, 'cancelled');
+  assert.match(stopped.state.answer, /^Tigo stopped: several attempts with `databaseobject-tree-apply` failed in a similar way \(8 in a row\), and going on would not have helped\. You can tell it/);
+  assert.match(stopped.state.answer, /\n\nLast error: `Error: target: /);
+  assert.deepEqual(stopped.runtimeErrors, []);
+  const noted = readTurn(loopEvents({ type: 'turn/end', data: {} }, { stopped: false, varied: true }), 'en');
+  assert.equal(noted.state.status, 'completed');
+  assert.ok(noted.progress.includes('Several attempts with `databaseobject-tree-apply` failed in a similar way (4 in a row): Tigo was interrupted and asked to change its approach.'));
+});
+
+test('the varied texts exist in the four languages, with the same help, and say no "same"', () => {
+  const sandbox = { trim: v => String(v == null ? '' : v).trim() };
+  vm.runInNewContext(backendParts(['toolLoopTexts', 'toolLoopToolName', 'toolLoopFill'], ['TOOL_LOOP_TEXTS']), sandbox);
+  const expected = {
+    fr: ['Tigo s\'est arrêté : plusieurs essais avec `edit` ont échoué de façon semblable (8 de suite)', 'Plusieurs essais avec `edit` ont échoué de façon semblable (4 de suite)', 'Les essais avec `edit` échouent toujours de façon semblable (8 de suite)'],
+    en: ['Tigo stopped: several attempts with `edit` failed in a similar way (8 in a row)', 'Several attempts with `edit` failed in a similar way (4 in a row)', 'Attempts with `edit` still fail in a similar way (8 in a row)'],
+    it: ['Tigo si è fermato: diversi tentativi con `edit` sono falliti in modo simile (8 di seguito)', 'Diversi tentativi con `edit` sono falliti in modo simile (4 di seguito)', 'I tentativi con `edit` falliscono ancora in modo simile (8 di seguito)'],
+    es: ['Tigo se detuvo: varios intentos con `edit` fallaron de forma parecida (8 seguidos)', 'Varios intentos con `edit` fallaron de forma parecida (4 seguidos)', 'Los intentos con `edit` siguen fallando de forma parecida (8 seguidos)']
+  };
+  for (const [code, [stopped, noted, line]] of Object.entries(expected)) {
+    const texts = sandbox.TOOL_LOOP_TEXTS[code];
+    const at = count => ({ language: code, toolLoop: { tool: 'edit', count, varied: true } });
+    const stop = sandbox.toolLoopFill(at(8), 'stopped');
+    assert.ok(stop.startsWith(stopped), code + ': ' + stop);
+    // the help is the one of a loop of the same call
+    assert.ok(stop.endsWith(' ' + texts.help), code);
+    assert.ok(sandbox.toolLoopFill({ language: code, toolLoop: { tool: 'edit', count: 5 } }, 'stopped').endsWith(' ' + texts.help), code);
+    assert.ok(sandbox.toolLoopFill(at(4), 'noted').startsWith(noted), code);
+    assert.ok(sandbox.toolLoopFill(at(8), 'stoppedLine').startsWith(line), code);
+    for (const key of ['stoppedVaried', 'notedVaried', 'stoppedLineVaried']) {
+      assert.doesNotMatch(texts[key], SAME, code + ' ' + key);
+    }
+  }
+  // a call the Bridge could not name: no tool, still no "same action"
+  assert.equal(sandbox.toolLoopFill({ language: 'fr', toolLoop: { tool: '', count: 6, varied: true } }, 'noted'),
+    'Plusieurs essais ont échoué de façon semblable (6 de suite) : Tigo a été interrompu et invité à changer d\'approche.');
+  // without variedArguments, the texts of the same call stay
+  assert.match(sandbox.toolLoopFill({ language: 'fr', toolLoop: { tool: 'edit', count: 5 } }, 'stopped'), /^Tigo s'est arrêté : la même action échouait en boucle \(`edit`, 5 fois de suite avec la même erreur\)/);
 });
