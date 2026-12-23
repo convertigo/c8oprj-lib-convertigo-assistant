@@ -96,7 +96,11 @@ batch with its run kept in `calls[].result` or `payload`, the proofs of `crud-pr
 the steps of `browser-verify`) is never quoted, whether the call is marked failed or not. A cut answer gives what is
 there of a first-level text the cut ends in, else nothing. A failed call whose text goes on with its JSON answer gives
 its own words and that answer's first level. Errors of our tools that end with a text of the project they relay keep
-their fixed part only (`signInAs <user> failed (<status>): ...` of `browser-verify`).
+their fixed part only (`signInAs <user> failed (<status>): ...` of `browser-verify`, its status from a closed list).
+
+No text the agent or the customer chose decides how the rest of a message is read. Where it could, the report is vaguer
+rather than wrong: a tool name, an operation or a call id typed by the agent, a code inside an answer, a phrase of our
+tools quoted in a cause.
 
 Free text of the customer's project cannot be masked safely, so the error of a run of the project is never sent as text,
 whatever its form. A run of the project is the `result` envelope `{requestable, status: "error", error}` of
@@ -136,23 +140,41 @@ The refusals and errors of the tools that run the project (`requestable-execute`
 sentences by their fixed phrases (`OWN_RUN_REFUSALS`), never with the names the agent typed nor the texts they quote:
 `There is no sequence named <name> in project <name>.`, `sql-select: the project is not loaded.`, `A requestable of
 before failed: error. The requestable was not run.`; the database's text that `sql-select` relays is a run's error
-(`Query of the project failed: database error SQLSTATE 42601: SQL syntax error.`). A refusal of our MCP to run again a
-run that failed (`Refused without running anything: ...`) is said as such, whatever cause it quotes, never as an error
-of the project. A refusal not in that list is said with its tool's generic sentence.
+(`Query of the project failed: database error SQLSTATE 42601: SQL syntax error.`), in the same closed families as a
+transaction's error run by `requestable-execute`: SQL syntax error, incomplete statement, column not in GROUP BY, value
+cannot be converted, incompatible types in comparison, duplicate key, foreign key violation, null value not allowed,
+check constraint violation, object not found, value too long, deadlock. A refusal of our MCP to run again a run that
+failed (`Refused without running anything: ...` and `Refused once, without running anything: ...`) is said as such,
+whatever cause it quotes, never as an error of the project. A refusal not in that list is said with its tool's generic
+sentence. A call of these tools that the agent runtime could not complete says only the runtime's code (`The agent
+runtime could not complete the call. [mcp_transport_failed]`): its text may relay the server's error. Only the runtime's
+own envelope (`"type": "failure"`) says so, never a code inside the tool's answer.
 
 A batch is said without the id of the call or operation it stopped at (`Batch call stopped on error at a call
 (sql-select): ...`), the runs that answered an error by their number (1 to 3, else `more than 3`) and their families, and
 the changes it did not apply without their texts (`Not applied: changes of the calls (their texts are not sent).`).
+The agent writes the id, the tool and the operation of each call, and may put parentheses, colons and names of our tools
+in them, so no place of the message alone says where the cause starts. The stop is read with its cause only when one
+call (or operation) of the whole answer, whose tool is one of lib_ConvertigoMCP's (`MCP_TOOLS`, its `tools_*`
+sequences) or whose operation is one of `databaseobject-tree-apply`'s, gives that exact start. Without that check (a
+cut answer), a stop that reads as `requestable-execute` or `sql-select` at one place only is said in their closed
+vocabulary; any other stop is said without its cause (`Batch call stopped on error at a call.`). These calls are read to
+check the message only, never quoted. `Unknown tool`, `Invalid tool identifier` and `Unsupported operation type` are
+said without the name the agent typed.
 
 `F.reportVocabulary()` gives the constant phrases and the closed lists. A test checks that every word of a report of a
 failed run, of a refusal of those tools or of the runs of a batch is one of them, on texts made to imitate each item
 (forged classes, step kinds, SQLSTATEs and codes, call ids with spaces, `Not applied:` in a cause, quotes in a repeated
 cause, names typed in `sql-select`), in every field of a run's error and every shape of the answers, and on the real
-answers of an 8.5 engine with their attributes.
+answers of an 8.5 engine with their attributes. The refusals and the errors of `sql-select` the tests check are written
+by the MCP's own code (`tests/helpers/mcp-phrases.cjs` runs its `js/util.js`, `js/before_guard.js` and
+`js/tools_sql_select.js` with stubs, from `CONVERTIGO_MCP_DIR` or the checkout of c8oprj-lib-c8o-mcp beside this
+repository), never copies: a copy kept an older wording and hid that the reports no longer knew the new one. The same
+test checks that every `tools_*` sequence of that MCP is in `MCP_TOOLS`. Without such a checkout it is skipped.
 
 The errors of our other tools (`databaseobject-tree-apply`, refused arguments) keep their text, masked as above, but the
 names the agent asked for, which they quote back (`There is no sequence named <name>`, `Database object not found:
-<name>`), become a mark. A `partial` batch is reported when one of its runs answered an error (its message lists them,
+<name>`), become a mark, up to the end of their sentence: the agent may have typed any words. A `partial` batch is reported when one of its runs answered an error (its message lists them,
 its calls carry `run_failed`); a `partial` batch without one is not.
 
 Over the 50 turns of the December test round (327 reports), the distinct templates went from 69 to 72 (counted per tool)

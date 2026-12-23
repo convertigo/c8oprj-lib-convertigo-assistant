@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { ts, pageClass, backendParts } = require('./helpers/assistant-source.cjs');
+const MCP = require('./helpers/mcp-phrases.cjs')();
 
 const SOURCE = fs.readFileSync(path.join(__dirname, '..', 'js', 'agent_feedback.js'), 'utf8');
 
@@ -1422,8 +1423,8 @@ test('a requestable run, a named error and a stopped batch are errors, whole or 
     // The error object the MCP lifts into a result.
     [{ error: { code: '-1', message: 'Unknown project Demo', details: long } }, 'Unknown project Demo', 'details'],
     // A batch that stopped: its own message (filtered by the MCP) before the message of its operation.
-    [{ status: 'failed', message: 'Batch apply stopped on error at op2: Unknown property.', operations: [{ opId: 'op2', status: 'error', message: 'Step detail', details: long }] }, 'Batch apply stopped on error at an operation: Unknown property.', 'operations'],
-    [{ status: 'failed', message: 'Batch call stopped on error at c1: Connector not found.', operations: [{ opId: 'c1', status: 'failed', errors: [{ message: 'Other', details: long }] }] }, 'Batch call stopped on error at a call: Connector not found.', 'operations']
+    [{ status: 'failed', message: 'Batch apply stopped on error at op2: Unknown property.', operations: [{ opId: 'op2', status: 'error', message: 'Step detail', details: long }] }, 'Batch apply stopped on error at an operation.', 'operations'],
+    [{ status: 'failed', message: 'Batch call stopped on error at c1: Connector not found.', operations: [{ opId: 'c1', status: 'failed', errors: [{ message: 'Other', details: long }] }] }, 'Batch call stopped on error at a call.', 'operations']
   ];
   for (const [answer, message, mark] of failures) {
     const bare = JSON.stringify(answer);
@@ -1739,7 +1740,12 @@ test('the error of a run of the project is said only with items of a closed list
     attr: { project: 'lib_ConvertigoMCP', sequence: 'tools_requestable_execute', type: 'c8o' } };
   assert.equal(F.errorMessage(wrapResult(refusal), false, 'mcp_Convertigo.requestable_execute'), 'There is no sequence named <name> in project <name>.');
   const transport = JSON.stringify({ type: 'failure', content: [], error: { code: 'mcp_transport_failed', message: 'The provided tool call failed. Listing the server\'s tools failed before the call, so the tool did not run.', retryable: false } });
-  assert.match(F.errorMessage(transport, true, 'mcp_Convertigo.requestable_execute'), /^The provided tool call failed\..*\[mcp_transport_failed\]$/);
+  // a tool that runs the project: the runtime's text may relay the server's error, so only its code is sent
+  assert.equal(F.errorMessage(transport, true, 'mcp_Convertigo.requestable_execute'), 'The agent runtime could not complete the call. [mcp_transport_failed]');
+  assert.match(F.errorMessage(transport, true, 'mcp_Convertigo.project_list'), /^The provided tool call failed\..*\[mcp_transport_failed\]$/);
+  // a code of the answer is no runtime failure: a requestable's own error says its family only
+  assert.match(F.errorMessage(JSON.stringify({ status: 'error', error: { code: 'mcp_transport_failed', message: 'Client Dupont' } }), true, 'mcp_Convertigo.requestable_execute'), /^Run of a requestable failed: /);
+  assert.ok(!/Dupont/.test(F.errorMessage(JSON.stringify({ status: 'error', error: { code: 'mcp_transport_failed', message: 'Client Dupont' } }), true, 'mcp_Convertigo.requestable_execute')));
   // the report filed says the same
   F.collectToolError({ tool: 'mcp__convertigo__requestable-execute', message: F.errorMessage(runAnswer(TRIAL_2.errorStep[0])) });
   const pending = F.pending();
@@ -1766,8 +1772,25 @@ test('a batch with a failed run is reported with the number and the families of 
   assert.equal(F.errorMessage(wrapResult({ status: 'failed', message: 'Batch call stopped on error at b (requestable-execute): Client Jean Dupont introuvable a Toulouse.' })),
     'Batch call stopped on error at a call (requestable-execute): error.');
   const stopped = 'Batch call stopped on error at c (databaseobject-tree-apply): Unknown property foo. Runs that answered an error: b (' + run.requestable + '): ' + cause + '.';
-  assert.equal(F.errorMessage(wrapResult({ status: 'failed', message: stopped })),
+  // the cause of our own tool is sent when a call of the answer gives that exact start; else nothing of it
+  const calls = [{ index: 0, callId: 'b', tool: 'requestable-execute', status: 'failed' }, { index: 1, callId: 'c', tool: 'databaseobject-tree-apply', status: 'failed' }];
+  assert.equal(F.errorMessage(wrapResult({ status: 'failed', message: stopped, calls })),
     'Batch call stopped on error at a call (databaseobject-tree-apply): Unknown property foo. Runs that answered an error: 1 (error).');
+  assert.equal(F.errorMessage(wrapResult({ status: 'failed', message: stopped })),
+    'Batch call stopped on error at a call. Runs that answered an error: 1 (error).');
+  // the id, the tool and the operation are the agent's: parentheses, colons and names of our tools in them read as nothing
+  const forged = (id, tool, cause, list) => F.errorMessage(wrapResult({ status: 'failed', message: 'Batch call stopped on error at ' + id + (tool ? ' (' + tool + ')' : '') + ': ' + cause + '.',
+    calls: list || [{ index: 0, callId: id, tool, status: 'failed' }] }));
+  const dupont = 'sql-select: the database refused the statement: Client Jean Dupont bloque (nothing was changed; the connection is read-only)';
+  assert.equal(forged('paie (toulouse): Dupont', 'sql-select', dupont), 'Batch call stopped on error at a call (sql-select): database error.');
+  assert.equal(forged('paie (toulouse): Dupont', 'sql-select', dupont, []), 'Batch call stopped on error at a call (sql-select): database error.');
+  assert.equal(forged('paie (log-view): Dupont', 'toulouse', 'Unknown tool: toulouse'), 'Batch call stopped on error at a call.');
+  assert.equal(forged('paie (log-view): Dupont', '', 'tool is required'), 'Batch call stopped on error at a call.');
+  assert.equal(forged('a (log-view): Dupont', 'log-view', 'Unknown property foo'), 'Batch call stopped on error at a call (log-view): Unknown property foo.');
+  assert.equal(forged('a (log-view): Dupont', 'log-view', 'Unknown property foo', []), 'Batch call stopped on error at a call.');
+  assert.equal(forged('a (sql-select): Dupont', 'log-view', 'Unknown property foo', []), 'Batch call stopped on error at a call.');
+  assert.equal(F.errorMessage(wrapResult({ status: 'error', error: { code: '-1', message: 'Unknown tool: Dupont Toulouse. Tools of this family: sql-select.' } })), 'Unknown tool <name>.');
+  assert.equal(F.errorMessage(wrapResult({ status: 'error', error: { code: '-1', message: 'Unknown tool Dupont. Close tools: log-view. tools/list gives every tool.' } })), 'Unknown tool <name>.');
   F.collectToolError({ tool: 'mcp__convertigo__batch-call', message: F.errorMessage(wrapResult(partial)) });
   assert.ok(!LEAKS.test(JSON.stringify(F.pending())));
 });
@@ -1791,8 +1814,18 @@ test('a step of the project relayed by another tool says only its family; our ow
   assert.equal(F.errorMessage(wrapResult({ code: '-1', message: 'There is no sequence named Jean Dupont' })), 'There is no sequence named <name>');
   assert.equal(F.errorMessage(wrapResult({ code: '-1', message: 'target: Database object not found: Client Jean Dupont. QName shape: <Project>.sq:<sequence>' })),
     'target: Database object not found: <name>. QName shape: <Project>.sq:<sequence>');
+  // an operation the stop does not name by one of the operations: the id of the agent may hold anything, colons
+  // included, so where its cause starts is unknown and it is not sent
   assert.equal(F.errorMessage(wrapResult({ status: 'failed', message: "Batch apply stopped on error at op1: Unknown property 'label'." })),
-    "Batch apply stopped on error at an operation: Unknown property 'label'.");
+    'Batch apply stopped on error at an operation.');
+  const operations = [{ opId: 'op1', type: 'setproperties', qname: 'P.sq:a', status: 'failed' }];
+  assert.equal(F.errorMessage(wrapResult({ status: 'failed', message: "Batch apply stopped on error at op1 (setproperties P.sq:a): Unknown property 'label'.", operations })),
+    "Batch apply stopped on error at an operation (setproperties): Unknown property 'label'.");
+  // an operation the agent typed, an id with an operation in it: nothing of the cause
+  assert.equal(F.errorMessage(wrapResult({ status: 'failed', message: "Batch apply stopped on error at x (create P.a): Dupont (zzz): Unsupported operation type: zzz.",
+    operations: [{ opId: 'x (create P.a): Dupont', type: 'zzz', status: 'failed' }] })), 'Batch apply stopped on error at an operation.');
+  assert.equal(F.errorMessage(wrapResult({ status: 'failed', message: "Batch apply stopped on error at x (create P.a): Dupont (create P.b): Unknown property 'label'." })),
+    'Batch apply stopped on error at an operation.');
 });
 
 test('from the Bridge events to the outbox: every form of the second trial is filed without a word of the project', () => {
@@ -2039,7 +2072,18 @@ test('a report of a failed run holds only words of a constant vocabulary, whatev
 
   // Our tools that run the project: their phrases, with the agent's names and the project's texts in them, as the engine
   // answers what the MCP threw (its attributes name lib_ConvertigoMCP).
-  const ours = cause => [
+  // the phrases the MCP's own code writes, when a checkout of it is here (tests/helpers/mcp-phrases.cjs)
+  const mcpWritten = cause => (MCP ? [
+    ['requestable-execute', MCP.scriptRefusal(cause)],
+    ['requestable-execute', MCP.sqlRefusal(cause)],
+    ['requestable-execute', MCP.signInRefusal()],
+    ['requestable-execute', MCP.beforeRefusal()],
+    ['requestable-execute', MCP.beforeTriesRefusal()],
+    ['sql-select', MCP.sqlSelectError(cause)],
+    ['sql-select', MCP.sqlConnectError(cause, 'secret')],
+    ['sql-select', MCP.sqlConnectError(cause, '')]
+  ] : []);
+  const ours = cause => mcpWritten(cause).concat([
     ['sql-select', 'sql-select: the database refused the statement: ' + cause + ' (nothing was changed; the connection is read-only).'],
     ['sql-select', 'sql-select: project DossierDupont is not loaded (project-list shows the loaded projects).'],
     ['sql-select', 'sql-select: connector Dupont is not an SQL connector of DossierDupont (its SQL connectors: Toulouse, Martin).'],
@@ -2061,7 +2105,7 @@ test('a report of a failed run holds only words of a constant vocabulary, whatev
     ['requestable-execute', 'Refused without running anything: this same run of Mairie.crm, with the same code and the same values, already failed 2 times in this conversation on this error, with nothing written since: "' + cause + '". Running it again as it is gives that error.'],
     ['requestable-execute', 'Refused without running anything: before[0] Mairie.login already answered an error in this conversation with these same values. Mairie.crm was not run.'],
     ['requestable-execute', cause]
-  ];
+  ]);
   const own = message => ({ code: '-1', message, details: 'A Javascript error has occured: Error: ' + message + ' (js/util.js#1262)',
     exception: 'com.twinsoft.convertigo.engine.EngineException', attr: { project: 'lib_ConvertigoMCP', sequence: 'tools_x', type: 'c8o' } });
   for (const value of forged) {
@@ -2167,4 +2211,79 @@ test('a report of a failed run holds only words of a constant vocabulary, whatev
     }
   }
   assert.ok(deep >= 9000, String(deep));
+});
+
+test('the refusals and errors lib_ConvertigoMCP writes, made by its own code, are said with their constant sentences', t => {
+  if (!MCP) {
+    t.skip('no checkout of c8oprj-lib-c8o-mcp with these scripts here: set CONVERTIGO_MCP_DIR');
+    return;
+  }
+  const { F } = feedback({ settings: { mode: 'ask' } });
+  const DATA = /Dupont|Toulouse|Mairie|bloqu|listDupont/;
+  const thrown = message => JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ code: '-1', message,
+    details: 'A Javascript error has occured: Error: ' + message + ' (js/util.js#1264)', exception: 'com.twinsoft.convertigo.engine.EngineException',
+    attr: { project: 'lib_ConvertigoMCP', sequence: 'tools_requestable_execute', type: 'c8o' } }) }], isError: true });
+  const said = (message, tool) => {
+    const reports = [
+      F.errorMessage(thrown(message), false, 'mcp__convertigo__' + tool),
+      F.errorMessage(thrown(message), true, 'mcp__convertigo__' + tool),
+      F.errorMessage(JSON.stringify({ status: 'failed', message: 'Batch call stopped on error at a (' + tool + '): ' + message + '.',
+        calls: [{ index: 0, callId: 'a', tool, status: 'failed' }] }), false, 'mcp__convertigo__batch-call')
+        .replace(/^Batch call stopped on error at a call \([a-z-]+\): /, '')
+    ];
+    for (const report of reports) {
+      assert.ok(!DATA.test(report) && !DATA.test(F.template(report, [], [])), tool + ' => ' + report);
+    }
+    return reports;
+  };
+  // the refusals to run again a run that failed (js/util.js, js/before_guard.js), "Refused once," or not: no run's error
+  const cause = 'Step Mairie.sq:crm.st:Script (SimpleStep) failed: SyntaxError: missing ; before statement Client Dupont bloqué';
+  const refused = {
+    [MCP.scriptRefusal(cause)]: 'the same run, with the same code and values, already failed in this conversation.',
+    [MCP.sqlRefusal(cause)]: 'the same SQL with the same values already failed in this conversation.',
+    [MCP.signInRefusal()]: 'a sign-in with these values already answered an error in this conversation.',
+    [MCP.beforeRefusal()]: 'a sign-in with these values already answered an error in this conversation.',
+    [MCP.beforeTriesRefusal()]: 'a sign-in already answered an error several times in this conversation with different values.'
+  };
+  for (const [message, sentence] of Object.entries(refused)) {
+    assert.match(message, /^Refused(?: once,)? without running anything: /);
+    for (const report of said(message, 'requestable-execute')) {
+      assert.equal(report, 'Refused without running anything: ' + sentence, message.slice(0, 80));
+    }
+  }
+  // the database's error sql-select relays: its family, never its text
+  const families = [
+    ['unexpected token: FORM required: FROM', 'SQL syntax error'],
+    ['unexpected end of statement', 'incomplete statement'],
+    ['expression not in aggregate or GROUP BY columns: PUBLIC.CLIENTS.NOM in statement [select nom, count(*) from clients]', 'column not in GROUP BY'],
+    ['data exception: invalid character value for cast', 'value cannot be converted'],
+    ['incompatible data types in combination', 'incompatible types in comparison'],
+    ['ERROR: syntax error at or near "form"', 'SQL syntax error'],
+    ['ERROR: syntax error at end of input', 'incomplete statement'],
+    ['ERROR: column "clients.nom" must appear in the GROUP BY clause or be used in an aggregate function', 'column not in GROUP BY'],
+    ['ERROR: invalid input syntax for type integer: "Dupont"', 'value cannot be converted'],
+    ['ERROR: operator does not exist: integer = character varying', 'incompatible types in comparison'],
+    ['Client Dupont bloqué, contacter Mme Martin', '']
+  ];
+  for (const [dbError, family] of families) {
+    const message = MCP.sqlSelectError('java.sql.SQLSyntaxErrorException: ' + dbError);
+    const expected = 'database error' + (family ? ': ' + family : '') + '.';
+    const [first, second, batched] = said(message, 'sql-select');
+    assert.equal(first, 'Query of the project failed: ' + expected, dbError);
+    assert.equal(second, first);
+    assert.equal(batched, expected, dbError);
+    // the same error of a transaction run by requestable-execute says the same family
+    const run = F.errorMessage(JSON.stringify({ result: { requestable: 'Mairie.crm', status: 'error', error: { code: '-1', message: dbError,
+      exception: 'java.sql.SQLSyntaxErrorException', attr: { project: 'Mairie', type: 'project' } } } }), false, 'mcp__convertigo__requestable-execute');
+    if (family) {
+      assert.match(run, new RegExp(': ' + family + '\\.$'), dbError + ' => ' + run);
+    }
+  }
+  for (const password of ['secret', '']) {
+    const [report] = said(MCP.sqlConnectError('java.sql.SQLException: Client Dupont refused', password), 'sql-select');
+    assert.match(report, /^sql-select: could not connect to the database of the connector/);
+  }
+  // a batch's stop is read with the tools of the MCP: every one of them is in the closed list
+  const known = new Set(F.reportVocabulary().tools);
+  assert.deepEqual(MCP.tools.filter(tool => !known.has(tool)), []);
 });

@@ -1177,7 +1177,11 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     [/\bforeign key\b|\bcl[eé] [eé]trang[eè]re\b/i, "foreign key violation"],
     [/\bNOT NULL\b|\bnot-null\b|\bnull value in column\b|\bcannot be null\b|\bne peut pas [eê]tre null\b|\bvaleur NULL\b/i, "null value not allowed"],
     [/\bcheck constraint\b|\bcontrainte de v[eé]rification\b/i, "check constraint violation"],
-    [/\bsyntax to use near\b|\bsyntax error\b|\berreur de syntaxe\b|\bunexpected token\b|\bunexpected end of statement\b/i, "SQL syntax error"],
+    [/\bunexpected end of (?:statement|command|input|SQL)\b|\bsyntax error at end of input\b|\bincomplete (?:statement|input|command)\b|\bfin de l'instruction\b/i, "incomplete statement"],
+    [/\bnot in aggregate or GROUP BY\b|\bmust appear in the GROUP BY clause\b|\bisn't in GROUP BY\b|\bnot contained in either an aggregate function or the GROUP BY clause\b|\bnot a GROUP BY expression\b|\bincompatible with sql_mode=only_full_group_by\b/i, "column not in GROUP BY"],
+    [/\binvalid character value for cast\b|\binvalid input syntax for\b|\bConversion failed when converting\b|\bTruncated incorrect\b|\bIncorrect [A-Za-z]+ value\b|\binvalid number\b|\bdata exception: invalid\b|\bcannot be cast to\b|\bcannot cast\b/i, "value cannot be converted"],
+    [/\bincompatible data types? in (?:combination|operation)\b|\boperator does not exist\b|\bdata types? [\s\S]{1,60}? (?:are|is) incompatible\b|\binconsistent datatypes\b|\bcannot compare\b/i, "incompatible types in comparison"],
+    [/\bsyntax to use near\b|\bsyntax error\b|\berreur de syntaxe\b|\bunexpected token\b|\bunknown token\b/i, "SQL syntax error"],
     [/\bobject not found\b|\btype not found\b|\bdoes not exist\b|\bn'existe pas\b|\bunknown column\b|\btable or view does not exist\b/i, "object not found"],
     [/\bdata truncation\b|\btoo long\b|\btrop longue?\b/i, "value too long"],
     [/\bdeadlock\b/i, "deadlock"]
@@ -1239,10 +1243,11 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
   // A refusal of the MCP to run again a run that already failed (js/repeated_failure.js, js/before_guard.js): no error of
   // the project, whatever cause it quotes.
   var REPEAT_REFUSALS = [
-    [/^Refused without running anything: [\s\S]*? already failed in this conversation with this same SQL\b/, "Refused without running anything: the same SQL with the same values already failed in this conversation."],
-    [/^Refused without running anything: (?:this same run of |the engine could not compile the script of )/, "Refused without running anything: the same run, with the same code and values, already failed in this conversation."],
-    [/^Refused without running anything: [\s\S]*? already answered an error\b/, "Refused without running anything: a sign-in with these values already answered an error in this conversation."],
-    [/^Refused without running anything: /, "Refused without running anything."]
+    [/^Refused(?: once,)? without running anything: [\s\S]*? already failed in this conversation with this same SQL\b/, "Refused without running anything: the same SQL with the same values already failed in this conversation."],
+    [/^Refused(?: once,)? without running anything: (?:this same (?:run|call) of |the engine could not compile the script of )/, "Refused without running anything: the same run, with the same code and values, already failed in this conversation."],
+    [/^Refused(?: once,)? without running anything: [\s\S]*? already answered an error \d+ times\b/, "Refused without running anything: a sign-in already answered an error several times in this conversation with different values."],
+    [/^Refused(?: once,)? without running anything: [\s\S]*? already answered an error\b/, "Refused without running anything: a sign-in with these values already answered an error in this conversation."],
+    [/^Refused(?: once,)? without running anything: /, "Refused without running anything."]
   ];
 
   function repeatRefusal(text) {
@@ -1294,7 +1299,15 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     var family;
     var detail = [];
     var template = "";
-    if (THROWN_SCRIPT_ERROR.test(all) || /JavaScriptException\b/.test(exceptions)) {
+    if (run.database === true) {
+      // a text the tool relays as its database's (sql-select): said by the database families only
+      family = RUN_FAMILIES.database;
+      var relayedCode = sqlCode(all, false);
+      if (relayedCode.length) {
+        detail.push(relayedCode);
+      }
+      template = knownTemplate(DATABASE_TEMPLATES, texts);
+    } else if (THROWN_SCRIPT_ERROR.test(all) || /JavaScriptException\b/.test(exceptions)) {
       family = RUN_FAMILIES.thrown;
     } else if (PROJECT_ERROR_STEPS.test(stepKind)) {
       family = RUN_FAMILIES.errorStep;
@@ -1355,7 +1368,6 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
   // <call> (<requestable>): <cause>; ... (+N more in calls[].errors).", then the changes it did not apply: "Not applied:
   // <call>: <text>; ...". The call ids are the agent's (any text), the causes and texts the project's: only the number of
   // the runs and their families are sent, and that some changes were not applied.
-  var SEGMENT_BOUNDARY = / Runs that answered an error: | Not applied: /;
   var LISTED_RUN = /(?:^|; )[^;]*? \([A-Za-z0-9_.:-]+\): /g;
   var BATCH_PHRASES = {
     runs: "Runs that answered an error:",
@@ -1364,11 +1376,117 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     stoppedCall: "Batch call stopped on error at a call",
     stoppedOperation: "Batch apply stopped on error at an operation"
   };
-  var BATCH_CALL_STOPPED = /^Batch call stopped on error at ([\s\S]*?) \(([a-z][a-z0-9_-]{1,60})\): /;
-  var BATCH_APPLY_STOPPED = /^Batch apply stopped on error at ([\s\S]*?) \(([a-z][A-Za-z0-9_-]{0,60})(?: [^()]*(?:\([^()]*\)[^()]*)*)?\): /;
+  // The tools of lib_ConvertigoMCP (its tools_* sequences, the retired ones included): the only names a batch's stop is
+  // read with. The agent writes the tool of each call of a batch, and the id of the call: any other name in parentheses
+  // is its text.
+  var MCP_TOOLS = [
+    "answer-page", "attachment-read", "batch-call", "browser-verify", "business-sequence-create", "crud-proof",
+    "crud-status", "databaseobject-copy", "databaseobject-delete", "databaseobject-move", "databaseobject-rename",
+    "databaseobject-schema", "databaseobject-search", "databaseobject-tree-apply", "databaseobject-tree-get",
+    "image-describe", "log-view", "marketplace-describe", "marketplace-import", "marketplace-list",
+    "mobile-builder-build", "mobile-builder-open", "next-steps", "ngx-page-create", "ngx-theme-apply",
+    "nocode-app-create", "nocode-attachment-read", "nocode-baserow-catalog-list", "nocode-baserow-rows-create",
+    "nocode-baserow-rows-delete", "nocode-baserow-rows-list", "nocode-baserow-rows-update",
+    "nocode-baserow-schema-apply", "nocode-baserow-schema-get", "nocode-decision-ask", "nocode-form-compile",
+    "nocode-form-contract-get", "nocode-form-create", "nocode-form-edit", "nocode-form-get", "nocode-form-list",
+    "nocode-form-preview-capture", "nocode-form-preview-inspect", "nocode-form-publish", "nocode-form-pwa-update",
+    "nocode-form-update", "nocode-form-validate", "nocode-form-version-create", "nocode-group-create",
+    "nocode-group-list", "nocode-group-member-add", "nocode-publish-ask", "nocode-report-create",
+    "nocode-requests-update", "nocode-validation-ask", "nocode-workflow-create", "nocode-workflow-form-create",
+    "nocode-workflow-get", "nocode-workflow-list", "nocode-workflow-publish", "nocode-workflow-update",
+    "palette-describe", "palette-list", "project-brief", "project-changes", "project-delete", "project-js-get",
+    "project-js-set", "project-lint", "project-list", "project-list-symbols", "project-notes-write",
+    "project-reload", "project-save", "project-security-audit", "project-source-sync", "rag-query",
+    "report-create", "requestable-execute", "requestable-stub-get", "requestable-stub-set", "scheduler-apply",
+    "scheduler-list", "seed-proof", "skill-install", "sql-select", "sql-transaction-create", "subagent-run",
+    "tags-apply", "tags-get", "tigo-resources", "upsert-crud", "upsert-ngx-crud-kit", "viewer-sign-in",
+    "workflow-catalog", "workflow-draft-create", "workflow-draft-put", "workflow-get", "workflow-list",
+    "workflow-publish", "workflow-requests", "workflow-simulate", "workflow-validate"
+  ];
+  // The operations of databaseobject-tree-apply (js/databaseobject_batch.js).
+  var BATCH_OPERATIONS = ["create", "delete", "move", "setproperties", "upserttree"];
 
-  function runFamily(cause) {
-    return runReport({ texts: [cause] }, "x").replace(/^x: /, "").replace(/\.$/, "");
+  // The tool a call of a batch names, as batch-call maps it (sql-select, sql_select, sql.select), or "".
+  function mcpTool(name) {
+    var tool = String(name || "").toLowerCase().replace(/[._]/g, "-");
+    tool = tool === "facade-create" ? "business-sequence-create" : tool;
+    return MCP_TOOLS.indexOf(tool) !== -1 ? tool : "";
+  }
+
+  // The calls (batch-call) or operations (databaseobject-tree-apply) of a batch's answer, when it is whole: what the
+  // message of its stop is checked against. Never quoted.
+  function batchEntries(text) {
+    try {
+      var value = JSON.parse(text);
+      value = value && typeof value === "object" && value.result && typeof value.result === "object" && !value.calls && !value.operations
+        ? value.result : value;
+      var list = value && (value.calls || value.operations);
+      return Array.isArray(list) ? list : null;
+    } catch (_cut) {
+      return null;
+    }
+  }
+
+  // Where a batch stopped: "Batch call stopped on error at <id> (<tool>): <cause>", "Batch apply stopped on error at <id>
+  // (<operation> <qname>): <cause>". The agent writes the id, the tool and the operation, and may put anything in them,
+  // parentheses, colons and names of our tools included: no place of the message alone says where the cause starts. The
+  // stop is read with its cause only when one call (or operation) of the whole answer, with a tool (or an operation) of
+  // the closed lists, gives that exact start; else, when the message reads as a tool that runs the project at one place
+  // only, its cause is said as that tool's error is, in its closed vocabulary; else the batch is said to have stopped,
+  // without anything of its cause. null for another message.
+  function batchStop(message, text) {
+    var start = /^Batch (call|apply) stopped on error at /.exec(message);
+    if (!start) {
+      return null;
+    }
+    var call = start[1] === "call";
+    var phrase = call ? BATCH_PHRASES.stoppedCall : BATCH_PHRASES.stoppedOperation;
+    var entries = batchEntries(text) || [];
+    var read = [];
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i] && typeof entries[i] === "object" ? entries[i] : {};
+      var ids = [call ? entry.callId : entry.opId, (call ? "call " : "operation ") + (typeof entry.index === "number" ? entry.index : i)];
+      var name = call ? mcpTool(entry.tool) : (BATCH_OPERATIONS.indexOf(String(entry.type || "").toLowerCase()) !== -1 ? String(entry.type).toLowerCase() : "");
+      if (!name.length) {
+        continue;
+      }
+      for (var k = 0; k < ids.length; k++) {
+        if (typeof ids[k] !== "string" && typeof ids[k] !== "number") {
+          continue;
+        }
+        var expected = start[0] + ids[k] + " (" + (call ? String(entry.tool) : String(entry.type).toLowerCase());
+        if (message.indexOf(expected) !== 0) {
+          continue;
+        }
+        // an operation names its object: a QName, no spaces
+        var close = (call ? /^\): / : /^(?: [A-Za-z0-9_.:*-]*)?\): /).exec(message.substring(expected.length));
+        if (close) {
+          read.push({ name: name, from: expected.length + close[0].length });
+        }
+      }
+    }
+    if (read.length && read.every(function (r) { return r.name === read[0].name && r.from === read[0].from; })) {
+      return { call: call, tool: call ? read[0].name : "", prefix: phrase + " (" + read[0].name + "): ", from: read[0].from, cause: true };
+    }
+    if (call) {
+      var pattern = / \(([A-Za-z][A-Za-z0-9_.-]{0,60})\): /g;
+      var found = [];
+      var match;
+      while ((match = pattern.exec(message)) !== null) {
+        if (mcpTool(match[1]).length) {
+          found.push({ name: mcpTool(match[1]), end: match.index + match[0].length });
+        }
+        pattern.lastIndex = match.index + 1;
+      }
+      if (found.length === 1 && RUN_TOOLS.test(found[0].name)) {
+        return { call: true, tool: found[0].name, prefix: phrase + " (" + found[0].name + "): ", from: found[0].end, cause: true };
+      }
+    }
+    return { call: call, tool: "", prefix: phrase + ".", from: start[0].length, cause: false };
+  }
+
+  function runFamily(cause, database) {
+    return runReport({ texts: [cause], database: database === true }, "x").replace(/^x: /, "").replace(/\.$/, "");
   }
 
   function batchRuns(list) {
@@ -1394,36 +1512,27 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     return BATCH_PHRASES.runs + " " + runs + (families.length ? " (" + families.sort().join("; ") + ")" : "") + ".";
   }
 
-  // A batch's message: the call or operation it stopped at said without its id, the cause of a call that runs the project
-  // said as the tool's own error is (runToolMessage), the runs that answered an error by their number and families, the
-  // changes not applied without their texts. The rest is the message of our tool.
+  // A message of our tools, its batch phrases included: the call or operation a batch stopped at said without its id, the
+  // cause of a call that runs the project said as the tool's own error is (runToolMessage), the runs that answered an
+  // error by their number and families, the changes not applied without their texts. The rest is the message of our tool
+  // (ownToolMessage).
   function withoutBatchTexts(message, text) {
+    // a message that names what the agent typed or relays a text of the project is a constant, whatever follows
+    var constant = ownConstant(message);
+    if (constant.length) {
+      return constant;
+    }
     var at = message.search(/Batch (?:call|apply) stopped on error at /);
     if (at > 0 && !/Batch (?:call|apply) |Runs that answered an error|Not applied/.test(message.substring(0, at))) {
-      return message.substring(0, at) + withoutBatchTexts(message.substring(at), text);
+      return ownToolMessage(message.substring(0, at), text) + withoutBatchTexts(message.substring(at), text);
     }
-    // the stop first, on the whole message: its id may hold anything, the phrases of the tail included
-    var prefix = "";
-    var from = 0;
-    var stopTool = "";
-    var stopped = BATCH_CALL_STOPPED.exec(message);
-    var applied = stopped ? null : BATCH_APPLY_STOPPED.exec(message);
-    var untyped = stopped || applied ? null : /^Batch (call|apply) stopped on error at [\s\S]*?: /.exec(message);
-    if (stopped) {
-      stopTool = stopped[2];
-      prefix = BATCH_PHRASES.stoppedCall + " (" + stopped[2] + "): ";
-      from = stopped[0].length;
-    } else if (applied) {
-      prefix = BATCH_PHRASES.stoppedOperation + " (" + applied[2] + "): ";
-      from = applied[0].length;
-    } else if (untyped) {
-      prefix = (untyped[1] === "call" ? BATCH_PHRASES.stoppedCall : BATCH_PHRASES.stoppedOperation) + ": ";
-      from = untyped[0].length;
-    }
+    var stop = batchStop(message, text);
+    var prefix = stop ? stop.prefix : "";
+    var from = stop ? stop.from : 0;
     var runsAt = message.indexOf(" " + BATCH_PHRASES.runs + " ", from);
     var notAppliedAt = message.indexOf(" Not applied: ", from);
     var tailAt = runsAt === -1 ? notAppliedAt : (notAppliedAt === -1 ? runsAt : Math.min(runsAt, notAppliedAt));
-    var head = message.substring(from, tailAt === -1 ? message.length : tailAt);
+    var head = stop && !stop.cause ? "" : message.substring(from, tailAt === -1 ? message.length : tailAt);
     var tail = "";
     if (runsAt !== -1) {
       var runsEnd = message.lastIndexOf(" Not applied: ");
@@ -1432,13 +1541,43 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     if (notAppliedAt !== -1) {
       tail += " " + BATCH_PHRASES.notApplied;
     }
-    if (stopTool.length) {
+    if (stop && stop.cause) {
       var cause = head.replace(/\.$/, "");
-      var tool = stopTool.replace(/_/g, "-");
-      var said = RUN_TOOLS.test(tool) ? runToolMessage(cause, tool, "", null) : withoutAskedNames(withoutProjectStepTexts(cause, text));
+      var said = RUN_TOOLS.test(stop.tool) ? runToolMessage(cause, stop.tool, "", null) : ownToolMessage(cause, text);
       head = said.replace(/^(?:Run of a requestable failed|Query of the project failed): /, "").replace(/\.$/, "") + ".";
+    } else if (!stop) {
+      head = ownToolMessage(head, text);
     }
     return prefix + head + tail;
+  }
+
+  // Errors of our tools that name what the agent typed as a tool or an operation: a constant sentence.
+  var AGENT_NAMED_TEXTS = [
+    [/^Unknown tool\b[\s\S]*$/, "Unknown tool <name>."],
+    [/^Invalid tool identifier\b[\s\S]*$/, "Invalid tool identifier."],
+    [/^Unsupported operation type\b[\s\S]*$/, "Unsupported operation type."]
+  ];
+
+  // The message of one of our tools: a refusal to run again a run that failed, a constant sentence where it names what
+  // the agent typed or ends with a text of the project it relays, else its text with the steps of the project said as a
+  // run's error is and the names the agent asked for marked.
+  function ownToolMessage(message, text) {
+    var constant = ownConstant(message);
+    return constant.length ? constant : withoutAskedNames(withoutProjectStepTexts(message, text));
+  }
+
+  function ownConstant(message) {
+    var refusal = repeatRefusal(message);
+    if (refusal.length) {
+      return refusal;
+    }
+    for (var i = 0; i < AGENT_NAMED_TEXTS.length; i++) {
+      if (AGENT_NAMED_TEXTS[i][0].test(message)) {
+        return AGENT_NAMED_TEXTS[i][1];
+      }
+    }
+    var relayed = withoutRelayedProjectTexts(message);
+    return relayed !== message ? relayed : "";
   }
 
   function withoutProjectStepTexts(message, whole) {
@@ -1451,8 +1590,7 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
         continue;
       }
       var start = match.index + match[0].length;
-      var boundary = SEGMENT_BOUNDARY.exec(message.substring(start));
-      var end = boundary ? start + boundary.index : message.length;
+      var end = message.length;
       out += message.substring(from, match.index)
         + runReport({ texts: [message.substring(match.index, end), whole] }, "A step of the project failed");
       from = end;
@@ -1463,9 +1601,9 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
 
   // The names an agent asked for, which our own tools quote back in their errors ("There is no sequence named <what the
   // agent typed>", "Database object not found: <QName>"): a mark in their place, the rest of the error stays.
-  // A name is a quoted value, or words (a QName keeps its dots) up to a punctuation mark or a word that goes on with the
-  // sentence.
-  var ASKED_NAME = "(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s,;\"'<]*[^\\s,;:.\"'<](?:\\s(?!(?:in|for|exists?|already|under|was|is|has|does|of|at|on|with|from)\\b)[^\\s,;\"'<]*[^\\s,;:.\"'<])*)";
+  // A name is a quoted value, or what follows up to the end of the sentence (a QName keeps its dots): the agent may have
+  // typed any words, so none of them says where the name ends.
+  var ASKED_NAME = "(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\n]*?(?=\\.(?:\\s|$)|[,;](?:\\s|$)|\\n|$))";
   var ASKED_NAMES = [
     new RegExp("(\\bnamed\\s+)" + ASKED_NAME, "g"),
     new RegExp("(\\bnot found:\\s*)" + ASKED_NAME, "g")
@@ -1484,7 +1622,20 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
 
   // Our own libraries say whose error it is in its attributes ("attr": {"project": "lib_ConvertigoMCP"}): a refusal of the
   // tool that runs the project, thrown before any run.
-  var ATTR_PROJECT = /\\*"attr\\*"\s*:\s*\{[^{}]*?\\*"project\\*"\s*:\s*\\*"([A-Za-z0-9_-]+)\\*"/;
+  // Read at the first level of the answer (its error, or the error of its "result" envelope) only.
+  function attributeProject(text) {
+    var level = firstLevel(text);
+    var levels = [level, childLevel(level, "result")];
+    for (var i = 0; i < levels.length; i++) {
+      var error = levels[i] ? childLevel(levels[i], "error") : null;
+      var attr = error ? childLevel(error, "attr") : null;
+      if (attr && typeof attr.fields.project === "string") {
+        return attr.fields.project;
+      }
+    }
+    return "";
+  }
+  var RUNTIME_CALL_FAILED = "The agent runtime could not complete the call.";
 
   // The refusals and errors of the tools that run the project, by their fixed phrases (MCP js/util.js, js/before_guard.js,
   // js/repeated_failure.js, js/tools_sql_select.js): each is said with a constant sentence, never with the names the agent
@@ -1520,8 +1671,8 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     [/^sql-select: connector [\s\S]*? is not an SQL connector of /, "sql-select: the connector is not an SQL connector of the project."],
     [/^sql-select: [\s\S]*? has no SQL connector\.?$/, "sql-select: the project has no SQL connector."],
     [/^sql-select: could not connect to the database of connector [\s\S]*?: its password is empty on this Studio\b/, "sql-select: could not connect to the database of the connector: its password is empty on this Studio."],
-    [/^sql-select: could not connect to the database of connector [\s\S]*?: ([\s\S]*?)\. Calling sql-select again gives the same error\b[\s\S]*$/, "sql-select: could not connect to the database of the connector: $family."],
-    [/^sql-select: the database refused the statement: ([\s\S]*?)(?: \(nothing was changed; the connection is read-only\)\.?)?$/, "Query of the project failed: $family."]
+    [/^sql-select: could not connect to the database of connector [\s\S]*?: ([\s\S]*?)\. Calling sql-select again gives the same error\b[\s\S]*$/, "sql-select: could not connect to the database of the connector: $family.", true],
+    [/^sql-select: the database refused the statement: ([\s\S]*?)(?: \(nothing was changed; the connection is read-only\)\.?)?$/, "Query of the project failed: $family.", true]
   ];
   var RUN_TOOL_REFUSED = {
     "requestable-execute": "requestable-execute refused the call before running it.",
@@ -1536,7 +1687,8 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
   // it relays, else the text of a run lifted out of its envelope. own: the MCP threw it (its attributes say so).
   // Errors of our other tools that end with a text of the project they relay: their fixed part only.
   var RELAYED_PROJECT_TEXTS = [
-    [/^signInAs [\s\S]*? failed \(([a-z_]{1,40})\): [\s\S]*$/, "signInAs failed ($1): the message of the sign-in is not sent."],
+    [/^signInAs [\s\S]*? failed \((failed|error|refused|timeout|no_viewer|unreachable)\): [\s\S]*$/, "signInAs failed ($1): the message of the sign-in is not sent."],
+    [/^signInAs [\s\S]*? failed\b[\s\S]*$/, "signInAs failed: the message of the sign-in is not sent."],
     [/^visualiseur arrêté: dev\.ensure did not make the application ready\.[\s\S]*$/, "visualiseur arrêté: dev.ensure did not make the application ready."]
   ];
 
@@ -1558,7 +1710,7 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     for (var i = 0; i < OWN_RUN_REFUSALS.length; i++) {
       var match = OWN_RUN_REFUSALS[i][0].exec(message);
       if (match) {
-        return OWN_RUN_REFUSALS[i][1].replace("$family", match[1] !== undefined ? runFamily(match[1]) : "error");
+        return OWN_RUN_REFUSALS[i][1].replace("$family", match[1] !== undefined ? runFamily(match[1], OWN_RUN_REFUSALS[i][2] === true) : "error");
       }
     }
     if (own === true) {
@@ -1601,7 +1753,8 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
       javaClasses: Object.keys(JAVA_CLASS_SET),
       stepKinds: STEP_KINDS.slice(),
       jsErrorTypes: JS_ERROR_TYPES.slice(),
-      sqlState: knownSqlState
+      sqlState: knownSqlState,
+      tools: MCP_TOOLS.slice()
     };
   };
 
@@ -1614,6 +1767,9 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     // carries no text of the project.
     var runtimeOnly = F.runtimeFailure(text);
     var byRuntime = runtimeOnly && !TOOL_ANSWER_CODES[runtimeOnly.code];
+    // only the runtime's own envelope says so ({"type":"failure",...}): a code an answer holds is the tool's, or the project's
+    var envelope = firstLevel(String(preview == null ? "" : preview));
+    var runtimeEnvelope = envelope.fields.type === "failure" || firstLevel(text).fields.type === "failure";
     var status = failed === true ? { failed: true, wrapper: false, message: "" } : answerStatus(preview);
     if (!status.failed) {
       return "";
@@ -1630,16 +1786,14 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     if (status.run) {
       return runReport(status.run.read ? status.run : { texts: [message, text] }, RUN_HEADS[toolName] || RUN_HEADS["requestable-execute"]);
     }
-    if (RUN_TOOLS.test(toolName) && !byRuntime) {
-      var attrProject = ATTR_PROJECT.exec(text);
-      return runToolMessage(message, toolName, text, !!(attrProject && OWN_PROJECTS.test(attrProject[1])));
+    if (RUN_TOOLS.test(toolName)) {
+      if (byRuntime && runtimeEnvelope) {
+        // the call never reached its answer: the runtime's code says why, and no text of the call is sent
+        return RUNTIME_CALL_FAILED + " [" + runtimeOnly.code + "]";
+      }
+      return runToolMessage(message, toolName, text, OWN_PROJECTS.test(attributeProject(text)));
     }
-    // a refusal to run again a run that failed, relayed by another tool
-    var refusal = repeatRefusal(message);
-    if (refusal.length) {
-      return refusal;
-    }
-    message = withoutAskedNames(withoutProjectStepTexts(withoutBatchTexts(withoutRelayedProjectTexts(message), text), text));
+    message = withoutBatchTexts(message, text);
     // An agent runtime that could not complete the call says so in one generic sentence: its code names the cause. A call
     // the tool answered with an error (mcp_tool_error) says it in its own text.
     var runtime = message.length ? F.runtimeFailure(text) : null;
