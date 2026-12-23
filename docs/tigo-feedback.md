@@ -83,6 +83,22 @@ message is not the column "Position"); generic words (component types, common bu
 words of the product aside (runtime codes, the subtype of a failed Claude Code turn such as `error_during_execution`, Playwright's `initializeServer` or `locator.click`). Texts are cut (summary 500, template 300, comment
 1,000 characters).
 
+Values in the known forms of an error are masked too: the values a database error quotes (PostgreSQL's
+`Key (email, name)=(<values>)` and `Failing row contains (<values>)`, SQL Server's `key value is (<values>)`, the
+statement MySQL quotes after `near`, whose quotes are nested: `near <sql> at line N`), IBANs (`<iban>`), phone numbers
+(international, five pairs of digits, 3-3-4: `<phone>`) and runs of ten letters and digits or more with at least three
+digits and two letters, as a customer reference is (`<data>`). In a template, what nested quotes leave between two
+marks (`…Smith…Paris…`) is one value.
+
+Free text the customer's project raised cannot be masked safely. A script error the project threw (the engine's
+`A Javascript error has occured: <text>`, as opposed to its runtime and evaluation errors, which are Rhino's own
+messages) in the run of a requestable of the project (the `result` envelope `{requestable, status: "error", error}` of
+`requestable-execute`), or wrapped by the engine around a step (`Step: "<name>"`), is recognized by that form, never by
+its words. Its report says only what the engine and our tools say: `A step of the run threw a script error (SimpleStep):
+project text not sent.` A preview cut before the error's details, where the message is one our tools lifted from a step
+(`<text> (step <name>)`, `Step <qname> failed: <text>.`), is taken for project text. An error our own tool threw keeps
+its text. Over the 50 turns of the December test round, the distinct templates were 50 before and after this rule.
+
 The excerpt of a missing capability is the agent's own text, so it is masked further. It is the one clause that told the
 capability (sentences and clauses split at a mark followed by a space, so that an email or a URL stays whole), masked
 as an error template is, then every capitalized word but the first of the clause and the product's own (Tigo,

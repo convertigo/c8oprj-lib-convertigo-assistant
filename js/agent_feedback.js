@@ -286,6 +286,19 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     out = out.replace(/\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+\/=-]{8,}/gi, "$1 <secret>");
     out = out.replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "<secret>");
     out = out.replace(/((?:password|passwd|pwd|secret|token|apikey|api_key|authorization)["']?\s*[:=]\s*["']?)[^\s"',;]+/gi, "$1<secret>");
+    // The values a database error quotes in its known forms: PostgreSQL's "Key (email, name)=(...)" and "Failing row
+    // contains (...)", SQL Server's "The duplicate key value is (...)", and the statement MySQL quotes after "near",
+    // whose own quotes are nested ("near ''Smith', 'Paris')' at line 1").
+    out = out.replace(/(\)\s*=\s*)\((?:[^()]|\([^()]*\))*\)/g, "$1(<values>)");
+    out = out.replace(/(\b(?:row contains|value is)\s*)\((?:[^()]|\([^()]*\))*\)/gi, "$1(<values>)");
+    out = out.replace(/(\bnear\s+)'[^\n]*'(?=\s+at line\b)/g, "$1<sql>");
+    // An IBAN, with or without its spaces, then a phone number: international (+33 or 0033), or five pairs of digits
+    // (06 12 34 56 78), or 3-3-4 digits (555 123 4567). Before the addresses: five pairs with dots are no IP address.
+    out = out.replace(/\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b/g, "<iban>");
+    out = out.replace(/(?:\+|\b00)\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,6}(?!\d)/g, function (number) {
+      return number.replace(/\D/g, "").length >= 8 ? "<phone>" : number;
+    });
+    out = out.replace(/\b\d{2}(?:[ .-]\d{2}){4}\b|\b\d{3}[ .-]\d{3}[ .-]\d{4}\b/g, "<phone>");
     // A loopback address names no system of the customer and tells a local server (a closed port of the Studio's
     // browser): it stays, its port goes.
     out = out.replace(/\b(\d{1,3}(?:\.\d{1,3}){3})(:\d+)?\b/g, function (all, ip, port) {
@@ -303,6 +316,12 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     // "/", stays readable.
     out = out.replace(/[A-Za-z0-9+\/_-]{40,}={0,2}/g, function (value) {
       return /\d/.test(value) && /[A-Za-z]/.test(value) ? "<data>" : value;
+    });
+    // A shorter run of letters and digits mixed, as a customer reference, an account or a licence plate number is
+    // (CLT2024AB993): ten characters or more with at least three digits and two letters. A name joined with "_" or "." is
+    // no run: SYS_FK_13821 stays.
+    out = out.replace(/(^|[^A-Za-z0-9_.<])([A-Za-z0-9]{10,})(?![A-Za-z0-9_])/g, function (all, before, value) {
+      return /(?:\D*\d){3}/.test(value) && /(?:[^A-Za-z]*[A-Za-z]){2}/.test(value) ? before + "<data>" : all;
     });
     var list = (names || []).filter(function (name) {
       return trim(name).length >= 3;
@@ -391,6 +410,8 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     // A loopback address the masking kept (127.0.0.1:<port>).
     text = text.replace(/\b(?:127(?:\.\d{1,3}){3}|0\.0\.0\.0)\b/g, protect);
     text = text.replace(/'[^']*'|"[^"]*"|`[^`]*`|«[^»]*»|“[^”]*”/g, "…");
+    // Nested quotes pair the wrong way and leave what they held between two marks ("…Smith…Paris…"): one value.
+    text = text.replace(/…(?:[^\s…]{1,80}…)+/g, "…");
     // The customer's own names: qualified names (PcaUpdateTracker.pg:Home), snake_case and camelCase identifiers.
     // Product class names (SimpleStep, SqlTransaction) and the words of the Playwright MCP stay readable.
     text = text.replace(/(?:<project>|\b[A-Za-z_]\w*)(?:[.:][\w*]+)+\b/g, function (name) {
@@ -761,11 +782,80 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
       answer = firstLevel(withoutPlanSync(inner));
     }
     var status = levelFailure(answer);
+    var level = answer;
     var envelope = childLevel(answer, "result");
     if (!status && envelope) {
       status = levelFailure(envelope);
+      level = envelope;
+    }
+    if (status && level.keys.indexOf("requestable") !== -1) {
+      status.run = runError(level);
     }
     return status || { failed: false, wrapper: false, message: "" };
+  }
+
+  // The error of a run of the customer's own requestable, as requestable-execute answers it ({"requestable":...,
+  // "status":"error","error":{message, details, exception, failure: {step, exception}}}): what the engine and our tools
+  // say of it. Its texts may be the project's own.
+  function runError(level) {
+    var error = childLevel(level, "error");
+    if (!error) {
+      return { read: false };
+    }
+    var failure = childLevel(error, "failure");
+    var field = function (from, name) {
+      return from && typeof from.fields[name] === "string" ? from.fields[name] : null;
+    };
+    return {
+      read: true,
+      message: field(error, "message"),
+      details: field(error, "details"),
+      engineMessage: field(error, "engineMessage"),
+      exception: field(error, "exception"),
+      failureStep: field(failure, "step"),
+      failureException: field(failure, "exception")
+    };
+  }
+
+  // A script error the project threw (throw new Error("..."), throw "..."): the engine gives it as "A Javascript error
+  // has occured: <the project's text>", its runtime and evaluation errors as "A Javascript runtime|evaluation error has
+  // occured" with Rhino's own message. Wrapped by the engine around a step ('Step: "<name>"'), or the error of a run of the
+  // customer's requestable, that text is the project's: free text, which no masking can make safe.
+  var THROWN_SCRIPT_ERROR = /A Javascript error has occured: /;
+  var STEP_WRAPPER = /\bStep: "[^"\n]+"/;
+  // How our tools give that text once lifted from the details: "<text> (step <name>)" (MCP up to 0.2.27) or "Step <qname>
+  // failed: <text>." (MCP 0.2.28).
+  var LIFTED_STEP_MESSAGE = /^Step \S[\s\S]* failed: |\(step [^()]+\)\.?$/;
+
+  function projectThrown(run, message) {
+    if (THROWN_SCRIPT_ERROR.test(message) && STEP_WRAPPER.test(message)) {
+      return true;
+    }
+    if (!run) {
+      return false;
+    }
+    if (!run.read) {
+      // a cut answer that names a run and no error object: nothing tells whose text it is
+      return LIFTED_STEP_MESSAGE.test(message);
+    }
+    var texts = [run.message, run.details, run.engineMessage];
+    for (var i = 0; i < texts.length; i++) {
+      if (texts[i] !== null && THROWN_SCRIPT_ERROR.test(texts[i])) {
+        return true;
+      }
+    }
+    if (/JavaScriptException$/.test(run.exception || "") || /JavaScriptException$/.test(run.failureException || "")) {
+      return true;
+    }
+    // the details cut away from the preview: a message our tools lifted from a step may be the project's text
+    return run.details === null && run.failureException === null && LIFTED_STEP_MESSAGE.test(message);
+  }
+
+  // What a report says of a script error the project threw: only what the engine and our tools say (the run failed in
+  // a step, the kind of that step), never the project's text.
+  function projectThrownMessage(run) {
+    var step = run && run.read ? /\(([A-Z][A-Za-z]*Step)\)/.exec(run.failureStep || "") : null;
+    return "A step of the run threw a script error" + (step ? " (" + step[1] + ")" : "") + ": project text not sent.";
   }
 
   F.errorMessage = function (preview, failed) {
@@ -780,6 +870,9 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     // The message the failing level gives, else the one the answer names; an MCP result marked isError whose text is no
     // JSON answer: that text is the error.
     var message = status.message || namedErrorMessage(text, failed === true || status.wrapper);
+    if (message.length && projectThrown(status.run, message)) {
+      return projectThrownMessage(status.run);
+    }
     // An agent runtime that could not complete the call says so in one generic sentence: its code names the cause. A call
     // the tool answered with an error (mcp_tool_error) says it in its own text.
     var runtime = message.length ? F.runtimeFailure(text) : null;

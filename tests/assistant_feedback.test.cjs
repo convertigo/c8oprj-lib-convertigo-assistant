@@ -1602,3 +1602,65 @@ test('from the Bridge events to the outbox: a failed tree-apply, batch-call and 
   assert.match(reports[1][1], /^Batch apply stopped on error at /);
   assert.equal(reports[2][1], 'An exception occured while executing step');
 });
+
+test('a database error keeps its form, not the values it quotes; an IBAN, a phone number and a reference are masked', () => {
+  const { F } = feedback();
+  const cases = [
+    // PostgreSQL, a value list in nested quotes (MySQL), SQL Server
+    ['Key (email, nom)=(jean.dupont@example.org, Dupont) already exists.', 'Key (email, nom)=(<values>) already exists.'],
+    ['Failing row contains (12, Dupont, (3, 4), null).', 'Failing row contains (<values>).'],
+    ['The duplicate key value is (jean, Dupont).', 'The duplicate key value is (<values>).'],
+    ["You have an error in your SQL syntax; check the manual near ''Dupont', 'Toulouse')' at line 1", 'You have an error in your SQL syntax; check the manual near <sql> at line N'],
+    ['Le client "Jean "Dupont" Toulouse" n\'existe pas', 'Le client … n\'existe pas'],
+    ['IBAN FR7630006000011234567890189 or FR76 3000 6000 0112 3456 7890 189', 'IBAN <iban> or <iban>'],
+    ['tel 06 12 34 56 78, 06.12.34.56.78, +33 6 12 34 56 78, 0033612345678, 555-123-4567', 'tel <phone>, <phone>, <phone>, <phone>, <phone>'],
+    ['Reference CLT2024AB993 refused', 'Reference <data> refused']
+  ];
+  for (const [message, template] of cases) {
+    assert.equal(F.template(message, [], []), template, message);
+  }
+  for (const leak of ['Dupont', 'Toulouse', 'jean', 'FR76', '12 34', 'CLT2024']) {
+    assert.ok(!cases.some(([message]) => F.template(message, [], []).includes(leak)), leak);
+  }
+  // What the engine and the database name stay: constraint names, tables, versions, short numbers and offsets.
+  assert.equal(F.template('integrity constraint violation: foreign key no parent ; SYS_FK_13821 table: NOTIFICATION', [], []),
+    'integrity constraint violation: foreign key no parent ; SYS_FK_13821 table: NOTIFICATION');
+  assert.equal(F.redact('Convertigo 8.4.6, offset +1200, port 18080, C8Oforms 2.4.0'), 'Convertigo 8.4.6, offset +1200, port 18080, C8Oforms 2.4.0');
+});
+
+test('a script error the project threw is reported without its text: only that a step of the run threw, and its kind', () => {
+  const { F } = feedback({ settings: { mode: 'ask' } });
+  const thrown = 'Unable to evaluate step expression code for \'expression\' property or variable.\nStep: "logic (priority:1793393900247)"\n'
+    + 'A Javascript error has occured: Error: Client Jean Dupont introuvable, tel 06 12 34 56 78, IBAN FR7630006000011234567890189 (expression#4)';
+  const runtime = thrown.replace(/A Javascript error has occured: [^\n]*/, 'A Javascript runtime error has occured at line 4, column 0: TypeError: Cannot find function sendMail. (expression#4)');
+  const answer = (error) => JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ result: { requestable: 'PcaUpdateTracker.notify', status: 'error', truncated: false, error } }) }], isError: false });
+  const project = 'A step of the run threw a script error: project text not sent.';
+  // requestable-execute up to MCP 0.2.27 ("<text> (step <name>)"), from 0.2.28 ("Step <qname> failed: <text>.", with the
+  // kind of the step), and the engine's generic message alone with its details
+  assert.equal(F.errorMessage(answer({ code: '-1', message: 'Client Jean Dupont introuvable (step logic)', details: thrown })), project);
+  assert.equal(F.errorMessage(answer({ code: '-1', message: 'Step PcaUpdateTracker.sq:notify.st:logic (SimpleStep) failed: Client Jean Dupont introuvable.',
+    details: thrown, failure: { step: 'PcaUpdateTracker.sq:notify.st:logic (SimpleStep)', cause: 'Client Jean Dupont introuvable' } })),
+    'A step of the run threw a script error (SimpleStep): project text not sent.');
+  assert.equal(F.errorMessage(answer({ code: '-1', message: 'An exception occured while executing step', details: thrown })), project);
+  // thrown in Java terms, and a preview cut before the details
+  assert.equal(F.errorMessage(answer({ code: '-1', message: 'Client Jean Dupont introuvable', exception: 'org.mozilla.javascript.JavaScriptException' })), project);
+  const cut = answer({ code: '-1', message: 'Client Jean Dupont introuvable (step logic)', details: thrown });
+  assert.equal(F.errorMessage(cut.substring(0, cut.indexOf('details') + 20)), project);
+  // the engine's wrapper of a step around a thrown error, in any answer
+  assert.equal(F.errorMessage(JSON.stringify({ status: 'error', message: thrown })), project);
+  // What the engine says stays: a runtime error of Rhino (masked as usual), an SQL cause, a refusal of the engine.
+  assert.equal(F.template(F.errorMessage(answer({ code: '-1', message: 'Step PcaUpdateTracker.sq:notify.st:logic (SimpleStep) failed: TypeError: Cannot find function sendMail.', details: runtime })), ['PcaUpdateTracker'], []),
+    'Step <name> (SimpleStep) failed: TypeError: Cannot find function <name>.');
+  assert.equal(F.errorMessage(answer({ code: '-1', message: 'Authentication required', details: '' })), 'Authentication required');
+  assert.equal(F.template(F.errorMessage(answer({ code: '-1', message: 'Could not execute the SQL query. Cause: Key (email)=(jean@example.org) already exists.' })), [], []),
+    'Could not execute the SQL query. Cause: Key (email)=(<values>) already exists.');
+  // An error our own tool threw keeps its text: it is not the run of a requestable of the project.
+  assert.equal(F.errorMessage(JSON.stringify({ code: '-1', message: 'A Javascript error has occured: Error: business-sequence-create: invalid spec, nothing was created.' })),
+    'A Javascript error has occured: Error: business-sequence-create: invalid spec, nothing was created.');
+  // The report filed for it says nothing of the project's text.
+  F.collectToolError({ tool: 'mcp__convertigo__requestable-execute', message: F.errorMessage(answer({ code: '-1', message: 'Client Jean Dupont introuvable (step logic)', details: thrown })) });
+  const pending = F.pending();
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].finding.template, project);
+  assert.ok(!/Dupont|introuvable|FR76|logic/.test(JSON.stringify(pending)));
+});
