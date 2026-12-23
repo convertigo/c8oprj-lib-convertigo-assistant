@@ -22818,6 +22818,12 @@ title: Tigo
                             - xmlizable: 
                               - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
                               - MobileSmartSourceType: plain:1
+                        ↓Value [ngx.components.UIAttribute-1797000000372]: 
+                          attrName: '[value]'
+                          attrValue: 
+                            - xmlizable: 
+                              - ↑classname: com.twinsoft.convertigo.beans.ngx.components.MobileSmartSourceType
+                              - MobileSmartSourceType: 'script:(interaction.answers && interaction.answers[question.key] && interaction.answers[question.key].other) || '''''
                         ↓Placeholder [ngx.components.UIAttribute-1797000000373]: 
                           attrName: '[placeholder]'
                           attrValue: 

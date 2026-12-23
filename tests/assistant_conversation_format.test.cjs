@@ -588,6 +588,10 @@ test('the interaction cards sit in the work log above the live card, with a text
   assert.match(yaml, /↓InteractionLoop \[[^\n]+\n\s+directiveItemName: interaction[\s\S]{0,300}script:this\.panelInteractionsOf\(item\)/);
   assert.ok(yaml.indexOf('↓InteractionLoop [') < yaml.indexOf('↓LiveIf [ngx.components.UIControlDirective-1792254383271]'));
   assert.match(yaml, /↓Other \[[^\n]+\n\s+beanData: '\{"ionBean":"DivTag"\}'\n\s+tagName: textarea/, 'Convertigo closes an input, which Angular refuses');
+  // The generated textarea holds a line break between its tags, which hid the "Other answer…" placeholder: its value is
+  // bound to the answer the user typed, empty at first.
+  const other = yaml.slice(yaml.indexOf('tagName: textarea'), yaml.indexOf('↓Placeholder', yaml.indexOf('tagName: textarea')));
+  assert.match(other, /attrName: '\[value\]'[\s\S]*script:\(interaction\.answers && interaction\.answers\[question\.key\] && interaction\.answers\[question\.key\]\.other\) \|\| ''''/);
   assert.match(yaml, /attrName: \(click\)[\s\S]{0,300}script:this\.runInteractionAction\(interaction, action\)/);
   assert.match(yaml, /script:this\.interactionQuestionClass\(interaction, question\)/, 'the missing questions are marked');
   assert.match(yaml, /script:this\.interactionOptionClass\(interaction, question, option\)/);
