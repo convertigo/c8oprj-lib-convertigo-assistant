@@ -277,6 +277,14 @@ rediscovering the same context.
   running-turn check to the first save: two sends at once otherwise both wrote the conversation and the busy one put
   back the state from before it, over the other's turn. Cover with `node --test tests/assistant_send_lock.test.cjs`.
 
+- The Bridge's guard against a tool failing the same way again and again (`warning` `tool_loop_noted` then
+  `tool_loop_stopped`, `phase: "turn/loop"`, with `tool`, `count`, `error`): `rememberBridgeWarning` keeps it on the
+  run (`state.toolLoop`), the work log says its `progress/message` lines in the user's language
+  (`toolLoopProgressText`, `TOOL_LOOP_TEXTS` in fr, en, it, es) instead of the Bridge's English, and a stopped turn ends
+  as a stopped turn (`endTurnOnToolLoop`: status `cancelled`, the page's amber line), whether the runtime ends it with
+  `turn/end` or an error, with why, which action, the last error and what the user can do; never "the task is
+  complete". Cover with `node --test tests/assistant_tool_loop.test.cjs`.
+
 ## UI Expectations
 
 - Studio only (the Eclipse view and the Web Studio of a Studio engine, never No Code

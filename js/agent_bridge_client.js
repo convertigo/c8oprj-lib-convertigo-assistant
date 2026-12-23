@@ -10124,7 +10124,115 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         appendRunDetail(state, { kind: "proof", proof: proof });
       }
     }
+    var reason = trim(data.reason);
+    if (reason === "tool_loop_noted" || reason === "tool_loop_stopped") {
+      state.toolLoop = {
+        runid: String(state.runid || ""),
+        stopped: reason === "tool_loop_stopped",
+        tool: toolLoopToolName(data.tool),
+        count: Math.max(0, Math.floor(Number(data.count) || 0)),
+        error: trim(String(data.error == null ? "" : data.error).replace(/\s+/g, " "))
+      };
+    }
     collectFeedbackBridgeWarning(state, data);
+  }
+
+  // The guard of the Agent Bridge against a tool failing the same way again and again (bridge-contract.md "Boucle
+  // d'echecs"): at the 4th identical failure it interrupts the agent's step and tells it to change its approach
+  // (tool_loop_noted); when the same failure comes again it stops the turn (tool_loop_stopped). The Bridge's own lines
+  // are English and for the agent: the panel says it in the user's language, and a stopped turn is not a completed one.
+  var TOOL_LOOP_TEXTS = {
+    fr: {
+      stopped: "Tigo s'est arr\u00eat\u00e9 : la m\u00eame action \u00e9chouait en boucle ({tool}, {count} fois de suite avec la m\u00eame erreur), et continuer n'aurait rien donn\u00e9 de plus. "
+        + "Vous pouvez lui indiquer une autre fa\u00e7on de faire, lui donner l'information qui lui manque, ou corriger ce que signale l'erreur, puis renvoyer votre demande.",
+      lastError: "Derni\u00e8re erreur : {error}",
+      noted: "{tool} a \u00e9chou\u00e9 {count} fois de suite avec la m\u00eame erreur : Tigo a \u00e9t\u00e9 interrompu et invit\u00e9 \u00e0 changer d'approche.",
+      stoppedLine: "{tool} a encore \u00e9chou\u00e9 de la m\u00eame fa\u00e7on : le tour est arr\u00eat\u00e9.",
+      action: "une action"
+    },
+    en: {
+      stopped: "Tigo stopped: the same action kept failing ({tool}, {count} times in a row with the same error), and going on would not have helped. "
+        + "You can tell it another way to do it, give it the information it lacks, or fix what the error points to, then send your request again.",
+      lastError: "Last error: {error}",
+      noted: "{tool} failed {count} times in a row with the same error: Tigo was interrupted and asked to change its approach.",
+      stoppedLine: "{tool} failed the same way again: the turn is stopped.",
+      action: "an action"
+    },
+    it: {
+      stopped: "Tigo si \u00e8 fermato: la stessa azione continuava a fallire ({tool}, {count} volte di seguito con lo stesso errore), e continuare non sarebbe servito. "
+        + "Puoi indicargli un altro modo di procedere, dargli l'informazione che gli manca o correggere ci\u00f2 che l'errore segnala, poi inviare di nuovo la richiesta.",
+      lastError: "Ultimo errore: {error}",
+      noted: "{tool} \u00e8 fallito {count} volte di seguito con lo stesso errore: Tigo \u00e8 stato interrotto e invitato a cambiare approccio.",
+      stoppedLine: "{tool} \u00e8 fallito di nuovo allo stesso modo: il turno \u00e8 stato interrotto.",
+      action: "un'azione"
+    },
+    es: {
+      stopped: "Tigo se detuvo: la misma acci\u00f3n fallaba una y otra vez ({tool}, {count} veces seguidas con el mismo error), y seguir no habr\u00eda servido de nada. "
+        + "Puede indicarle otra forma de hacerlo, darle la informaci\u00f3n que le falta o corregir lo que se\u00f1ala el error, y luego enviar de nuevo su solicitud.",
+      lastError: "\u00daltimo error: {error}",
+      noted: "{tool} fall\u00f3 {count} veces seguidas con el mismo error: Tigo fue interrumpido y se le pidi\u00f3 cambiar de enfoque.",
+      stoppedLine: "{tool} volvi\u00f3 a fallar de la misma manera: el turno se detuvo.",
+      action: "una acci\u00f3n"
+    }
+  };
+  var TOOL_LOOP_ERROR_MAX = 200;
+
+  function toolLoopTexts(state) {
+    var code = trim(state && state.language).toLowerCase();
+    return TOOL_LOOP_TEXTS[code] || TOOL_LOOP_TEXTS.en;
+  }
+
+  // The tool as the user may know it: without the prefix of its MCP server (mcp__convertigo__, mcp_Convertigo.).
+  function toolLoopToolName(tool) {
+    var name = trim(tool).replace(/^(?:mcp__[A-Za-z0-9-]+__|mcp_[A-Za-z0-9-]+\.|Convertigo_|convertigo\.)/, "").replace(/[`\u0000-\u001f]+/g, "");
+    return name.length > 80 ? name.substring(0, 79) + "\u2026" : name;
+  }
+
+  function toolLoopFill(state, key) {
+    var texts = toolLoopTexts(state);
+    var loop = state && state.toolLoop ? state.toolLoop : {};
+    var tool = loop.tool ? "`" + loop.tool + "`" : texts.action;
+    var text = texts[key].replace("{tool}", tool).replace("{count}", String(loop.count || 4));
+    return key === "noted" || key === "stoppedLine" ? text.charAt(0).toUpperCase() + text.substring(1) : text;
+  }
+
+  // Whether the Bridge stopped this run's turn on a loop of failures.
+  function toolLoopStopped(state) {
+    return !!(state && state.toolLoop && state.toolLoop.stopped === true && state.toolLoop.runid === String(state.runid || ""));
+  }
+
+  // The line of the work log for the Bridge's progress/message of a loop (its code), in the user's language.
+  function toolLoopProgressText(state, data) {
+    var code = trim(data && data.code);
+    if (code !== "tool_loop_noted" && code !== "tool_loop_stopped") {
+      return "";
+    }
+    return toolLoopFill(state, code === "tool_loop_stopped" ? "stoppedLine" : "noted");
+  }
+
+  // The end of a turn the Bridge stopped on a loop of failures, whether the runtime ended it with turn/end or with an
+  // error: a stopped turn (the page's amber line), the reason and what the user can do, never "the task is complete".
+  function endTurnOnToolLoop(state) {
+    markProgressEventsIdle(state);
+    // what the agent wrote before the stop is a step of its work, not the answer
+    if (trim(state.answer).length && state.answerIsFinal !== true && !flushVibeInterimAnswerToProgress(state)) {
+      appendProgressChunk(state, String(state.answer) + "\n");
+      state.progressChunkActive = false;
+    }
+    var texts = toolLoopTexts(state);
+    var error = state.toolLoop && state.toolLoop.error ? state.toolLoop.error : "";
+    if (error.length > TOOL_LOOP_ERROR_MAX) {
+      error = error.substring(0, TOOL_LOOP_ERROR_MAX - 1) + "\u2026";
+    }
+    state.status = "cancelled";
+    state.error = "";
+    state.answer = toolLoopFill(state, "stopped") + (error.length ? "\n\n" + texts.lastError.replace("{error}", "`" + error.replace(/`/g, "'") + "`") : "");
+    state.answerIsFinal = true;
+    state.lastStatusText = toolLoopFill(state, "stoppedLine");
+    if (state.answerTranscriptRunid !== state.runid) {
+      appendTranscript(state, "assistant", state.answer);
+      state.answerTranscriptRunid = state.runid;
+    }
   }
 
   // The changes of a turn the Bridge saw no proof of after their last change (a sequence run, a verifier report, a CRUD or
@@ -15163,7 +15271,7 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
           rememberAgentCommands(state, data);
         } else if (type === "progress/message" || type === "status/message") {
           collectFeedbackMcpConnect(state, eventText(data));
-          appendProgress(state, eventText(data));
+          appendProgress(state, toolLoopProgressText(state, data) || eventText(data));
         } else if (type === "progress/chunk") {
           appendProgressChunk(state, eventText(data));
         } else if (type === "warning") {
@@ -15245,6 +15353,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
               appendTranscript(state, "assistant", state.answer);
               state.answerTranscriptRunid = state.runid;
             }
+          } else if (state.status !== "failed" && state.status !== "cancelled" && toolLoopStopped(state)) {
+            endTurnOnToolLoop(state);
           } else if (state.status !== "failed" && state.status !== "cancelled") {
             state.status = "completed";
             state.error = "";
@@ -15262,6 +15372,12 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
           }
         } else if ((type === "turn/error" || type === "acp/response_error" || type === "error") && !agentErrorEndsRun(state, type, data)) {
           // the error of another request than this run's prompt (a setting, a second prompt): the run goes on
+        } else if ((type === "turn/error" || type === "acp/response_error" || type === "error") && toolLoopStopped(state)) {
+          // the runtime's error for the turn the Bridge interrupted on a loop of failures: no defect of the runtime
+          if (state.status !== "cancelled" && state.status !== "failed") {
+            finishTurnReasoning(state);
+            endTurnOnToolLoop(state);
+          }
         } else if (type === "turn/error" || type === "acp/response_error" || type === "error") {
           finishTurnReasoning(state);
           rememberRunErrorRequest(state, type, data);
@@ -15336,6 +15452,8 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
         if (cancellationRequested(state.threadid)) {
           state.status = "cancelled";
           state.answer = lang(state).closedEarly;
+        } else if (toolLoopStopped(state)) {
+          endTurnOnToolLoop(state);
         } else {
           state.status = "completed";
           if (!trim(state.answer).length) {
