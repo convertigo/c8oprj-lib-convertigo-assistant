@@ -110,6 +110,20 @@ test('names, labels, types, counts, code and paths are not secrets', () => {
   assert.equal(m.secretKeyName('tokens'), false);
 });
 
+// Ionic names CSS custom properties after its password field: a length is a style, whatever the property's name.
+test('the length of a CSS custom property is not a secret; any other value after such a name is', () => {
+  const m = masking();
+  for (const text of [':root { --input-password: 12px; }', '--input-password: 0.75rem;', '--login-pwd:50%', '"--input-password": "1.5em"', '--input-password: -4px 8px;']) {
+    const state = {};
+    assert.equal(m.maskSecretText(state, text), text, text);
+    assert.deepEqual(clone(state.secretValues || []), [], text);
+  }
+  for (const [text, secret] of [['--db-password: Zq9-12px', 'Zq9-12px'], ['--password 2024px run', '2024px'], ['--password=2024px', '2024px'], ['password: 2024px', '2024px']]) {
+    assert.equal(leaks(m.maskSecretText({}, text), secret), 0, text);
+  }
+  assert.equal(m.maskSecretText({ secretValues: ['2024px'] }, '--input-password: 2024px'), '--input-password: ' + MASK, 'a secret already known stays masked');
+});
+
 test('a secret seen once is masked wherever the turn repeats it; a plain word or the project name is not followed', () => {
   const m = masking();
   const state = { projectNames: ['OrbitDesk'], primaryProject: 'OrbitDesk' };

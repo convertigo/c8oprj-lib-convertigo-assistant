@@ -9194,6 +9194,10 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       // A bare value ends a sentence before its final dot.
       var value = tail[5] ? raw.replace(/[.:]+$/, "") : raw;
       var valueStart = end + tail[0].length - raw.length;
+      // --input-password: 12px, a CSS custom property set to a length.
+      if (key.substring(0, 2) === "--" && /^["']?\s*:/.test(tail[0]) && /^-?(\d+|\d*\.\d+)(px|r?em|%|v[hw]|ch|pt)$/.test(value)) {
+        continue;
+      }
       // A token is long and not a word: "unexpected token: FOREIGN" is a parser's message.
       if (!secretValueMaskable(value) || (/token$/i.test(key) && (value.length < 8 || !/[^A-Za-z]/.test(value)))) {
         continue;
