@@ -2006,8 +2006,8 @@ C8O.assistantFeedback = C8O.assistantFeedback || {};
     }
 
     // What the outbox went through, kept with the settings so that the page can say it: the last failure of a send
-    // (failure: {code, at}, cleared by a send that works), the reports the full outbox dropped since the last send that
-    // worked, and those TigoAccess refused for good in the last send.
+    // (failure: {code, at}, cleared by a send that works), the reports dropped unsent since the last send that worked
+    // (full outbox, or older masking rules: dropStaleReports), and those TigoAccess refused for good in the last send.
     function delivery() {
       var settings = store().readSettings() || {};
       return settings.delivery && typeof settings.delivery === "object" ? settings.delivery : {};
