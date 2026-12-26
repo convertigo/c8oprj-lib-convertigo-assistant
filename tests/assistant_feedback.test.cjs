@@ -337,7 +337,7 @@ test('the card shows the mode, one row per waiting report and what to do next; i
     lastFailure: { code: 'authentication_failed', at: '2026-12-22T17:22:00.000Z' }, dropped: 3, refused: 1, refusedReason: 'too_long' }, 'status');
   const last = failing.rows.find(r => r.label === 'Dernier échec');
   assert.match(last.value, /^Convertigo ne reconnaît plus la clé Tigo de ce Studio : réactivez Tigo pour reprendre l’envoi\. \(.+\)$/);
-  assert.match(failing.message, /3 rapport\(s\) plus ancien\(s\) perdu\(s\) : la file d’attente était pleine\./);
+  assert.match(failing.message, /3 rapport\(s\) retiré\(s\) sans avoir été envoyé\(s\) : file d’attente pleine, ou rapports préparés par une ancienne version de Tigo\./);
   assert.match(failing.message, /1 rapport\(s\) refusé\(s\) par Convertigo \(too_long\), retiré\(s\) de la file\./);
 });
 
@@ -454,7 +454,7 @@ test('the setting lists the three modes and says what waits or who decided', () 
   // The reason of the last failed send and the reports lost stay visible until a send works.
   p.local.FeedbackStatus = { available: true, mode: 'auto', pending: [{}], pendingCount: 1, lastFailure: { code: 'service_unavailable', at: '' }, dropped: 2 };
   assert.equal(p.feedbackSettingNote(), '1 rapport(s) en attente : /retours pour les relire. Dernier envoi échoué : Service de retours injoignable : les rapports restent en attente. '
-    + '2 rapport(s) plus ancien(s) perdu(s) : la file d’attente était pleine.');
+    + '2 rapport(s) retiré(s) sans avoir été envoyé(s) : file d’attente pleine, ou rapports préparés par une ancienne version de Tigo.');
   for (const language of ['fr', 'en', 'it', 'es']) {
     const texts = page(language);
     for (const key of ['inviteTitle', 'inviteText', 'inviteFailures', 'inviteAsk', 'inviteAuto', 'inviteLater', 'inviteDoneAsk', 'inviteDoneAuto', 'inviteDoneLater',
@@ -462,6 +462,8 @@ test('the setting lists the three modes and says what waits or who decided', () 
       'authenticationFailed', 'invalidReports', 'droppedNote', 'refusedNote', 'settingPaused', 'settingWaiting', 'settingFailure']) {
       assert.notEqual(texts.agentFeedbackText(key), key, language + ' ' + key);
     }
+    // the count holds both the reports a full outbox dropped and those of older masking rules (dropStaleReports)
+    assert.match(texts.agentFeedbackText('droppedNote'), /^\{n\} .*(ancienne version|older version|versione precedente|versión anterior) .*Tigo\.$/, language);
   }
 });
 

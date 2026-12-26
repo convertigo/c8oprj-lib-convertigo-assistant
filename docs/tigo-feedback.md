@@ -235,8 +235,9 @@ Tigo in the No Code Studio of a server (C8Oforms) offers the same feedback to ea
 - `settings.json`: `{ "mode": "off|ask|auto", "updatedAt": ms, "decidedAt": ms, "snoozedUntil": ms, "nudgeUntil": ms,
   "autoOfferUntil": ms, "delivery": { "failure": { "code", "at" }, "dropped": n, "refused": n, "refusedReason" } }`
   (`decidedAt` when the user chose a mode; the three others after "Pas maintenant" on the invitation or the nudge, or
-  "Garder la relecture"; `delivery`: the last failed send and the reports the full outbox dropped, cleared by a send
-  that works, and the reports TigoAccess refused in the last send; choosing a mode keeps it)
+  "Garder la relecture"; `delivery`: the last failed send and the reports dropped unsent (full outbox, or older
+  masking rules), cleared by a send that works, and the reports TigoAccess refused in the last send; choosing a mode
+  keeps it)
 - `outbox/<reportId>.json`: reports waiting to be sent (100 at most, the oldest dropped first and counted in `delivery`)
 - `sent.json`: the 50 last reports sent (id, kind, subject, date), for `/retours`
 
