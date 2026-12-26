@@ -238,3 +238,35 @@ test('the sequence passes the page, the search and the filters to the list', () 
     assert.match(yaml, new RegExp(name + ': typeof ' + name + ' === "undefined" \\? "" : ' + name), name + ' passed');
   }
 });
+
+// A conversation without a live state (engine or Studio restarted, session ended) is rebuilt from its record when it is
+// resumed, then its record is written again from that state.
+test('a conversation resumed from its record keeps its pin and archive marks', () => {
+  const id = value => String(value ?? '').trim();
+  const resumed = marks => {
+    const files = new Map([['/ws/c1/conversation.json', JSON.stringify(conversation(1, marks))]]);
+    const sandbox = {
+      trim: id, now: () => 5, File: function (path) { this.path = String(path); },
+      resolveWorkspaceRoot: () => '/ws', normalizeUserKey: () => 'studio', normalizeConversationId: id, makeConversationId: () => 'new',
+      normalizeProvider: id, conversationDirectory: () => '/ws/c1', addArrayValue: list => list, isConversationScopedCodexHome: () => false,
+      sanitizeCodexHome: id, isResidentProvider: () => true, normalizeModel: (_provider, model) => id(model), normalizeReasoningEffort: id,
+      normalizeSkillProfile: () => 'studio', savedNoCodeContext: () => null, normalizeEditProfile: id, savedBridgeUrl: id,
+      defaultMcpEndpoint: () => '', filePath: id, conversationRecordFile: dir => dir + '/conversation.json',
+      conversationTranscriptFile: dir => dir + '/transcript.md', conversationSummaryFile: dir => dir + '/summary.md',
+      conversationTitleFromText: id, normalizeAssistantLanguage: id, detectLanguage: () => 'en', extractUserMessage: id,
+      answerForPanel: (_state, text) => text, maskStateSecrets: () => false, maskSecretText: (_state, text) => text,
+      panelWarnings: (_state, warnings) => warnings, panelPlan: (_state, plan) => plan,
+      readConversationRecord: () => JSON.parse(files.get('/ws/c1/conversation.json')),
+      readJsonFile: file => (files.has(file.path) ? JSON.parse(files.get(file.path)) : null),
+      writeJsonFile: (file, record) => files.set(file.path, JSON.stringify(record))
+    };
+    vm.runInNewContext(backendParts(['createState', 'writeConversationRecord'], []), sandbox);
+    sandbox.writeConversationRecord(sandbox.createState({ threadid: 'agent-001', provider: 'convertigo' }));
+    const record = JSON.parse(files.get('/ws/c1/conversation.json'));
+    assert.equal(record.title, 'Conversation 1');
+    return [record.pinned, record.archived];
+  };
+  assert.deepEqual(resumed({ pinned: true }), [true, false]);
+  assert.deepEqual(resumed({ archived: true }), [false, true]);
+  assert.deepEqual(resumed({}), [false, false]);
+});

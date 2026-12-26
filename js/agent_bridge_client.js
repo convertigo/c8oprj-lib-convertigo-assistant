@@ -12483,6 +12483,9 @@ C8O.assistantAgentBridge = C8O.assistantAgentBridge || {};
       error: "",
       codexPrewarmStartedAt: record && record.codexPrewarmStartedAt ? Number(record.codexPrewarmStartedAt) : 0,
       codexPrewarmStatus: record && record.codexPrewarmStatus ? String(record.codexPrewarmStatus) : "",
+      // the marks of the conversation list (markConversation): the record is written again from this state
+      pinned: !!record && record.pinned === true,
+      archived: !!record && record.archived === true,
       createdAt: record && record.createdAt ? Number(record.createdAt) : now(),
       updatedAt: now()
     };
